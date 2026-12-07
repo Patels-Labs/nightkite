@@ -35,6 +35,10 @@ import Testing
     #expect(g.cells[4].ch == 0xE9 && g.cells[4].flags == 0x12 && g.cells[4].fg == (1, 2, 3))
     let truncated = g.apply(p.dropLast())
     #expect(!truncated)
+    // 65535 × 65535 with no lines: must be refused, not allocated.
+    var huge = Grid()
+    let refused = huge.apply(Data([0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0, 1, 0, 0, 0]))
+    #expect(!refused && huge.cols == 0)
 }
 
 /// The real thing: Swift client ↔ Rust daemon on a temp socket. Skipped if loomd hasn't been built.
@@ -47,7 +51,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: dir) }
 
     let conn = try DaemonLauncher.connect(socket: socket, helper: helper)
-    defer { kill(conn.daemonPID, SIGTERM) }
+    defer { DaemonLauncher.stop(pid: conn.daemonPID) }
 
     let state = Mutex(Grid(), [DaemonMsg]())
     conn.start(onFrame: { f in
@@ -86,7 +90,7 @@ private final class Mutex: @unchecked Sendable {
     let dir = FileManager.default.temporaryDirectory.appending(path: "shuttle-echo-\(getpid())")
     defer { try? FileManager.default.removeItem(at: dir) }
     let conn = try DaemonLauncher.connect(socket: dir.appending(path: "loomd.sock").path, helper: helper)
-    defer { kill(conn.daemonPID, SIGTERM) }
+    defer { DaemonLauncher.stop(pid: conn.daemonPID) }
 
     let frames = Mutex(Grid(), [DaemonMsg]())
     let arrived = NSCondition()

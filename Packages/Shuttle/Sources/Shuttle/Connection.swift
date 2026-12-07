@@ -5,12 +5,15 @@ public enum ShuttleError: Error, CustomStringConvertible {
     case system(String, Int32)
     case daemon(String)
     case closed
+    /// The daemon speaks another protocol version; `pid` lets the caller replace it.
+    case versionMismatch(version: UInt32, pid: Int32)
 
     public var description: String {
         switch self {
         case let .system(what, err): "\(what): \(String(cString: strerror(err)))"
         case let .daemon(msg): "loomd: \(msg)"
         case .closed: "loomd closed the connection"
+        case let .versionMismatch(v, pid): "loomd \(pid) speaks protocol \(v), this app \(Wire.protocolVersion)"
         }
     }
 }
@@ -41,14 +44,22 @@ public final class DaemonConnection: @unchecked Sendable {
 
         var pid: Int32 = 0
         var buffer = Data()
+        // Something that isn't loomd (or a wedged one) must not hang the caller: bound the handshake.
+        var timeout = timeval(tv_sec: 2, tv_usec: 0), none = timeval()
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         do {
             try Self.write(fd, ClientMsg.hello.frame)
             while true {
                 let frame = try Self.readFrame(fd, &buffer)
                 guard frame.kind == Wire.Kind.control.rawValue, let msg = DaemonMsg(json: frame.payload) else { continue }
-                if case let .hello(version, p) = msg, version == Wire.protocolVersion { pid = p; break }
+                if case let .hello(version, p) = msg {
+                    guard version == Wire.protocolVersion else { throw ShuttleError.versionMismatch(version: version, pid: p) }
+                    pid = p
+                    break
+                }
                 if case let .error(m) = msg { throw ShuttleError.daemon(m) }
             }
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &none, socklen_t(MemoryLayout<timeval>.size))
         } catch {
             Darwin.close(fd)
             throw error
@@ -73,7 +84,15 @@ public final class DaemonConnection: @unchecked Sendable {
 
     public func send(_ msg: ClientMsg) { send(msg.frame) }
 
-    public func input(_ bytes: Data, to id: UInt32) { send(Wire.frame(.input, channel: id, bytes)) }
+    /// Input in chunks well under the frame limit, so a huge paste can't get the connection dropped.
+    public func input(_ bytes: Data, to id: UInt32) {
+        var at = bytes.startIndex
+        while at < bytes.endIndex {
+            let end = bytes.index(at, offsetBy: 64 * 1024, limitedBy: bytes.endIndex) ?? bytes.endIndex
+            send(Wire.frame(.input, channel: id, bytes[at..<end]))
+            at = end
+        }
+    }
 
     public func send(_ data: Data) {
         writeLock.lock(); defer { writeLock.unlock() }
@@ -96,13 +115,18 @@ public final class DaemonConnection: @unchecked Sendable {
     }
 
     private static func readFrame(_ fd: Int32, _ buffer: inout Data) throws -> Wire.Frame {
-        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+        try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 64 * 1024) { chunk in
+            try readFrame(fd, &buffer, chunk)
+        }
+    }
+
+    private static func readFrame(_ fd: Int32, _ buffer: inout Data, _ chunk: UnsafeMutableBufferPointer<UInt8>) throws -> Wire.Frame {
         while true {
             do { if let f = try Wire.takeFrame(&buffer) { return f } } catch { throw ShuttleError.daemon("oversized frame") }
-            let n = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            let n = Darwin.read(fd, chunk.baseAddress, chunk.count)
             if n < 0 { if errno == EINTR { continue }; throw ShuttleError.system("read", errno) }
             if n == 0 { throw ShuttleError.closed }
-            buffer.append(contentsOf: chunk[0..<n])
+            buffer.append(chunk.baseAddress!, count: n)
         }
     }
 }
@@ -115,7 +139,9 @@ public enum DaemonLauncher {
 
     /// Connects to a running daemon, or spawns `helper` detached (its own session) and waits for it.
     public static func connect(socket: String, helper: URL, timeout: TimeInterval = 3) throws -> DaemonConnection {
-        if let c = try? DaemonConnection(socket: socket) { return c }
+        do { return try DaemonConnection(socket: socket) } catch let ShuttleError.versionMismatch(_, pid) {
+            stop(pid: pid)  // an older (or newer) daemon on our socket: replace it
+        } catch {}
         try spawn(helper: helper, socket: socket)
         let deadline = Date().addingTimeInterval(timeout)
         while true {
@@ -124,6 +150,13 @@ public enum DaemonLauncher {
                 usleep(20_000)
             }
         }
+    }
+
+    /// SIGTERM, then waits up to 2 s for the process to be gone (it releases the socket's lock as it exits).
+    public static func stop(pid: Int32) {
+        guard pid > 0 else { return }
+        kill(pid, SIGTERM)
+        for _ in 0..<100 where kill(pid, 0) == 0 { usleep(20_000) }
     }
 
     /// `posix_spawn` with `POSIX_SPAWN_SETSID`, stdio to /dev/null and stderr to ~/Library/Logs/Loom/loomd.log.
@@ -137,11 +170,18 @@ public enum DaemonLauncher {
         posix_spawn_file_actions_addopen(&actions, 2, logs.appending(path: "loomd.log").path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
         var attr: posix_spawnattr_t?
         posix_spawnattr_init(&attr); defer { posix_spawnattr_destroy(&attr) }
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID))
+        // Own session; default signal handling and an empty mask whatever ours are; no inherited fds but 0–2.
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        var all = sigset_t(), empty = sigset_t()
+        sigfillset(&all); sigemptyset(&empty)
+        posix_spawnattr_setsigdefault(&attr, &all)
+        posix_spawnattr_setsigmask(&attr, &empty)
         let args = [helper.path, "--socket", socket].map { strdup($0) } + [nil]
         defer { args.forEach { free($0) } }
         var pid: pid_t = 0
         let rc = posix_spawn(&pid, helper.path, &actions, &attr, args, environ)
         guard rc == 0 else { throw ShuttleError.system("spawn \(helper.path)", rc) }
+        // It's our child until we exit: reap it if it dies first, so `kill(pid, 0)` doesn't see a zombie.
+        Thread.detachNewThread { var status: Int32 = 0; waitpid(pid, &status, 0) }
     }
 }

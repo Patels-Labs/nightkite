@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 

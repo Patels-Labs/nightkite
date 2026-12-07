@@ -1,23 +1,63 @@
+import AppKit
 import Darwin
 import Foundation
 import Shuttle
 
-/// The app's one connection to loomd, shared by every terminal view. Frames arrive on Shuttle's read thread
-/// and are handed to the main thread, in order, where the views live.
+/// A terminal's grid. Screen frames patch it on Shuttle's read thread as they arrive; the view draws its latest
+/// state on the main thread, at most one draw queued at a time, so a flood never backs up the main queue.
+final class Screen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var grid = Grid()
+    private var drawQueued = false
+    private(set) var appliedAt: CFTimeInterval = 0
+
+    /// True when the caller should queue a draw.
+    func apply(_ payload: Data) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard grid.apply(payload) else { return false }
+        appliedAt = CACurrentMediaTime()
+        defer { drawQueued = true }
+        return !drawQueued
+    }
+
+    func take() -> Grid {
+        lock.lock(); defer { lock.unlock() }
+        drawQueued = false
+        return grid
+    }
+}
+
+/// The app's one connection to loomd, shared by every terminal view.
 @MainActor
 final class Daemon {
     static let shared = Daemon()
 
-    enum Event { case screen(Data), exited }
+    enum Event { case draw, exited, disconnected }
     typealias Handler = (Event) -> Void
+
+    /// Where this build's daemon lives. Debug and the bench get their own, so they never touch your real sessions.
+    nonisolated static let socket: String = {
+        let support = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Loom")
+        if Bench.latencyRequested { return FileManager.default.temporaryDirectory.appending(path: "loom-bench-\(getpid())/loomd.sock").path }
+        #if DEBUG
+        return support.appending(path: "loomd-dev.sock").path
+        #else
+        return support.appending(path: "loomd.sock").path
+        #endif
+    }()
 
     private var connecting: Task<DaemonConnection, any Error>?
     private var conn: DaemonConnection?
     private var terminals: [UInt32: Handler] = [:]
+    nonisolated private let screens = Screens()
     /// Open and Attach each get exactly one reply, in request order.
     private var pending: [(attach: UInt32?, handler: Handler, reply: CheckedContinuation<UInt32?, Never>)] = []
 
-    /// Opens a terminal; `handler` is registered before any of its frames are delivered.
+    var daemonPID: Int32? { conn?.daemonPID }
+
+    func screen(_ id: UInt32) -> Screen { screens.get(id) }
+
+    /// Opens a terminal; `handler` is registered before any of its events are delivered.
     func open(program: String? = nil, cwd: String?, cols: UInt16, rows: UInt16, handler: @escaping Handler) async -> UInt32? {
         await request(.open(program: program, cwd: cwd, cols: cols, rows: rows), attach: nil, handler: handler)
     }
@@ -46,8 +86,15 @@ final class Daemon {
             let c = try await connecting!.value
             if conn !== c {
                 conn = c
-                c.start(onFrame: { f in DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.deliver(f) } } },
-                        onClose: { DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.closed() } } })
+                let screens = screens
+                c.start(onFrame: { f in
+                    if f.kind == Wire.Kind.screen.rawValue {
+                        guard screens.get(f.channel).apply(f.payload) else { return }
+                        DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.terminals[f.channel]?(.draw) } }
+                    } else {
+                        DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.control(f) } }
+                    }
+                }, onClose: { DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.closed() } } })
             }
             return c
         } catch {
@@ -57,8 +104,7 @@ final class Daemon {
         }
     }
 
-    private func deliver(_ f: Wire.Frame) {
-        if f.kind == Wire.Kind.screen.rawValue { terminals[f.channel]?(.screen(f.payload)); return }
+    private func control(_ f: Wire.Frame) {
         guard f.kind == Wire.Kind.control.rawValue, let msg = DaemonMsg(json: f.payload) else { return }
         switch msg {
         case let .opened(id):
@@ -76,11 +122,13 @@ final class Daemon {
             if let id = p.attach { terminals[id] = nil }
             p.reply.resume(returning: nil)
         case let .exited(id):
+            screens.remove(id)
             terminals.removeValue(forKey: id)?(.exited)
         case .hello: break
         }
     }
 
+    /// The daemon went away. Terminals may still be alive in a restarted daemon, so views reattach rather than close.
     private func closed() {
         conn = nil
         connecting = nil
@@ -88,20 +136,16 @@ final class Daemon {
         pending = []
         let gone = terminals
         terminals = [:]
-        gone.values.forEach { $0(.exited) }
+        gone.values.forEach { $0(.disconnected) }
     }
 
     nonisolated private static func connect() throws -> DaemonConnection {
         let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/loomd")
         #if DEBUG
-        // Dev builds use their own daemon, replaced whenever loomd was rebuilt since it started, so Rust changes take effect.
-        let socket = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Loom/loomd-dev.sock").path
+        // Replace a dev daemon older than the loomd just built, so Rust changes take effect.
         if let old = try? DaemonConnection(socket: socket), isStale(pid: old.daemonPID, helper: helper) {
-            kill(old.daemonPID, SIGTERM)
-            for _ in 0..<100 where kill(old.daemonPID, 0) == 0 { usleep(20_000) }
+            DaemonLauncher.stop(pid: old.daemonPID)
         }
-        #else
-        let socket = DaemonLauncher.defaultSocket
         #endif
         return try DaemonLauncher.connect(socket: socket, helper: helper)
     }
@@ -113,4 +157,20 @@ final class Daemon {
         else { return false }
         return built.timeIntervalSince1970 > TimeInterval(info.pbi_start_tvsec)
     }
+}
+
+/// Channel → Screen, shared by the read thread and the main thread.
+private final class Screens: @unchecked Sendable {
+    private let lock = NSLock()
+    private var map: [UInt32: Screen] = [:]
+
+    func get(_ id: UInt32) -> Screen {
+        lock.lock(); defer { lock.unlock() }
+        if let s = map[id] { return s }
+        let s = Screen()
+        map[id] = s
+        return s
+    }
+
+    func remove(_ id: UInt32) { lock.lock(); map[id] = nil; lock.unlock() }
 }

@@ -28,6 +28,10 @@ struct Daemon {
 type Shared = Rc<RefCell<Daemon>>;
 
 fn main() -> ExitCode {
+    // A spawner may have SIGTERM ignored, and exec keeps "ignored": the app could then never stop a stale daemon.
+    for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        unsafe { libc::signal(sig, libc::SIG_DFL) };
+    }
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--self-test") {
         return selftest::run();
@@ -135,10 +139,14 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                     };
                     if !hello {
                         match msg {
-                            ClientMsg::Hello { version } if version == PROTOCOL_VERSION => {
-                                hello = true;
+                            ClientMsg::Hello { version } => {
+                                // Always answer with our version and pid, so a newer app can replace an older daemon.
                                 let pid = std::process::id();
                                 let _ = out.send(loom_proto::control(&DaemonMsg::Hello { version: PROTOCOL_VERSION, pid })).await;
+                                if version != PROTOCOL_VERSION {
+                                    break 'conn;
+                                }
+                                hello = true;
                                 continue;
                             }
                             _ => {

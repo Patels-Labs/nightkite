@@ -1,7 +1,9 @@
+import AppKit
 import SwiftUI
 
 @main
 struct LoomApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     init() { SelfTest.runIfRequested() }
 
     var body: some Scene {
@@ -12,4 +14,8 @@ struct LoomApp: App {
         }
         .defaultSize(width: 1440, height: 900)
     }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

@@ -2,11 +2,13 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 1
+    public static let protocolVersion: UInt32 = 2
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
     public static let screenHeader = 12
+    /// The daemon's `clamp_size` limits (core/loom-proto).
+    public static let maxSide = 1000, maxCells = 80_000
 
     public enum Kind: UInt8, Sendable {
         case control = 0, input = 1, screen = 2
@@ -126,32 +128,36 @@ public struct Grid: Sendable {
 
     public init() {}
 
-    /// Applies one screen payload. Returns false if it was malformed (and leaves the grid unchanged).
+    /// Applies one screen payload. Returns false if it was malformed, and then leaves the grid unchanged.
+    /// Sizes are checked against the daemon's own limits (`clamp_size`), so a bad frame can't allocate billions of cells.
     @discardableResult
     public mutating func apply(_ p: Data) -> Bool {
         p.withUnsafeBytes { (raw: UnsafeRawBufferPointer) -> Bool in
             guard raw.count >= Wire.screenHeader else { return false }
-            let u16 = { (at: Int) in UInt16(littleEndian: raw.loadUnaligned(fromByteOffset: at, as: UInt16.self)) }
-            let cols = Int(u16(0)), rows = Int(u16(2)), count = Int(u16(10))
+            let u16 = { (at: Int) in Int(UInt16(littleEndian: raw.loadUnaligned(fromByteOffset: at, as: UInt16.self))) }
+            let cols = u16(0), rows = u16(2), count = u16(10)
+            guard (1...Wire.maxSide).contains(cols), (1...Wire.maxSide).contains(rows), cols * rows <= Wire.maxCells,
+                  count <= rows else { return false }
             let lineLen = 2 + cols * Wire.cellBytes
-            guard raw.count >= Wire.screenHeader + count * lineLen else { return false }
+            guard raw.count == Wire.screenHeader + count * lineLen,
+                  (0..<count).allSatisfy({ u16(Wire.screenHeader + $0 * lineLen) < rows }) else { return false }
+
             if cols != self.cols || rows != self.rows {
                 self.cols = cols; self.rows = rows
                 cells = Array(repeating: Cell(), count: cols * rows)
             }
-            cursor = (Int(u16(4)), Int(u16(6)))
+            cursor = (min(u16(4), cols - 1), min(u16(6), rows - 1))
             cursorVisible = raw[8] & 1 != 0
             for n in 0..<count {
                 let at = Wire.screenHeader + n * lineLen
-                let row = Int(u16(at))
-                guard row < rows else { continue }
+                let row = u16(at)
                 for c in 0..<cols {
                     let o = at + 2 + c * Wire.cellBytes
                     var cell = Cell()
                     cell.ch = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: o, as: UInt32.self))
                     cell.fg = (raw[o + 4], raw[o + 5], raw[o + 6])
                     cell.bg = (raw[o + 7], raw[o + 8], raw[o + 9])
-                    cell.flags = u16(o + 10)
+                    cell.flags = UInt16(u16(o + 10))
                     cells[row * cols + c] = cell
                 }
             }

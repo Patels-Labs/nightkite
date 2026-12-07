@@ -109,7 +109,8 @@ final class Renderer {
         let bg = SIMD4<Double>(palette.background) / 255
         pass.colorAttachments[0].clearColor = MTLClearColor(red: bg.x, green: bg.y, blue: bg.z, alpha: 1)
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
-        let instances = instances(for: grid)
+        var instances = instances(for: grid)
+        if atlas.full { atlas.reset(); instances = self.instances(for: grid) }
         // ponytail: a fresh buffer per frame (~300 KB at 200×60); move to a ring of 3 if it shows in a profile.
         if !instances.isEmpty, let buffer = device.makeBuffer(bytes: instances, length: instances.count * MemoryLayout<Instance>.stride) {
             var u = Uniforms(viewport: SIMD2(Float(target.width), Float(target.height)),
@@ -164,6 +165,11 @@ final class GlyphAtlas {
     let advance: CGFloat
     private static let symbolFonts = NSFontManager.shared.availableFonts.filter { $0.contains("NerdFont") && $0.hasSuffix("-Regular") }
     private var cache: [UInt64: Glyph] = [:]
+    /// Set when a glyph didn't fit. Reset only between frames, so glyphs placed earlier in a frame stay valid.
+    private(set) var full = false
+
+    /// ponytail: starts over when full (and in-flight frames may sample new glyphs for a frame); LRU if 2048² ever fills in practice.
+    func reset() { cache = [:]; x = 0; y = 0; shelf = 0; full = false }
     private var x = 0, y = 0, shelf = 0
 
     init(device: MTLDevice, size: CGFloat) {
@@ -210,9 +216,7 @@ final class GlyphAtlas {
         guard w < Self.side, h < Self.side else { return Glyph() }
 
         if x + w > Self.side { x = 0; y += shelf; shelf = 0 }
-        if y + h > Self.side {  // ponytail: full atlas starts over; LRU eviction if real sessions ever fill 2048².
-            cache = [:]; x = 0; y = 0; shelf = 0
-        }
+        if y + h > Self.side { full = true; return Glyph() }  // the renderer resets between frames and redraws
         var pixels = [UInt8](repeating: 0, count: w * h)
         pixels.withUnsafeMutableBytes { buf in
             let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
@@ -241,7 +245,8 @@ struct Palette {
         appearance.performAsCurrentDrawingAppearance {
             func rgb(_ c: NSColor) -> SIMD4<UInt8> {
                 let c = c.usingColorSpace(.sRGB) ?? .black
-                return SIMD4(UInt8(c.redComponent * 255), UInt8(c.greenComponent * 255), UInt8(c.blueComponent * 255), 255)
+                let byte = { (v: CGFloat) in UInt8((min(max(v, 0), 1) * 255).rounded()) }
+                return SIMD4(byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent), 255)
             }
             fg = rgb(.labelColor.withAlphaComponent(1))
             bg = rgb(.textBackgroundColor)

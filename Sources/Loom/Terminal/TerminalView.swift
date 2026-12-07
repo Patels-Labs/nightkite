@@ -12,7 +12,8 @@ struct TerminalPane: NSViewRepresentable {
 @MainActor
 final class TerminalView: NSView {
     static let padding: CGFloat = 12          // spacing token
-    static let savedKey = "terminal"           // reattached on the next launch: the shell outlives the app
+    /// Reattached on the next launch (the shell outlives the app). Per socket: Debug and Release daemons number apart.
+    static let savedKey = "terminal:" + Daemon.socket
 
     private let metal = CAMetalLayer()
     private var renderer: Renderer?
@@ -22,6 +23,7 @@ final class TerminalView: NSView {
     private var sentSize: (cols: UInt16, rows: UInt16) = (0, 0)
     /// Set by `--bench-latency` to time the present of the next screen frame.
     var onPresent: (@Sendable (CFTimeInterval) -> Void)?
+    /// When the frame being drawn was applied, for the bench.
     private(set) var lastFrameAt: CFTimeInterval = 0
 
     init() {
@@ -91,6 +93,8 @@ final class TerminalView: NSView {
     private func start() async {
         let handler: Daemon.Handler = { [weak self] in self?.receive($0) }
         let (cols, rows) = size
+        id = nil
+        sentSize = (0, 0)
         if Bench.latencyRequested {
             id = await Daemon.shared.open(program: "/bin/cat", cwd: nil, cols: cols, rows: rows, handler: handler)
             sendSize()
@@ -109,14 +113,19 @@ final class TerminalView: NSView {
 
     private func receive(_ event: Daemon.Event) {
         switch event {
-        case let .screen(payload):
-            grid.apply(payload)
-            lastFrameAt = CACurrentMediaTime()
+        case .draw:
+            guard let id else { return }
+            let screen = Daemon.shared.screen(id)
+            grid = screen.take()
+            lastFrameAt = screen.appliedAt
             draw(onPresented: onPresent)
             onPresent = nil
         case .exited:
             UserDefaults.standard.removeObject(forKey: Self.savedKey)
             window?.close()
+        case .disconnected:
+            // The daemon died or was replaced; a new one is spawned and the shell reattached if it survived.
+            Task { try? await Task.sleep(for: .milliseconds(500)); await start() }
         }
     }
 
