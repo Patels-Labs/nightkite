@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Loom's CI, run on this Mac instead of a GitHub macOS runner (the repo stays private; no runner minutes).
 # Same jobs as Glint/Cubby's dmg.yml:
-#   ./build.sh           build Release, sign (Apple Development, else ad hoc), self-test
+#   ./build.sh           test + build Rust and Release app, sign (Apple Development, else ad hoc), self-test both
 #   ./build.sh run       the same, then launch it
 #   ./build.sh release   Developer ID + hardened runtime, self-test, DMG, notarize, staple → build/Loom-<version>.dmg
 # Notarization uses the notarytool keychain profile "notary" (same as Glint); override with NOTARY_PROFILE.
@@ -9,23 +9,33 @@ set -euo pipefail
 cd "${0:A:h}"
 MODE="${1:-}"
 
+# Rust first: the daemon's tests (real shells on a temp socket) gate the build.
+cargo test --locked --workspace -q
+cargo build --locked --release -p loomd -q
+
 [[ project.yml -nt Loom.xcodeproj/project.pbxproj ]] && xcodegen -q
 xcodebuild -project Loom.xcodeproj -scheme Loom -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' \
-  CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v "AppIntents" >&2)
+  CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
 APP=build/Loom.app
 rm -rf "$APP"
 cp -R build/DerivedData/Build/Products/Release/Loom.app "$APP"
+mkdir -p "$APP/Contents/Helpers"
+cp target/release/loomd "$APP/Contents/Helpers/"
 
 # A stable identity keeps permission grants across rebuilds; release needs Developer ID for notarization.
 KIND="Apple Development"; [[ "$MODE" == release ]] && KIND="Developer ID Application"
 IDENTITY="${LOOM_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -v k="$KIND" 'index($0, k) {print $2; exit}')}"
 if [[ "$MODE" == release ]]; then
   [[ -n "$IDENTITY" ]] || { echo "No Developer ID Application certificate in the keychain" >&2; exit 1; }
-  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+  SIGN=(codesign --force --options runtime --timestamp --sign "$IDENTITY")
 else
-  codesign --force --sign "${IDENTITY:--}" "$APP"
+  SIGN=(codesign --force --sign "${IDENTITY:--}")
 fi
-codesign --verify --strict "$APP"
+# Inside out: helpers, then the app.
+"${SIGN[@]}" "$APP/Contents/Helpers/loomd"
+"${SIGN[@]}" "$APP"
+codesign --verify --deep --strict "$APP"
+"$APP/Contents/Helpers/loomd" --self-test
 "$APP/Contents/MacOS/Loom" --self-test
 echo "Built $APP (signed: ${IDENTITY:-ad-hoc})"
 

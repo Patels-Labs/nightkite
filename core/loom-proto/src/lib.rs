@@ -1,0 +1,240 @@
+//! Loom's wire protocol between `loomd` and its clients (the app, the `loom` CLI, later Relay devices).
+//!
+//! Frame: `u32 len | u8 kind | u32 channel | payload`, little-endian, `len` = payload bytes, at most 1 MiB.
+//! Control frames carry JSON ([`ClientMsg`], [`DaemonMsg`]). Input frames carry raw bytes for a terminal.
+//! Screen frames carry packed cells ([`Screen`]). The Swift side mirrors this file by hand for now.
+
+use serde::{Deserialize, Serialize};
+
+pub const PROTOCOL_VERSION: u32 = 1;
+pub const MAX_FRAME: usize = 1 << 20;
+pub const HEADER: usize = 9;
+
+pub const KIND_CONTROL: u8 = 0;
+pub const KIND_INPUT: u8 = 1;
+pub const KIND_SCREEN: u8 = 2;
+
+/// Largest terminal we accept, so a full screen always fits in one frame.
+pub const MAX_COLS: u16 = 1000;
+pub const MAX_ROWS: u16 = 1000;
+pub const MAX_CELLS: usize = 80_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub kind: u8,
+    pub channel: u32,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FrameError {
+    TooLarge(usize),
+}
+
+pub fn encode_frame(kind: u8, channel: u32, payload: &[u8]) -> Vec<u8> {
+    debug_assert!(payload.len() <= MAX_FRAME);
+    let mut out = Vec::with_capacity(HEADER + payload.len());
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.push(kind);
+    out.extend_from_slice(&channel.to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+/// Takes one frame off the front of `buf` if it is complete. Rejects an oversized length before allocating.
+pub fn decode_frame(buf: &[u8]) -> Result<Option<(Frame, usize)>, FrameError> {
+    if buf.len() < HEADER {
+        return Ok(None);
+    }
+    let len = u32::from_le_bytes(buf[0..4].try_into().unwrap()) as usize;
+    if len > MAX_FRAME {
+        return Err(FrameError::TooLarge(len));
+    }
+    if buf.len() < HEADER + len {
+        return Ok(None);
+    }
+    let channel = u32::from_le_bytes(buf[5..9].try_into().unwrap());
+    let frame = Frame { kind: buf[4], channel, payload: buf[HEADER..HEADER + len].to_vec() };
+    Ok(Some((frame, HEADER + len)))
+}
+
+pub fn control<T: Serialize>(msg: &T) -> Vec<u8> {
+    encode_frame(KIND_CONTROL, 0, &serde_json::to_vec(msg).expect("control messages always serialize"))
+}
+
+// ---- control messages ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ClientMsg {
+    Hello { version: u32 },
+    /// Start a terminal. `program` None = the user's login shell. The opener is attached to it.
+    Open {
+        program: Option<String>,
+        #[serde(default)]
+        args: Vec<String>,
+        cwd: Option<String>,
+        cols: u16,
+        rows: u16,
+    },
+    /// Subscribe to a running terminal; the first screen is a full snapshot.
+    Attach { id: u32 },
+    Detach { id: u32 },
+    Resize { id: u32, cols: u16, rows: u16 },
+    /// End the terminal's process.
+    Close { id: u32 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DaemonMsg {
+    Hello { version: u32, pid: u32 },
+    Opened { id: u32 },
+    Exited { id: u32 },
+    Error { message: String },
+}
+
+// ---- screens ------------------------------------------------------------------------------------
+
+/// One cell in 12 bytes: codepoint u32, fg [u8; 3], bg [u8; 3], flags u16.
+/// A colour is default, indexed (palette slot in byte 0) or RGB; its kind lives in the flags,
+/// so each client resolves default and palette colours against its own theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Cell {
+    pub ch: u32,
+    pub fg: [u8; 3],
+    pub bg: [u8; 3],
+    pub flags: u16,
+}
+
+pub const CELL_BYTES: usize = 12;
+
+pub mod flags {
+    pub const FG_INDEXED: u16 = 1 << 0;
+    pub const FG_RGB: u16 = 1 << 1;
+    pub const BG_INDEXED: u16 = 1 << 2;
+    pub const BG_RGB: u16 = 1 << 3;
+    pub const BOLD: u16 = 1 << 4;
+    pub const ITALIC: u16 = 1 << 5;
+    pub const UNDERLINE: u16 = 1 << 6;
+    pub const INVERSE: u16 = 1 << 7;
+    pub const DIM: u16 = 1 << 8;
+    pub const STRIKEOUT: u16 = 1 << 9;
+    pub const HIDDEN: u16 = 1 << 10;
+    /// First half of a double-width character; the next cell is a spacer.
+    pub const WIDE: u16 = 1 << 11;
+    pub const WIDE_SPACER: u16 = 1 << 12;
+}
+
+impl Cell {
+    pub fn write(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.ch.to_le_bytes());
+        out.extend_from_slice(&self.fg);
+        out.extend_from_slice(&self.bg);
+        out.extend_from_slice(&self.flags.to_le_bytes());
+    }
+    pub fn read(b: &[u8]) -> Cell {
+        Cell {
+            ch: u32::from_le_bytes(b[0..4].try_into().unwrap()),
+            fg: b[4..7].try_into().unwrap(),
+            bg: b[7..10].try_into().unwrap(),
+            flags: u16::from_le_bytes(b[10..12].try_into().unwrap()),
+        }
+    }
+}
+
+/// A screen update: the cursor plus whole rows that changed. `full` means every row is included.
+/// Layout: cols u16, rows u16, cursor_col u16, cursor_row u16, flags u8 (1 = cursor visible, 2 = full),
+/// reserved u8, line count u16, then per line: index u16 + `cols` cells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    pub cols: u16,
+    pub rows: u16,
+    pub cursor: (u16, u16),
+    pub cursor_visible: bool,
+    pub full: bool,
+    pub lines: Vec<(u16, Vec<Cell>)>,
+}
+
+pub const SCREEN_HEADER: usize = 12;
+
+impl Screen {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(SCREEN_HEADER + self.lines.len() * (2 + self.cols as usize * CELL_BYTES));
+        for v in [self.cols, self.rows, self.cursor.0, self.cursor.1] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.push(self.cursor_visible as u8 | (self.full as u8) << 1);
+        out.push(0);
+        out.extend_from_slice(&(self.lines.len() as u16).to_le_bytes());
+        for (index, cells) in &self.lines {
+            out.extend_from_slice(&index.to_le_bytes());
+            cells.iter().for_each(|c| c.write(&mut out));
+        }
+        out
+    }
+
+    pub fn decode(b: &[u8]) -> Option<Screen> {
+        let u16_at = |i: usize| b.get(i..i + 2).map(|s| u16::from_le_bytes([s[0], s[1]]));
+        let (cols, rows) = (u16_at(0)?, u16_at(2)?);
+        let flags = *b.get(8)?;
+        let count = u16_at(10)? as usize;
+        let line_len = 2 + cols as usize * CELL_BYTES;
+        let mut lines = Vec::with_capacity(count);
+        for n in 0..count {
+            let at = SCREEN_HEADER + n * line_len;
+            let line = b.get(at..at + line_len)?;
+            let cells = line[2..].as_chunks::<CELL_BYTES>().0.iter().map(|b| Cell::read(b)).collect();
+            lines.push((u16::from_le_bytes([line[0], line[1]]), cells));
+        }
+        Some(Screen { cols, rows, cursor: (u16_at(4)?, u16_at(6)?), cursor_visible: flags & 1 != 0, full: flags & 2 != 0, lines })
+    }
+}
+
+/// Clamp a requested size to what one frame can carry.
+pub fn clamp_size(cols: u16, rows: u16) -> (u16, u16) {
+    let cols = cols.clamp(1, MAX_COLS);
+    let rows = rows.clamp(1, MAX_ROWS).min((MAX_CELLS / cols as usize).max(1) as u16);
+    (cols, rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_round_trip_and_partial() {
+        let f = encode_frame(KIND_INPUT, 7, b"ls\n");
+        assert_eq!(decode_frame(&f[..5]), Ok(None));
+        let (frame, used) = decode_frame(&f).unwrap().unwrap();
+        assert_eq!((frame.kind, frame.channel, frame.payload.as_slice(), used), (KIND_INPUT, 7, &b"ls\n"[..], f.len()));
+    }
+
+    #[test]
+    fn oversized_frame_is_rejected_before_allocating() {
+        let mut f = encode_frame(KIND_INPUT, 1, b"");
+        f[0..4].copy_from_slice(&((MAX_FRAME + 1) as u32).to_le_bytes());
+        assert_eq!(decode_frame(&f), Err(FrameError::TooLarge(MAX_FRAME + 1)));
+    }
+
+    #[test]
+    fn screen_round_trip() {
+        let cell = Cell { ch: 'é' as u32, fg: [1, 2, 3], bg: [4, 0, 0], flags: flags::FG_RGB | flags::BG_INDEXED | flags::BOLD };
+        let s = Screen { cols: 2, rows: 3, cursor: (1, 2), cursor_visible: true, full: false, lines: vec![(2, vec![cell, Cell::default()])] };
+        assert_eq!(Screen::decode(&s.encode()), Some(s));
+    }
+
+    #[test]
+    fn full_screen_of_max_size_fits_one_frame() {
+        let (cols, rows) = clamp_size(u16::MAX, u16::MAX);
+        let bytes = SCREEN_HEADER + rows as usize * (2 + cols as usize * CELL_BYTES);
+        assert!(bytes <= MAX_FRAME, "{cols}x{rows} = {bytes} bytes");
+        assert_eq!(clamp_size(0, 0), (1, 1));
+    }
+
+    #[test]
+    fn control_messages_are_camel_case_json() {
+        let json = serde_json::to_string(&ClientMsg::Resize { id: 3, cols: 80, rows: 24 }).unwrap();
+        assert_eq!(json, r#"{"type":"resize","id":3,"cols":80,"rows":24}"#);
+    }
+}
