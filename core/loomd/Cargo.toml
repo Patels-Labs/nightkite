@@ -1,0 +1,17 @@
+[package]
+name = "loomd"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+alacritty_terminal = "0.26.0"
+libc = "0.2.191"
+loom-proto = { version = "0.1.0", path = "../loom-proto" }
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["rt", "net", "io-util", "macros", "time", "sync"] }
+
+[dev-dependencies]
+loom-proto = { path = "../loom-proto" }
+serde_json = "1.0.157"

@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["core/loom-proto", "core/loomd"]
+
+[workspace.package]
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -281,6 +281,15 @@ Loom works like the Claude Code app: you open a folder and agents run in it. The
 ## 5. Milestones
 
 1. **Skeleton.** `loomd` + socket + one shell PTY rendered by the Metal renderer; `build.sh`; `--self-test`; `--bench-latency`.
+   - **Done (daemon side):** `core/loom-proto` (frames, JSON control messages, 12-byte cells with symbolic colours so each client applies its own theme) and `core/loomd`:
+     - one socket per user, held by a lock file; directory 0700, socket 0600; peers must be the same user;
+     - terminals are owned by the daemon: open, attach, detach, resize, close; a client can disconnect and re-attach to a full snapshot;
+     - each subscriber has its own pending rows and gets the latest screen when it has room, never a queue; output is parsed with a per-wake budget so one flooding terminal can't stall the others;
+     - `loomd --self-test`, and end-to-end tests on a temp socket (output, re-attach, resize, exit, a 20 MB flood, bad frames, Hello first, a second daemon stepping aside), run by `./build.sh`;
+     - `build.sh` builds and signs `loomd` into `Contents/Helpers/` before the app.
+     - Measured: an `alacritty_terminal` cell is 24 bytes, as §2.1 assumed.
+   - **Still to do:** the Swift client (`LoomKit`), spawning `loomd` from the app, the Metal renderer, `--bench-latency`.
+   - **Deferred, on purpose:** `loom-hold` per-agent holders, exit after 10 idle minutes, the fd handover on update, combining marks (dropped for now), pacing screens to the client's display cadence (fixed 8 ms tick for now).
 2. **Agents.** Folders, Claude Code and Codex in a folder as chat and terminal (one session, switchable), hooks plus state, the agents and Files panels, tabs and breadcrumbs, ⌘J to the next agent that needs you, the overview tab, notifications, permission prompts in chat and tiles.
 3. **Editor and review.** Editor (code, Markdown, notebooks) with the agent-conflict banner, the folder's diffs with per-agent attribution, review notes, "Ask agent to commit", the palette.
 4. **Sessions and polish.** Session search and archive, usage meters, Settings, empty and error states, all `--bench-*` passing, handover on update.
