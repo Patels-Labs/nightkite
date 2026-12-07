@@ -1,0 +1,42 @@
+# Source of truth for Loom.xcodeproj. Regenerate with: xcodegen
+name: Loom
+options:
+  bundleIdPrefix: com.heetpatel
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: "-"          # sign to run locally until a team is set
+    ENABLE_HARDENED_RUNTIME: YES
+    ARCHS: arm64
+targets:
+  Loom:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/Loom
+        type: syncedFolder           # new files show up in Xcode without regenerating
+      - path: Resources/Loom.icon          # Stable (Release)
+        buildPhase: resources
+      - path: Resources/LoomDev.icon       # Debug: what you see while developing
+        buildPhase: resources
+      - path: Resources/LoomPreview.icon   # Preview builds, when we cut them
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.heetpatel.loom
+        PRODUCT_NAME: Loom
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Loom
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        INFOPLIST_KEY_NSHumanReadableCopyright: ""
+      configs:
+        Debug:
+          ASSETCATALOG_COMPILER_APPICON_NAME: LoomDev
+        Release:
+          ASSETCATALOG_COMPILER_APPICON_NAME: Loom   # LoomPreview for a preview build
