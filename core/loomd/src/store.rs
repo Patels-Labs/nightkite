@@ -1,0 +1,146 @@
+//! Folders and sessions: what the user opened and what runs in it. Saved beside the socket so they survive the
+//! daemon; terminals don't (until per-agent holders land), so a reloaded session comes back ended and resumable.
+
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use loom_proto::{Agent, Folder, Session, SessionState};
+use serde::{Deserialize, Serialize};
+
+#[derive(Default, Serialize, Deserialize)]
+struct Saved {
+    folders: Vec<Folder>,
+    sessions: Vec<Session>,
+}
+
+pub struct Store {
+    path: PathBuf,
+    pub folders: Vec<Folder>,
+    pub sessions: Vec<Session>,
+}
+
+impl Store {
+    /// Loads `path` if it exists. Sessions that were running when the last daemon stopped are now ended.
+    pub fn load(path: PathBuf) -> Store {
+        let saved: Saved = fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions };
+        for s in &mut store.sessions {
+            if s.terminal.take().is_some() || s.state != SessionState::Ended {
+                s.state = SessionState::Ended;
+                s.detail = "Loom’s core restarted".into();
+            }
+        }
+        store
+    }
+
+    /// Writes atomically (temp file + rename), so a crash mid-write never loses the list.
+    pub fn save(&self) {
+        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone() };
+        let tmp = self.path.with_extension("json.tmp");
+        let ok = serde_json::to_vec_pretty(&saved).map_err(io::Error::other).and_then(|b| fs::write(&tmp, b)).and_then(|_| fs::rename(&tmp, &self.path));
+        if let Err(e) = ok {
+            eprintln!("loomd: saving {}: {e}", self.path.display());
+        }
+    }
+
+    /// Adds a folder (or returns the one already open at that path).
+    pub fn add_folder(&mut self, path: &str) -> io::Result<Folder> {
+        let path = fs::canonicalize(path)?;
+        if !path.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a folder"));
+        }
+        let path = path.to_string_lossy().into_owned();
+        if let Some(f) = self.folders.iter().find(|f| f.path == path) {
+            return Ok(f.clone());
+        }
+        let id = self.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+        let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+        let folder = Folder { id, path, name };
+        self.folders.push(folder.clone());
+        self.save();
+        Ok(folder)
+    }
+
+    pub fn new_session(&mut self, folder: u32, agent: Agent, title: Option<String>) -> Session {
+        let title = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
+            match agent {
+                Agent::Shell => "Shell",
+                Agent::Claude => "Claude Code",
+                Agent::Codex => "Codex",
+            }
+            .into()
+        });
+        let now = now();
+        let s = Session { id: uuid(), folder, agent, title, state: SessionState::Starting, detail: String::new(), terminal: None, created: now, active: now, archived: false };
+        self.sessions.push(s.clone());
+        s
+    }
+
+    pub fn folder(&self, id: u32) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.id == id)
+    }
+
+    pub fn session(&self, id: &str) -> Option<&Session> {
+        self.sessions.iter().find(|s| s.id == id)
+    }
+
+    /// Changes a session, stamps it active, saves, and returns the new value.
+    pub fn update(&mut self, id: &str, change: impl FnOnce(&mut Session)) -> Option<Session> {
+        let s = self.sessions.iter_mut().find(|s| s.id == id)?;
+        change(s);
+        s.active = now();
+        let s = s.clone();
+        self.save();
+        Some(s)
+    }
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// A random (version 4) UUID, lowercase. Claude Code takes it as `--session-id`.
+pub fn uuid() -> String {
+    let mut b = [0u8; 16];
+    if fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).is_err() {
+        let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos().to_le_bytes();
+        b.copy_from_slice(&t[..16]);
+    }
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uuid_is_v4_shaped() {
+        let u = uuid();
+        assert_eq!(u.len(), 36);
+        assert_eq!(&u[14..15], "4");
+        assert!(matches!(&u[19..20], "8" | "9" | "a" | "b"));
+        assert_ne!(u, uuid());
+    }
+
+    #[test]
+    fn reload_ends_running_sessions_and_keeps_folders() {
+        let dir = std::env::temp_dir().join(format!("loomd-store-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        let mut s = Store::load(path.clone());
+        let f = s.add_folder(dir.to_str().unwrap()).unwrap();
+        assert_eq!(s.add_folder(dir.to_str().unwrap()).unwrap().id, f.id, "same path, same folder");
+        let id = s.new_session(f.id, Agent::Claude, None).id;
+        s.update(&id, |x| { x.terminal = Some(3); x.state = SessionState::Working });
+        let again = Store::load(path);
+        assert_eq!(again.folders, vec![f]);
+        let x = again.session(&id).unwrap();
+        assert_eq!((x.state, x.terminal, x.title.as_str()), (SessionState::Ended, None, "Claude Code"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
