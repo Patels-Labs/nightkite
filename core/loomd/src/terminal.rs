@@ -32,7 +32,8 @@ pub enum Cmd {
 
 /// Live grid kept in memory; older rows will spill to disk (architecture §2.1).
 const SCROLLBACK: usize = 2_000;
-/// Screens go out at most this often. ponytail: fixed ~120 Hz; follow the client's display cadence later.
+/// Screens go out at most this often, but the first change after a quiet spell goes out at once
+/// (typing stays immediate; floods are batched). ponytail: fixed ~120 Hz; follow the client's display cadence later.
 const TICK: Duration = Duration::from_millis(8);
 /// Bytes parsed per wake before yielding, so one flooding terminal can't starve the rest.
 const READ_BUDGET: usize = 1 << 20;
@@ -92,6 +93,7 @@ impl Terminal {
         let mut dirty = false;
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_flush = tokio::time::Instant::now();
 
         'run: loop {
             tokio::select! {
@@ -146,9 +148,16 @@ impl Terminal {
                     if dirty {
                         self.collect_damage(&mut subs);
                         dirty = false;
+                        last_flush = tokio::time::Instant::now();
                     }
-                    self.flush(&mut subs);
+                    self.flush(&mut subs); // retries subscribers that were full last time
                 }
+            }
+            if dirty && last_flush.elapsed() >= TICK {
+                self.collect_damage(&mut subs);
+                dirty = false;
+                self.flush(&mut subs);
+                last_flush = tokio::time::Instant::now();
             }
         }
 

@@ -1,21 +1,21 @@
+import AppKit
 import SwiftUI
 
 @main
 struct LoomApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     init() { SelfTest.runIfRequested() }
 
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        // One window, one terminal for milestone 1. Closing it quits; the shell lives on in loomd.
+        Window("Loom", id: "main") {
+            TerminalPane()
+                .frame(minWidth: 480, minHeight: 280)
         }
         .defaultSize(width: 1440, height: 900)
     }
 }
 
-struct ContentView: View {
-    var body: some View {
-        Text("Loom")
-            .font(.largeTitle)
-            .frame(minWidth: 800, minHeight: 500)
-    }
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

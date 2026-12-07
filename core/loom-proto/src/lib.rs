@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -90,6 +90,8 @@ pub enum ClientMsg {
 pub enum DaemonMsg {
     Hello { version: u32, pid: u32 },
     Opened { id: u32 },
+    /// Every Open and Attach gets exactly one reply (Opened, Attached or Error), in request order.
+    Attached { id: u32 },
     Exited { id: u32 },
     Error { message: String },
 }
