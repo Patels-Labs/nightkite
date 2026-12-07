@@ -1,0 +1,66 @@
+#!/bin/zsh
+# Loom's CI, run on this Mac instead of a GitHub macOS runner (the repo stays private; no runner minutes).
+# Same jobs as Glint/Cubby's dmg.yml:
+#   ./build.sh           build Release, sign (Apple Development, else ad hoc), self-test
+#   ./build.sh run       the same, then launch it
+#   ./build.sh release   Developer ID + hardened runtime, self-test, DMG, notarize, staple → build/Loom-<version>.dmg
+# Notarization uses the notarytool keychain profile "notary" (same as Glint); override with NOTARY_PROFILE.
+set -euo pipefail
+cd "${0:A:h}"
+MODE="${1:-}"
+
+[[ project.yml -nt Loom.xcodeproj/project.pbxproj ]] && xcodegen -q
+xcodebuild -project Loom.xcodeproj -scheme Loom -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' \
+  CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v "AppIntents" >&2)
+APP=build/Loom.app
+rm -rf "$APP"
+cp -R build/DerivedData/Build/Products/Release/Loom.app "$APP"
+
+# A stable identity keeps permission grants across rebuilds; release needs Developer ID for notarization.
+KIND="Apple Development"; [[ "$MODE" == release ]] && KIND="Developer ID Application"
+IDENTITY="${LOOM_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -v k="$KIND" 'index($0, k) {print $2; exit}')}"
+if [[ "$MODE" == release ]]; then
+  [[ -n "$IDENTITY" ]] || { echo "No Developer ID Application certificate in the keychain" >&2; exit 1; }
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+else
+  codesign --force --sign "${IDENTITY:--}" "$APP"
+fi
+codesign --verify --strict "$APP"
+"$APP/Contents/MacOS/Loom" --self-test
+echo "Built $APP (signed: ${IDENTITY:-ad-hoc})"
+
+if [[ "$MODE" == run ]]; then
+  pkill -x Loom || true
+  open "$APP"
+fi
+
+if [[ "$MODE" == release ]]; then
+  VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")
+  DMG="build/Loom-$VERSION.dmg"
+  rm -rf build/dmg "$DMG"
+  mkdir -p build/dmg
+  cp -R "$APP" build/dmg/
+  ln -s /Applications build/dmg/Applications
+  hdiutil create -volname Loom -srcfolder build/dmg -ov -format UDZO "$DMG" >/dev/null
+  rm -rf build/dmg
+  codesign --force --timestamp --sign "$IDENTITY" "$DMG"
+
+  AUTH=(--keychain-profile "${NOTARY_PROFILE:-notary}")
+  # Upload, then poll: a long --wait dies on any network blip, and first submissions can take an hour.
+  ID=$(xcrun notarytool submit "$DMG" "${AUTH[@]}" --output-format json | plutil -extract id raw -)
+  echo "Submitted $DMG to Apple's notary service ($ID); waiting…"
+  STATUS=""
+  while [[ -z "$STATUS" || "$STATUS" == "In Progress" ]]; do
+    sleep 30
+    STATUS=$(xcrun notarytool info "$ID" "${AUTH[@]}" --output-format json 2>/dev/null | plutil -extract status raw - 2>/dev/null || true)
+  done
+  if [[ "$STATUS" != Accepted ]]; then
+    echo "Notarization $STATUS:" >&2
+    xcrun notarytool log "$ID" "${AUTH[@]}" >&2 || true
+    exit 1
+  fi
+  xcrun stapler staple "$DMG"
+  xcrun stapler staple "$APP"
+  spctl --assess --type open --context context:primary-signature -v "$DMG"
+  echo "Notarized $DMG"
+fi

@@ -1,0 +1,84 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.96078,0.54118,0.14118,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.18039,0.10588,0.04314,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "warp-over.svg",
+          "name": "warp-over"
+        },
+        {
+          "fill": {
+            "solid": "srgb:0.18431,0.35686,1.00000,1.00000"
+          },
+          "glass": false,
+          "image-name": "weft-agent.svg",
+          "name": "weft-agent"
+        },
+        {
+          "glass": false,
+          "image-name": "wefts.svg",
+          "name": "wefts"
+        },
+        {
+          "glass": false,
+          "image-name": "warps.svg",
+          "name": "warps"
+        }
+      ],
+      "lighting": "combined",
+      "name": "Threads",
+      "position": {
+        "scale": 1.18,
+        "translation-in-points": [
+          0,
+          0
+        ]
+      },
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "grid.svg",
+          "name": "grid",
+          "opacity": 0.25
+        }
+      ],
+      "name": "Grid",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}
