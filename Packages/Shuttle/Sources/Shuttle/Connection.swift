@@ -42,7 +42,9 @@ public final class DaemonConnection: @unchecked Sendable {
         }
         guard ok == 0 else { let e = errno; Darwin.close(fd); throw ShuttleError.system("connect \(path)", e) }
 
-        var pid: Int32 = 0
+        // The kernel's word for who is listening, not the daemon's: used to stop it, so it must not be spoofable.
+        var pid: Int32 = 0, len = socklen_t(MemoryLayout<Int32>.size)
+        getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len)
         var buffer = Data()
         // Something that isn't loomd (or a wedged one) must not hang the caller: bound the handshake.
         var timeout = timeval(tv_sec: 2, tv_usec: 0), none = timeval()
@@ -52,12 +54,12 @@ public final class DaemonConnection: @unchecked Sendable {
             while true {
                 let frame = try Self.readFrame(fd, &buffer)
                 guard frame.kind == Wire.Kind.control.rawValue, let msg = DaemonMsg(json: frame.payload) else { continue }
-                if case let .hello(version, p) = msg {
-                    guard version == Wire.protocolVersion else { throw ShuttleError.versionMismatch(version: version, pid: p) }
-                    pid = p
+                if case let .hello(version, _) = msg {
+                    guard version == Wire.protocolVersion else { throw ShuttleError.versionMismatch(version: version, pid: pid) }
                     break
                 }
-                if case let .error(m) = msg { throw ShuttleError.daemon(m) }
+                // Protocol 1 daemons refused a newer hello with an error instead of their own hello.
+                if case let .error(m) = msg { throw m.hasPrefix("expected hello") ? ShuttleError.versionMismatch(version: 1, pid: pid) : .daemon(m) }
             }
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &none, socklen_t(MemoryLayout<timeval>.size))
         } catch {

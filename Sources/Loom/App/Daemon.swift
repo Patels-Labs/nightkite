@@ -32,7 +32,7 @@ final class Screen: @unchecked Sendable {
 final class Daemon {
     static let shared = Daemon()
 
-    enum Event { case draw, exited, disconnected }
+    enum Event { case draw(Grid, appliedAt: CFTimeInterval), exited, disconnected }
     typealias Handler = (Event) -> Void
 
     /// Where this build's daemon lives. Debug and the bench get their own, so they never touch your real sessions.
@@ -54,8 +54,6 @@ final class Daemon {
     private var pending: [(attach: UInt32?, handler: Handler, reply: CheckedContinuation<UInt32?, Never>)] = []
 
     var daemonPID: Int32? { conn?.daemonPID }
-
-    func screen(_ id: UInt32) -> Screen { screens.get(id) }
 
     /// Opens a terminal; `handler` is registered before any of its events are delivered.
     func open(program: String? = nil, cwd: String?, cols: UInt16, rows: UInt16, handler: @escaping Handler) async -> UInt32? {
@@ -90,7 +88,7 @@ final class Daemon {
                 c.start(onFrame: { f in
                     if f.kind == Wire.Kind.screen.rawValue {
                         guard screens.get(f.channel).apply(f.payload) else { return }
-                        DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.terminals[f.channel]?(.draw) } }
+                        DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.draw(f.channel) } }
                     } else {
                         DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.control(f) } }
                     }
@@ -104,6 +102,13 @@ final class Daemon {
         }
     }
 
+    /// Always takes the grid (clearing its queued flag), even if no view is listening yet, so draws can't stall.
+    private func draw(_ id: UInt32) {
+        let screen = screens.get(id)
+        let grid = screen.take()
+        terminals[id]?(.draw(grid, appliedAt: screen.appliedAt))
+    }
+
     private func control(_ f: Wire.Frame) {
         guard f.kind == Wire.Kind.control.rawValue, let msg = DaemonMsg(json: f.payload) else { return }
         switch msg {
@@ -112,9 +117,11 @@ final class Daemon {
             let p = pending.removeFirst()
             terminals[id] = p.handler
             p.reply.resume(returning: id)
+            draw(id)  // a first frame that beat this reply
         case let .attached(id):
             guard !pending.isEmpty else { return }
             pending.removeFirst().reply.resume(returning: id)
+            draw(id)
         case let .error(message):
             FileHandle.standardError.write(Data("loomd: \(message)\n".utf8))
             guard !pending.isEmpty else { return }

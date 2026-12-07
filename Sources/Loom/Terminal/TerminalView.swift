@@ -113,11 +113,9 @@ final class TerminalView: NSView {
 
     private func receive(_ event: Daemon.Event) {
         switch event {
-        case .draw:
-            guard let id else { return }
-            let screen = Daemon.shared.screen(id)
-            grid = screen.take()
-            lastFrameAt = screen.appliedAt
+        case let .draw(latest, appliedAt):
+            grid = latest
+            lastFrameAt = appliedAt
             draw(onPresented: onPresent)
             onPresent = nil
         case .exited:
