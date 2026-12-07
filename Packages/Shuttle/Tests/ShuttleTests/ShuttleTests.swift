@@ -1,0 +1,116 @@
+import Foundation
+import Testing
+@testable import Shuttle
+
+// Byte-level checks against the Rust side's own tests (core/loom-proto), so the two stay in step.
+
+@Test func frameLayoutMatchesRust() throws {
+    var f = Wire.frame(.input, channel: 7, Data("ls\n".utf8))
+    #expect(Array(f) == [3, 0, 0, 0, 1, 7, 0, 0, 0, 0x6c, 0x73, 0x0a])
+    let frame = try #require(try Wire.takeFrame(&f))
+    #expect(frame.channel == 7 && frame.payload == Data("ls\n".utf8) && f.isEmpty)
+}
+
+@Test func oversizedFrameIsRejected() {
+    var f = Data([0x01, 0x00, 0x10, 0x00, 0, 0, 0, 0, 0])  // len = 1 MiB + 1
+    #expect(throws: Wire.DecodeError.tooLarge((1 << 20) + 1)) { try Wire.takeFrame(&f) }
+}
+
+@Test func controlJSONMatchesSerde() throws {
+    let frame = ClientMsg.resize(id: 3, cols: 80, rows: 24).frame
+    let json = try JSONSerialization.jsonObject(with: frame.dropFirst(Wire.header)) as? [String: Any]
+    #expect(json?["type"] as? String == "resize" && json?["cols"] as? Int == 80)
+    #expect(DaemonMsg(json: Data(#"{"type":"opened","id":4}"#.utf8)) == .opened(id: 4))
+}
+
+@Test func gridAppliesAPartialScreen() {
+    // cols 2, rows 3, cursor (1,2), visible, 1 line: row 2 = "é" (bold, rgb fg) + blank
+    var p = Data([2, 0, 3, 0, 1, 0, 2, 0, 1, 0, 1, 0, 2, 0])
+    p += Data([0xE9, 0, 0, 0, 1, 2, 3, 4, 0, 0]) + Data([0x12, 0])  // fgRGB | bgIndexed | bold
+    p += Data(repeating: 0, count: 12)
+    var g = Grid()
+    let applied = g.apply(p)
+    #expect(applied)
+    #expect(g.cols == 2 && g.rows == 3 && g.cursor == (1, 2) && g.cursorVisible)
+    #expect(g.cells[4].ch == 0xE9 && g.cells[4].flags == 0x12 && g.cells[4].fg == (1, 2, 3))
+    let truncated = g.apply(p.dropLast())
+    #expect(!truncated)
+}
+
+/// The real thing: Swift client ↔ Rust daemon on a temp socket. Skipped if loomd hasn't been built.
+@Test func talksToARealDaemon() throws {
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
+    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    let dir = FileManager.default.temporaryDirectory.appending(path: "shuttle-\(getpid())")
+    let socket = dir.appending(path: "loomd.sock").path
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let conn = try DaemonLauncher.connect(socket: socket, helper: helper)
+    defer { kill(conn.daemonPID, SIGTERM) }
+
+    let state = Mutex(Grid(), [DaemonMsg]())
+    conn.start(onFrame: { f in
+        state.update { grid, msgs in
+            if f.kind == Wire.Kind.screen.rawValue { grid.apply(f.payload) }
+            else if let m = DaemonMsg(json: f.payload) { msgs.append(m) }
+        }
+    }, onClose: {})
+    conn.send(.open(program: "/bin/sh", cwd: "/tmp", cols: 80, rows: 24))
+    let id = try #require(wait { state.read { $1.compactMap { if case let .opened(id) = $0 { id } else { nil } }.first } })
+    conn.input(Data("printf 'loom-%s\\n' swift\n".utf8), to: id)
+    let seen = wait { state.read { g, _ in (0..<g.rows).contains { g.text(row: $0).contains("loom-swift") } ? true : nil } }
+    #expect(seen == true)
+}
+
+private func wait<T>(_ secs: Double = 10, _ probe: () -> T?) -> T? {
+    let end = Date().addingTimeInterval(secs)
+    while Date() < end { if let v = probe() { return v }; usleep(20_000) }
+    return nil
+}
+
+private final class Mutex: @unchecked Sendable {
+    private let lock = NSLock()
+    private var grid: Grid
+    private var msgs: [DaemonMsg]
+    init(_ g: Grid, _ m: [DaemonMsg]) { grid = g; msgs = m }
+    func update(_ f: (inout Grid, inout [DaemonMsg]) -> Void) { lock.lock(); f(&grid, &msgs); lock.unlock() }
+    func read<T>(_ f: (Grid, [DaemonMsg]) -> T) -> T { lock.lock(); defer { lock.unlock() }; return f(grid, msgs) }
+}
+
+/// Keystroke → echoed screen frame, socket only (no UI): the daemon's share of the §3 latency budget.
+@Test func echoRoundTripIsFast() throws {
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
+    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    let dir = FileManager.default.temporaryDirectory.appending(path: "shuttle-echo-\(getpid())")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let conn = try DaemonLauncher.connect(socket: dir.appending(path: "loomd.sock").path, helper: helper)
+    defer { kill(conn.daemonPID, SIGTERM) }
+
+    let frames = Mutex(Grid(), [DaemonMsg]())
+    let arrived = NSCondition()
+    nonisolated(unsafe) var count = 0
+    conn.start(onFrame: { f in
+        frames.update { _, msgs in if let m = DaemonMsg(json: f.payload), f.kind == 0 { msgs.append(m) } }
+        if f.kind == Wire.Kind.screen.rawValue { arrived.lock(); count += 1; arrived.signal(); arrived.unlock() }
+    }, onClose: {})
+    conn.send(.open(program: "/bin/cat", cwd: "/tmp", cols: 80, rows: 24))
+    let id = try #require(wait { frames.read { $1.compactMap { if case let .opened(id) = $0 { id } else { nil } }.first } })
+    usleep(300_000)
+
+    var ms: [Double] = []
+    for _ in 0..<50 {
+        arrived.lock(); let before = count; arrived.unlock()
+        let t = DispatchTime.now().uptimeNanoseconds
+        conn.input(Data("x".utf8), to: id)
+        arrived.lock()
+        while count == before { if !arrived.wait(until: Date().addingTimeInterval(1)) { break } }
+        arrived.unlock()
+        ms.append(Double(DispatchTime.now().uptimeNanoseconds - t) / 1e6)
+        usleep(20_000)
+    }
+    let p50 = ms.sorted()[ms.count / 2]
+    print("echo round trip p50 \(p50) ms, max \(ms.max()!) ms")
+    #expect(p50 < 3)
+}

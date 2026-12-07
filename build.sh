@@ -9,9 +9,11 @@ set -euo pipefail
 cd "${0:A:h}"
 MODE="${1:-}"
 
-# Rust first: the daemon's tests (real shells on a temp socket) gate the build.
+# Rust first: the daemon's tests (real shells on a temp socket) gate the build. Then the Swift client's,
+# which talk to a real debug loomd. The Xcode build itself compiles loomd into Contents/Helpers.
 cargo test --locked --workspace -q
-cargo build --locked --release -p loomd -q
+cargo build --locked -p loomd -q
+swift test --package-path Packages/Shuttle -q 2>&1 | grep -E "error|failed|passed after" | tail -3
 
 [[ project.yml -nt Loom.xcodeproj/project.pbxproj ]] && xcodegen -q
 xcodebuild -project Loom.xcodeproj -scheme Loom -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' \
@@ -19,8 +21,6 @@ xcodebuild -project Loom.xcodeproj -scheme Loom -configuration Release -derivedD
 APP=build/Loom.app
 rm -rf "$APP"
 cp -R build/DerivedData/Build/Products/Release/Loom.app "$APP"
-mkdir -p "$APP/Contents/Helpers"
-cp target/release/loomd "$APP/Contents/Helpers/"
 
 # A stable identity keeps permission grants across rebuilds; release needs Developer ID for notarization.
 KIND="Apple Development"; [[ "$MODE" == release ]] && KIND="Developer ID Application"

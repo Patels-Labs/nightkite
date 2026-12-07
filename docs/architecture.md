@@ -1,6 +1,6 @@
 # Loom architecture plan
 
-Status: plan in use. App skeleton built (Xcode project, local CI); daemon not started. Date: 7 December 2026.
+Status: plan in use. Milestone 1 (skeleton) done. Date: 7 December 2026.
 
 Fixed constraints:
 - Rust core and a Swift UI (AppKit + SwiftUI).
@@ -13,7 +13,7 @@ What the toolchain gives us (updated 7 Dec 2026, when Xcode replaced Command Lin
 - **`.icon` files compile directly.** Icon Composer packages in `Resources/` become the app icon (`LoomDev` for Debug, `Loom` for Release, `LoomPreview` for preview builds); no hand-made `.icns`.
 - **Instruments and `xctrace`** are available to check the §3 numbers (Metal System Trace, Time Profiler), alongside the app's own `--bench-*` flags.
 - **XCTest** is available for Swift unit tests; `--self-test` stays as the quick check `build.sh` runs on every build.
-- **cargo isn't installed yet.** Install it with rustup before the daemon's first build.
+- **cargo** comes from rustup; the Xcode build phase sources `~/.cargo/env` and builds `loomd` into `Contents/Helpers/`.
 
 ## 0. Shape of the system
 
@@ -22,7 +22,7 @@ Loom.app (Swift, AppKit + SwiftUI)          loomd (Rust, one per user)
   windows, panels + tabs, palette, settings  ◄──►   PTYs, terminal state (alacritty_terminal)
   Metal terminal renderer                     agents: launch, hooks, state machine
   code/diff view (CoreText)                   folder status and diffs (gix, read-only), FSEvents
-  LoomKit: protocol client (Swift)            tree-sitter highlighting, diffs
+  Shuttle: protocol client (Swift)            tree-sitter highlighting, diffs
             ▲  Unix socket, framed            sqlite (rusqlite), scrollback spill
             │                                 Relay endpoint (quinn + snow, loom-remote)
             │                                 chat sessions (Agent SDK / codex app-server)
@@ -187,7 +187,7 @@ Every PR runs `--self-test` (logic asserts). The benches run on demand, and befo
 ```
 loom/
 ├── build.sh                 # local CI: Rust + Xcode → signed, self-tested build/Loom.app (release: notarized DMG)
-├── project.yml              # XcodeGen spec → Loom.xcodeproj (app target; LoomKit as a local Swift package)
+├── project.yml              # XcodeGen spec → Loom.xcodeproj (app target; Shuttle as a local Swift package)
 ├── .githooks/pre-push       # main → ./build.sh, v* tags → ./build.sh release
 ├── Cargo.toml               # Rust workspace
 ├── core/
@@ -207,7 +207,7 @@ loom/
 │   ├── Loom/                # app: App/, Sidebar/, Chat/, Terminal/ (Metal), Editor/, Review/, Search/, Relay/, Settings/, Palette/
 │   │   ├── App/SelfTest.swift, Bench.swift, Demo.swift   # --self-test, --bench-*, --demo-*
 │   │   └── Terminal/Terminal.metal                       # compiled to default.metallib at build time
-│   └── LoomKit/             # socket client, frames, generated Codable types (Package.swift of its own)
+│   └── Shuttle/             # socket client, frames, generated Codable types (Package.swift of its own)
 ├── Resources/               # Loom.icon, LoomDev.icon, LoomPreview.icon (from design/icon/build.py), Loom.entitlements
 ├── design/icon/             # icon source: build.py → the three .icon packages
 ├── docs/                    # design-system link, research.md, architecture.md
@@ -286,10 +286,15 @@ Loom works like the Claude Code app: you open a folder and agents run in it. The
      - terminals are owned by the daemon: open, attach, detach, resize, close; a client can disconnect and re-attach to a full snapshot;
      - each subscriber has its own pending rows and gets the latest screen when it has room, never a queue; output is parsed with a per-wake budget so one flooding terminal can't stall the others;
      - `loomd --self-test`, and end-to-end tests on a temp socket (output, re-attach, resize, exit, a 20 MB flood, bad frames, Hello first, a second daemon stepping aside), run by `./build.sh`;
-     - `build.sh` builds and signs `loomd` into `Contents/Helpers/` before the app.
      - Measured: an `alacritty_terminal` cell is 24 bytes, as §2.1 assumed.
-   - **Still to do:** the Swift client (`LoomKit`), spawning `loomd` from the app, the Metal renderer, `--bench-latency`.
-   - **Deferred, on purpose:** `loom-hold` per-agent holders, exit after 10 idle minutes, the fd handover on update, combining marks (dropped for now), pacing screens to the client's display cadence (fixed 8 ms tick for now).
+   - **Done (app side):**
+     - `Packages/Shuttle`: the Swift protocol client (frames, control messages, screen grid, connect-or-spawn). Its tests check the bytes against the Rust side and talk to a real `loomd`, including an echo round trip (0.6 ms p50).
+     - The app builds `loomd` in an Xcode build phase into `Contents/Helpers/`, spawns it detached, and reattaches to the last terminal on relaunch. Debug builds use `loomd-dev.sock` and replace the dev daemon when `loomd` was rebuilt.
+     - Metal renderer: CoreText glyph atlas (with Nerd Font fallback for prompt icons), two instanced draws (backgrounds, glyphs), the palette resolved per appearance, the cursor in ink. `--self-test` renders offscreen and checks the pixels.
+     - Keyboard: printable text, control keys, cursor and editing keys, paste.
+     - `--bench-latency` (Release, this Mac): **p50 5.8 ms, p99 11.9 ms** keystroke to present; 0.24 ms of that is the socket. Two drawables and no vsync wait were what got it there.
+   - **LoomKit** is a separate repo (`Patels-Labs/LoomKit`): the Glass & Motion UI components, shared with other apps. Loom depends on it from milestone 2.
+   - **Deferred, on purpose:** application cursor-key mode (DECCKM) and other terminal modes in the screen header, underline/strikeout drawing, colour emoji, `loom-hold` per-agent holders, exit after 10 idle minutes, the fd handover on update, combining marks (dropped for now), pacing screens to the client's display cadence (fixed 8 ms tick for now).
 2. **Agents.** Folders, Claude Code and Codex in a folder as chat and terminal (one session, switchable), hooks plus state, the agents and Files panels, tabs and breadcrumbs, ⌘J to the next agent that needs you, the overview tab, notifications, permission prompts in chat and tiles.
 3. **Editor and review.** Editor (code, Markdown, notebooks) with the agent-conflict banner, the folder's diffs with per-agent attribution, review notes, "Ask agent to commit", the palette.
 4. **Sessions and polish.** Session search and archive, usage meters, Settings, empty and error states, all `--bench-*` passing, handover on update.

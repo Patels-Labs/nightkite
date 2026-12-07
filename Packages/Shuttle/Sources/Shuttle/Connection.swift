@@ -1,0 +1,147 @@
+import Darwin
+import Foundation
+
+public enum ShuttleError: Error, CustomStringConvertible {
+    case system(String, Int32)
+    case daemon(String)
+    case closed
+
+    public var description: String {
+        switch self {
+        case let .system(what, err): "\(what): \(String(cString: strerror(err)))"
+        case let .daemon(msg): "loomd: \(msg)"
+        case .closed: "loomd closed the connection"
+        }
+    }
+}
+
+/// A connection to loomd over its Unix socket. Reads on a dedicated thread (lowest latency for screen frames);
+/// writes are serialised by a lock and may come from any thread.
+public final class DaemonConnection: @unchecked Sendable {
+    public let daemonPID: Int32
+    private let fd: Int32
+    private let writeLock = NSLock()
+    private let leftover: Data
+
+    /// Connects and does the Hello handshake. Throws if nothing is listening or the protocol differs.
+    public init(socket path: String) throws {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw ShuttleError.system("socket", errno) }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) // a dead daemon must not kill the app
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { Darwin.close(fd); throw ShuttleError.system("socket path too long", ENAMETOOLONG) }
+        withUnsafeMutableBytes(of: &addr.sun_path) { dst in dst.copyBytes(from: bytes) }
+        let ok = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard ok == 0 else { let e = errno; Darwin.close(fd); throw ShuttleError.system("connect \(path)", e) }
+
+        var pid: Int32 = 0
+        var buffer = Data()
+        do {
+            try Self.write(fd, ClientMsg.hello.frame)
+            while true {
+                let frame = try Self.readFrame(fd, &buffer)
+                guard frame.kind == Wire.Kind.control.rawValue, let msg = DaemonMsg(json: frame.payload) else { continue }
+                if case let .hello(version, p) = msg, version == Wire.protocolVersion { pid = p; break }
+                if case let .error(m) = msg { throw ShuttleError.daemon(m) }
+            }
+        } catch {
+            Darwin.close(fd)
+            throw error
+        }
+        self.fd = fd
+        daemonPID = pid
+        leftover = buffer
+    }
+
+    /// Starts delivering frames on a background thread. `onClose` runs once when the socket ends.
+    public func start(onFrame: @escaping @Sendable (Wire.Frame) -> Void, onClose: @escaping @Sendable () -> Void) {
+        let fd = fd, leftover = leftover
+        let thread = Thread {
+            var buffer = leftover
+            while let frame = try? Self.readFrame(fd, &buffer) { onFrame(frame) }
+            onClose()
+        }
+        thread.name = "Shuttle.read"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    public func send(_ msg: ClientMsg) { send(msg.frame) }
+
+    public func input(_ bytes: Data, to id: UInt32) { send(Wire.frame(.input, channel: id, bytes)) }
+
+    public func send(_ data: Data) {
+        writeLock.lock(); defer { writeLock.unlock() }
+        try? Self.write(fd, data)
+    }
+
+    public func close() { shutdown(fd, SHUT_RDWR) }
+
+    deinit { Darwin.close(fd) }
+
+    private static func write(_ fd: Int32, _ data: Data) throws {
+        try data.withUnsafeBytes { raw in
+            var off = 0
+            while off < raw.count {
+                let n = Darwin.write(fd, raw.baseAddress! + off, raw.count - off)
+                if n < 0 { if errno == EINTR { continue }; throw ShuttleError.system("write", errno) }
+                off += n
+            }
+        }
+    }
+
+    private static func readFrame(_ fd: Int32, _ buffer: inout Data) throws -> Wire.Frame {
+        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+        while true {
+            do { if let f = try Wire.takeFrame(&buffer) { return f } } catch { throw ShuttleError.daemon("oversized frame") }
+            let n = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if n < 0 { if errno == EINTR { continue }; throw ShuttleError.system("read", errno) }
+            if n == 0 { throw ShuttleError.closed }
+            buffer.append(contentsOf: chunk[0..<n])
+        }
+    }
+}
+
+/// Finds or starts the daemon. The daemon outlives the app; the app is just a client.
+public enum DaemonLauncher {
+    public static var defaultSocket: String {
+        FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Loom/loomd.sock").path
+    }
+
+    /// Connects to a running daemon, or spawns `helper` detached (its own session) and waits for it.
+    public static func connect(socket: String, helper: URL, timeout: TimeInterval = 3) throws -> DaemonConnection {
+        if let c = try? DaemonConnection(socket: socket) { return c }
+        try spawn(helper: helper, socket: socket)
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            do { return try DaemonConnection(socket: socket) } catch {
+                if Date() > deadline { throw error }
+                usleep(20_000)
+            }
+        }
+    }
+
+    /// `posix_spawn` with `POSIX_SPAWN_SETSID`, stdio to /dev/null and stderr to ~/Library/Logs/Loom/loomd.log.
+    public static func spawn(helper: URL, socket: String) throws {
+        let logs = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Loom")
+        try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions); defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 2, logs.appending(path: "loomd.log").path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr); defer { posix_spawnattr_destroy(&attr) }
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID))
+        let args = [helper.path, "--socket", socket].map { strdup($0) } + [nil]
+        defer { args.forEach { free($0) } }
+        var pid: pid_t = 0
+        let rc = posix_spawn(&pid, helper.path, &actions, &attr, args, environ)
+        guard rc == 0 else { throw ShuttleError.system("spawn \(helper.path)", rc) }
+    }
+}

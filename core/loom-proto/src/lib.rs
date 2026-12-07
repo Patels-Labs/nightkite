@@ -90,6 +90,8 @@ pub enum ClientMsg {
 pub enum DaemonMsg {
     Hello { version: u32, pid: u32 },
     Opened { id: u32 },
+    /// Every Open and Attach gets exactly one reply (Opened, Attached or Error), in request order.
+    Attached { id: u32 },
     Exited { id: u32 },
     Error { message: String },
 }

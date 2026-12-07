@@ -191,6 +191,7 @@ async fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached:
         ClientMsg::Attach { id } => {
             if send(daemon, id, Cmd::Attach(conn, out.clone())) {
                 attached.insert(id);
+                let _ = out.send(loom_proto::control(&DaemonMsg::Attached { id })).await;
             } else {
                 let _ = out.send(error(&format!("no terminal {id}"))).await;
             }

@@ -150,6 +150,7 @@ fn terminal_survives_the_client_and_reattach_gets_a_snapshot() {
     }; // client gone
     let mut c = d.client();
     c.send(&ClientMsg::Attach { id });
+    assert_eq!(c.wait_msg(|m| matches!(m, DaemonMsg::Attached { .. } | DaemonMsg::Error { .. })), DaemonMsg::Attached { id });
     c.wait_text(id, "loom-ok", 10);
     c.type_text(id, "printf 'loom-%s\\n' again\n");
     c.wait_text(id, "loom-again", 10);

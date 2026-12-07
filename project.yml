@@ -5,6 +5,9 @@ options:
   deploymentTarget:
     macOS: "26.0"
   createIntermediateGroups: true
+packages:
+  Shuttle:
+    path: Packages/Shuttle
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -27,8 +30,25 @@ targets:
         buildPhase: resources
       - path: Resources/LoomPreview.icon   # Preview builds, when we cut them
         buildPhase: resources
+    dependencies:
+      - package: Shuttle
+    postCompileScripts:
+      # The daemon ships inside the app. cargo is incremental, so this is ~free when Rust hasn't changed.
+      - name: Build loomd
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          . "$HOME/.cargo/env"
+          cd "$PROJECT_DIR"
+          if [ "$CONFIGURATION" = Release ]; then P=release; F=--release; else P=debug; F=; fi
+          cargo build --locked -q -p loomd $F
+          H="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+          mkdir -p "$H"
+          cp "target/$P/loomd" "$H/"
+          if [ "$CODE_SIGNING_ALLOWED" = YES ]; then codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$H/loomd"; fi
     settings:
       base:
+        ENABLE_USER_SCRIPT_SANDBOXING: NO   # the loomd phase runs cargo over the repo
         PRODUCT_BUNDLE_IDENTIFIER: com.heetpatel.loom
         PRODUCT_NAME: Loom
         GENERATE_INFOPLIST_FILE: YES

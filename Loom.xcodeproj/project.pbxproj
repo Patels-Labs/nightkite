@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		03F5AA3F44277B035954E3FD /* Shuttle in Frameworks */ = {isa = PBXBuildFile; productRef = DDCC8F3FFBFD389C1861BCFF /* Shuttle */; };
 		04F2D914794210C3335618AB /* LoomPreview.icon in Resources */ = {isa = PBXBuildFile; fileRef = 316DDDB1619EA07D0F0F6CD2 /* LoomPreview.icon */; };
 		1E0B96E563590F9EB3DBE7A3 /* LoomDev.icon in Resources */ = {isa = PBXBuildFile; fileRef = 28DF6A85D3AF68A8A9FE57E5 /* LoomDev.icon */; };
 		696D04E0B08E9A0654FB7DFC /* Loom.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8D64C407232F3B69518D3AE8 /* Loom.icon */; };
@@ -17,6 +18,7 @@
 		316DDDB1619EA07D0F0F6CD2 /* LoomPreview.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = LoomPreview.icon; sourceTree = "<group>"; };
 		8D64C407232F3B69518D3AE8 /* Loom.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Loom.icon; sourceTree = "<group>"; };
 		CFB0FB42BDCFD78AC68A01BF /* Loom.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Loom.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E50F42D131A19DB70DC4E009 /* Shuttle */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Shuttle; path = Packages/Shuttle; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -32,7 +34,26 @@
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		AFD89F6CCAADCCDB40EC765D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				03F5AA3F44277B035954E3FD /* Shuttle in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXGroup section */
+		1B2B68E2C82064F34C4B784C /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				E50F42D131A19DB70DC4E009 /* Shuttle */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
 		6114BBD5F32D87A441F33A24 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
@@ -52,6 +73,7 @@
 		B380268C9C7FBB9A4D2886D6 = {
 			isa = PBXGroup;
 			children = (
+				1B2B68E2C82064F34C4B784C /* Packages */,
 				EDDA3936F04F3310193794A3 /* Resources */,
 				6114BBD5F32D87A441F33A24 /* Sources */,
 				AE2495C2DD7C4012BED6E594 /* Products */,
@@ -76,7 +98,9 @@
 			buildConfigurationList = A89C1ED79CFFB2D69BAF407A /* Build configuration list for PBXNativeTarget "Loom" */;
 			buildPhases = (
 				11E15E109E1D18FEFC194441 /* Sources */,
+				2E3AED4AD468C106F17EA577 /* Build loomd */,
 				8BB123B3A0B5C3FB4CF01850 /* Resources */,
+				AFD89F6CCAADCCDB40EC765D /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -87,6 +111,7 @@
 			);
 			name = Loom;
 			packageProductDependencies = (
+				DDCC8F3FFBFD389C1861BCFF /* Shuttle */,
 			);
 			productName = Loom;
 			productReference = CFB0FB42BDCFD78AC68A01BF /* Loom.app */;
@@ -115,6 +140,9 @@
 			);
 			mainGroup = B380268C9C7FBB9A4D2886D6;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				6AEC8002A77BE2E1C0AA289B /* XCLocalSwiftPackageReference "Packages/Shuttle" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AE2495C2DD7C4012BED6E594 /* Products */;
 			projectDirPath = "";
@@ -138,6 +166,28 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		2E3AED4AD468C106F17EA577 /* Build loomd */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build loomd";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$CONFIGURATION\" = Release ]; then P=release; F=--release; else P=debug; F=; fi\ncargo build --locked -q -p loomd $F\nH=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers\"\nmkdir -p \"$H\"\ncp \"target/$P/loomd\" \"$H/\"\nif [ \"$CODE_SIGNING_ALLOWED\" = YES ]; then codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$H/loomd\"; fi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		11E15E109E1D18FEFC194441 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -154,6 +204,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Loom;
 				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Loom;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
@@ -173,6 +224,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = LoomDev;
 				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = Loom;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
@@ -340,6 +392,20 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		6AEC8002A77BE2E1C0AA289B /* XCLocalSwiftPackageReference "Packages/Shuttle" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/Shuttle;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		DDCC8F3FFBFD389C1861BCFF /* Shuttle */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Shuttle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 32B58EFB3FEA3E3E81D94DBD /* Project object */;
 }
