@@ -35,7 +35,11 @@ struct MainWindow: View {
             await daemon.start()
         }
         .onChange(of: front?.folder) { if let f = front?.folder { workspace.folder = f } }
-        .onChange(of: daemon.folders) { if daemon.loaded, !daemon.folders.contains(where: { $0.id == workspace.folder }) { workspace.folder = daemon.folders.first?.id } }
+        .onChange(of: daemon.folders) {
+            guard daemon.loaded else { return }
+            if !daemon.folders.contains(where: { $0.id == workspace.folder }) { workspace.folder = daemon.folders.first?.id }
+            workspace.prune(to: daemon.sessions)  // a removed folder's file tabs go with it
+        }
         .onChange(of: daemon.sessions) {
             Notifier.shared.badge(daemon.sessions)
             if daemon.loaded { workspace.prune(to: daemon.sessions) }
