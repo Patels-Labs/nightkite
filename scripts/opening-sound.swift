@@ -1,16 +1,17 @@
-// Renders Loom's opening sound, in step with the light (Sources/Loom/Welcome/Weave.metal, Intro.swift):
+// Renders Loom's opening sound, in step with the threads (Sources/Loom/Welcome/Intro.swift):
 //
 //   swift scripts/opening-sound.swift /tmp/opening.wav
 //   afconvert -f m4af -d aac -b 192000 /tmp/opening.wav Sources/Loom/Welcome/Opening.m4a
 //
-// Everything is synthesised here, nothing sampled, and kept soft: a warm low swell as the screen dims, a quiet pad
-// as the warp unrolls, felt-mallet notes rising gently as the weft is laid (panned with the shuttle), and a warm
-// low chord blooming as the window comes in, all rolled off above ~3 kHz and through a smooth hall. D major.
-// Quiet on purpose: an interface sound, peak -14 dBFS.
+// Everything is synthesised here, nothing sampled, and kept soft. A cue per thing on screen, at Intro's times:
+// a low swell as the screen dims; a bowed tone as each pale warp unrolls (0.6, 1.2, 1.8 s); a felt mallet that
+// flies across with each weft (2.4, 3.0, 3.6 s; the orange one a fifth higher); a breath of tension, then one soft,
+// deep pluck as all six pull taut (5.0 s); and a warm chord blooming as the window comes in, ringing out into the
+// welcome. D major, rolled off above ~3 kHz, through a smooth hall. Quiet on purpose: peak -14 dBFS.
 import Foundation
 
 let rate = 48_000.0
-let length = 7.0
+let length = 11.0
 let count = Int(rate * length)
 var left = [Double](repeating: 0, count: count)
 var right = [Double](repeating: 0, count: count)
@@ -21,56 +22,77 @@ func smooth(_ a: Double, _ b: Double, _ t: Double) -> Double {
     return x * x * (3 - 2 * x)
 }
 
-/// Adds a voice from `start` to `end`: `sample(t, local)` gives its value, `pan` -1...1 (equal power).
-func add(_ start: Double, _ end: Double, pan: Double = 0, _ sample: (Double, Double) -> Double) {
-    let l = cos((pan + 1) * .pi / 4), r = sin((pan + 1) * .pi / 4)
+/// Adds a voice from `start` to `end`: `sample(t, local)` gives its value, `pan(local)` -1...1 (equal power).
+func add(_ start: Double, _ end: Double, pan: @escaping (Double) -> Double = { _ in 0 }, _ sample: (Double, Double) -> Double) {
     for i in max(0, Int(start * rate))..<min(count, Int(end * rate)) {
         let t = Double(i) / rate
+        let p = pan(t - start)
         let v = sample(t, t - start)
-        left[i] += v * l
-        right[i] += v * r
+        left[i] += v * cos((p + 1) * .pi / 4)
+        right[i] += v * sin((p + 1) * .pi / 4)
     }
 }
+func at(_ p: Double) -> (Double) -> Double { { _ in p } }
 
 /// A soft tone: two slightly detuned sines (warmth, slow beating) and a touch of the octave.
 func soft(_ f: Double, _ u: Double) -> Double {
     0.5 * (sin(2 * .pi * f * 0.9995 * u) + sin(2 * .pi * f * 1.0005 * u)) + 0.15 * sin(4 * .pi * f * u)
 }
 
-// Swell: a low D and A rising slowly out of nothing as the screen dims.
+let cinch = 5.0
+
+// Swell: a low D and A rising slowly out of nothing as the screen dims, holding under the weaving.
 for (n, pan) in [(38.0, 0.0), (45, -0.2), (50, 0.2)] {
-    add(0, 4.6, pan: pan) { t, u in
-        let env = smooth(0, 1.8, t) * (1 - smooth(2.6, 4.6, t))
-        return 0.05 * env * soft(hz(n), u)
+    add(0, 7.0, pan: at(pan)) { t, u in
+        let env = smooth(0, 2.0, t) * (1 - smooth(cinch + 0.2, 7.0, t))
+        return 0.045 * env * soft(hz(n), u)
     }
 }
 
-// Warp: a quiet pad (F#3, A3) joining as the threads unroll.
-for (n, pan) in [(54.0, -0.3), (57, 0.3)] {
-    add(0.5, 4.4, pan: pan) { t, u in
-        let env = smooth(0.5, 1.8, t) * (1 - smooth(2.8, 4.4, t))
-        return 0.025 * env * soft(hz(n), u)
+// Warps: a bowed tone as each unrolls (centre, left, right), swelling in over its fall and holding, panned with it.
+for (start, n, pan) in [(0.6, 57.0, 0.0), (1.2, 54, -0.45), (1.8, 62, 0.45)] {
+    add(start, cinch + 0.6, pan: at(pan)) { t, u in
+        let env = smooth(start, start + 1.2, t) * (1 - smooth(cinch - 0.3, cinch + 0.6, t))
+        let vibrato = 1 + 0.002 * sin(2 * .pi * 4.5 * u) * smooth(0.6, 1.5, u)
+        return 0.022 * env * soft(hz(n) * vibrato, u)
     }
 }
 
-// Weft: a felt-mallet note per pair of rows, from the middle out (1.15-2.40 s, as the shader lays them), rising
-// gently through the pentatonic, the shuttle flying left then right. Slow attack, almost no overtones.
-let scale = [62.0, 64, 66, 69, 71, 74, 76, 78]
-for (k, note) in scale.enumerated() {
-    let start = 1.15 + 1.25 * Double(k) / Double(scale.count)
-    let f = hz(note)
-    add(start, start + 2.0, pan: k % 2 == 0 ? -0.35 : 0.35) { _, u in
-        let attack = smooth(0, 0.025, u)
-        let body = exp(-u * 2.2) * (sin(2 * .pi * f * u) + 0.08 * sin(4 * .pi * f * u) * exp(-u * 6))
-        return 0.02 * attack * body
+// Wefts: a felt mallet that flies across with each shuttle (top from the left, bottom from the right, the orange
+// from the left, a fifth up and a touch brighter), its echo trailing the thread.
+for (start, n, dir, gain) in [(2.4, 66.0, 1.0, 0.016), (3.0, 69, -1.0, 0.016), (3.6, 76, 1.0, 0.022)] {
+    let f = hz(n)
+    add(start, start + 2.6, pan: { u in dir * (-0.7 + 1.4 * min(1, u / 1.2)) }) { _, u in
+        let attack = smooth(0, 0.03, u)
+        let body = exp(-u * 1.9) * (sin(2 * .pi * f * u) + 0.12 * sin(4 * .pi * f * u) * exp(-u * 5))
+        return gain * attack * body
     }
 }
 
-// Bloom: D major add 9, low and warm, swelling as the window comes in (2.5-3.7 s), then a long, soft decay.
-for (n, pan) in [(50.0, 0), (57, -0.25), (62, 0.25), (64, -0.15), (66, 0.15)] {
-    add(2.4, length, pan: pan) { t, u in
-        let env = smooth(2.4, 3.6, t) * exp(-max(0, t - 3.6) * 0.8)
-        return 0.05 * env * soft(hz(n), u)
+// Tension: a quiet rising breath (filtered noise) into the cinch, cut as the threads pull taut.
+var seed: UInt64 = 7
+var noise = 0.0
+add(cinch - 0.9, cinch + 0.05) { t, _ in
+    seed = seed &* 6364136223846793005 &+ 1442695040888963407
+    let white = Double(Int64(bitPattern: seed >> 1)) / Double(Int64.max) - 0.5
+    noise += 0.06 * (white - noise)
+    return 0.05 * smooth(cinch - 0.9, cinch - 0.05, t) * (1 - smooth(cinch - 0.02, cinch + 0.05, t)) * noise
+}
+
+// The cinch: one soft, deep pluck, its pitch settling as the threads do, with a quiet octave above.
+add(cinch, cinch + 3.0) { _, u in
+    let attack = smooth(0, 0.012, u)
+    let f = hz(38) * (1 + 0.06 * exp(-u * 18))
+    let body = exp(-u * 2.4) * (sin(2 * .pi * f * u) + 0.35 * sin(4 * .pi * f * u) * exp(-u * 4))
+    return 0.17 * attack * body
+}
+
+// Bloom: D major add 9, low and warm, swelling as the light spreads and the window comes in, then a long decay
+// into the welcome.
+for (n, pan) in [(50.0, 0), (57, -0.25), (62, 0.25), (64, -0.15), (66, 0.15), (69, 0)] {
+    add(cinch + 0.3, length, pan: at(pan)) { t, u in
+        let env = smooth(cinch + 0.3, cinch + 1.5, t) * exp(-max(0, t - (cinch + 1.5)) * 0.75)
+        return 0.042 * env * soft(hz(n), u)
     }
 }
 
