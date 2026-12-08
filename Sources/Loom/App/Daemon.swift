@@ -217,6 +217,7 @@ final class Daemon {
             folders = f
             sessions = s
             loaded = true
+            prunePeeks()
         case let .folderChanged(f):
             if let i = folders.firstIndex(where: { $0.id == f.id }) { folders[i] = f } else { folders.append(f) }
         case let .folderRemoved(id):
@@ -229,11 +230,14 @@ final class Daemon {
             let old = sessions.first { $0.id == s.id }?.state
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }
             Notifier.shared.changed(s, from: old)
+            prunePeeks()
         case let .sessionRemoved(id):
             sessions.removeAll { $0.id == id }
             chats[id] = nil
+            prunePeeks()
         case let .peek(id, lines):
-            if peeks[id] != lines { peeks[id] = lines }
+            // A reply that outlived its terminal is dropped.
+            if peeks[id] != lines, sessions.contains(where: { $0.terminal == id }) { peeks[id] = lines }
         case let .chat(session, items, reset):
             guard followed[session] != nil else { return }
             var list = reset ? [] : chats[session] ?? []
@@ -253,7 +257,14 @@ final class Daemon {
     }
 
     /// The daemon went away. Terminals may still be alive in a restarted daemon, so views reattach rather than close.
+    /// A glance is kept only while a session still runs that terminal (the overview never attaches, so it misses `exited`).
+    private func prunePeeks() {
+        let live = Set(sessions.compactMap(\.terminal))
+        peeks = peeks.filter { live.contains($0.key) }
+    }
+
     private func closed() {
+        peeks = [:]
         conn = nil
         connecting = nil
         connected = false

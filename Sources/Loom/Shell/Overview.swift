@@ -91,6 +91,7 @@ private struct Tile: View {
         .animation(Motion.smooth.animation, value: session.state)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(session.title), \(session.summary)")
+        .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Open", open)
     }
 }
@@ -133,13 +134,14 @@ private struct TerminalPreview: View {
     var body: some View {
         let lines = terminal.flatMap { daemon.peeks[$0] } ?? []
         VStack(alignment: .leading, spacing: 0) {
-            Spacer(minLength: 0)  // the latest lines, at the bottom
             // A line each, cut at the tile's edge like a terminal, never wrapped.
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Text(line).lineLimit(1).truncationMode(.tail).frame(height: 18, alignment: .leading)
             }
             .font(.system(size: 12, design: .monospaced))
         }
+        // The latest lines sit at the bottom; what doesn't fit is cut from the top.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .padding(.bottom, Space.s8)
         .task(id: terminal) {
             guard let terminal else { return }
@@ -156,6 +158,8 @@ private struct AskBar: View {
     let session: Session
     let daemon: Daemon
     let open: () -> Void
+    /// The request being answered, so a second click doesn't answer it again.
+    @State private var answering: String?
 
     var body: some View {
         let ask = Block.from(daemon.chats[session.id] ?? []).last { if case .ask = $0.kind { true } else { false } }
@@ -171,10 +175,16 @@ private struct AskBar: View {
             }
             Spacer(minLength: 0)
             if case let .ask(request, _, _, _) = ask?.kind {
-                Button("Deny") { answer(request, false) }.buttonStyle(QuietCapsuleButtonStyle())
-                Button("Allow") { answer(request, true) }.buttonStyle(ProminentButtonStyle())
+                Group {
+                    Button("Deny") { answer(request, false) }.buttonStyle(QuietCapsuleButtonStyle())
+                        .accessibilityLabel("Deny \(session.title)")
+                    Button("Allow") { answer(request, true) }.buttonStyle(ProminentButtonStyle())
+                        .accessibilityLabel("Allow \(session.title)")
+                }
+                .disabled(answering == request)
             } else {
                 Button("Open", action: open).buttonStyle(ProminentButtonStyle())
+                    .accessibilityLabel("Open \(session.title)")
             }
         }
         .padding(EdgeInsets(top: Space.s8, leading: Space.s16, bottom: Space.s8, trailing: Space.s8))
@@ -183,6 +193,9 @@ private struct AskBar: View {
     }
 
     private func answer(_ request: String, _ allow: Bool) {
-        Task { await daemon.request(.chatAnswer(session: session.id, request: request, allow: allow)) }
+        answering = request
+        Task {
+            if case .error = await daemon.request(.chatAnswer(session: session.id, request: request, allow: allow)) { answering = nil }
+        }
     }
 }

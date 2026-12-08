@@ -25,6 +25,7 @@ struct MainWindow: View {
         .frame(minWidth: 1120, minHeight: 520)
         .task { await daemon.start() }
         .onChange(of: front?.folder) { if let f = front?.folder { workspace.folder = f } }
+        .onChange(of: daemon.folders) { if daemon.loaded, !daemon.folders.contains(where: { $0.id == workspace.folder }) { workspace.folder = daemon.folders.first?.id } }
         .onChange(of: daemon.sessions) {
             Notifier.shared.badge(daemon.sessions)
             if daemon.loaded { workspace.prune(to: daemon.sessions) }

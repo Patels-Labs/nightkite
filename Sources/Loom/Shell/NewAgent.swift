@@ -99,6 +99,7 @@ private struct NewAgentForm: View {
         .onAppear {
             folder = workspace.newAgentFolder
                 ?? daemon.sessions.first { $0.id == workspace.selected }?.folder
+                ?? daemon.folders.first { $0.id == workspace.folder }?.id
                 ?? daemon.folders.first?.id
             workspace.newAgentFolder = nil
             promptFocused = true

@@ -278,9 +278,8 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             Ok(DaemonMsg::Done)
         }
         ClientMsg::Peek { id } => {
-            if !send(daemon, id, Cmd::Peek(out.clone())) {
-                return Err(format!("no terminal {id}"));
-            }
+            // A terminal that just ended has nothing to show: not an error, the tile is about to say it ended.
+            send(daemon, id, Cmd::Peek(out.clone()));
             Ok(DaemonMsg::Done)
         }
         ClientMsg::Hook { session, event } => {

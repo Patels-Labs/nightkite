@@ -40,6 +40,14 @@ struct Sidebar: View {
                             .frame(height: Height.h28)
                             .padding(.top, i == 0 ? 0 : Space.s16)
                             .help(folder.path)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                            .onTapGesture {  // the folder's overview
+                                workspace.folder = folder.id
+                                workspace.selected = Workspace.overview
+                            }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityHint("Shows every agent in \(folder.name)")
                         ForEach(sessions(in: folder)) { s in
                             SessionRow(session: s, selected: s.id == workspace.selected, ns: ns) {
                                 NSApp.keyWindow?.makeFirstResponder(nil)  // leave the search field: keys go to the terminal

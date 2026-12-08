@@ -69,6 +69,7 @@ final class Workspace {
         Task {
             if case let .folderChanged(f) = await Daemon.shared.request(.addFolder(path: url.path)) {
                 newAgentFolder = f.id
+                folder = f.id
                 try? await Task.sleep(for: .milliseconds(100))  // the toolbar (the popover's anchor) appears with the first folder
                 newAgentShown = true
             }
