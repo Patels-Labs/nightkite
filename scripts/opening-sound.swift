@@ -3,11 +3,11 @@
 //   swift scripts/opening-sound.swift /tmp/opening.wav
 //   afconvert -f m4af -d aac -b 192000 /tmp/opening.wav Sources/Loom/Welcome/Opening.m4a
 //
-// Everything is synthesised here, nothing sampled, and kept soft. A cue per thing on screen, at Intro's times:
-// a low swell as the screen dims; a bowed tone as each pale warp unrolls (0.6, 1.2, 1.8 s); a felt mallet that
-// flies across with each weft (2.4, 3.0, 3.6 s; the orange one a fifth higher); a breath of tension, then one soft,
-// deep pluck as all six pull taut (5.0 s); and a warm chord blooming as the window comes in, ringing out into the
-// welcome. D major, rolled off above ~3 kHz, through a smooth hall. Quiet on purpose: peak -14 dBFS.
+// Everything is synthesised here, nothing sampled: warm, bright and soft, never dark. A cue per thing on screen,
+// at Intro's times: a warm major pad breathing in as the screen dims; a soft chime as each pale warp unrolls (0.6,
+// 1.2, 1.8 s) and each weft flies across (2.4, 3.0, 3.6 s), climbing D major's pentatonic, the orange one highest;
+// a gentle major chord, chimed together, as all six pull taut (5.0 s); and an airy D major 9 blooming as the window
+// comes in, ringing out into the welcome. No drones, no noise, nothing bent. Quiet on purpose: peak -14 dBFS.
 import Foundation
 
 let rate = 48_000.0
@@ -41,64 +41,49 @@ func soft(_ f: Double, _ u: Double) -> Double {
 
 let cinch = 5.0
 
-// Swell: a low D and A rising slowly out of nothing as the screen dims, holding under the weaving.
-for (n, pan) in [(38.0, 0.0), (45, -0.2), (50, 0.2)] {
-    add(0, 7.0, pan: at(pan)) { t, u in
-        let env = smooth(0, 2.0, t) * (1 - smooth(cinch + 0.2, 7.0, t))
-        return 0.045 * env * soft(hz(n), u)
+/// A soft chime: a round sine with a quiet octave and twelfth that fade first, a gentle attack and a long ring.
+func chime(_ f: Double, _ u: Double, ring: Double = 1.6) -> Double {
+    let attack = smooth(0, 0.02, u)
+    return attack * exp(-u * ring) * (sin(2 * .pi * f * u) + 0.25 * sin(4 * .pi * f * u) * exp(-u * 3) + 0.08 * sin(6 * .pi * f * u) * exp(-u * 6))
+}
+
+// Pad: a warm D major (D4, F#4, A4) breathing in as the screen dims, under everything until the bloom takes over.
+for (n, pan) in [(62.0, 0.0), (66, -0.3), (69, 0.3)] {
+    add(0, cinch + 1.5, pan: at(pan)) { t, u in
+        let env = smooth(0, 2.4, t) * (1 - smooth(cinch, cinch + 1.5, t))
+        return 0.018 * env * soft(hz(n), u)
     }
 }
 
-// Warps: a bowed tone as each unrolls (centre, left, right), swelling in over its fall and holding, panned with it.
-for (start, n, pan) in [(0.6, 57.0, 0.0), (1.2, 54, -0.45), (1.8, 62, 0.45)] {
-    add(start, cinch + 0.6, pan: at(pan)) { t, u in
-        let env = smooth(start, start + 1.2, t) * (1 - smooth(cinch - 0.3, cinch + 0.6, t))
-        let vibrato = 1 + 0.002 * sin(2 * .pi * 4.5 * u) * smooth(0.6, 1.5, u)
-        return 0.022 * env * soft(hz(n) * vibrato, u)
+// Threads: a chime each, climbing D major's pentatonic: warps D5, E5, F#5 (centre, left, right), panned where
+// they fall; wefts A5, B5 and the orange D6, each drifting across with its shuttle.
+let threads: [(Double, Double, (Double) -> Double, Double)] = [
+    (0.6, 74, at(0), 0.030), (1.2, 76, at(-0.45), 0.030), (1.8, 78, at(0.45), 0.030),
+    (2.4, 81, { u in -0.6 + 1.2 * min(1, u / 1.2) }, 0.026),
+    (3.0, 83, { u in 0.6 - 1.2 * min(1, u / 1.2) }, 0.026),
+    (3.6, 86, { u in -0.6 + 1.2 * min(1, u / 1.2) }, 0.028),
+]
+for (start, n, pan, gain) in threads {
+    add(start, start + 3.5, pan: pan) { _, u in gain * chime(hz(n), u) }
+}
+
+// The cinch: the threads' notes struck together as one soft major chord, warm underneath (D3, A3), bright on top.
+for (n, pan, gain) in [(50.0, 0.0, 0.05), (57, -0.2, 0.035), (66, 0.2, 0.03), (69, -0.35, 0.026), (74, 0.35, 0.024), (78, 0, 0.018)] {
+    add(cinch, cinch + 4.5, pan: at(pan)) { _, u in gain * chime(hz(n), u, ring: 1.1) }
+}
+
+// Bloom: an airy D major 9 (D3, A3, E4, F#4, C#5) swelling in as the light spreads and the window comes in,
+// then a long, slow fade into the welcome.
+for (n, pan) in [(50.0, 0), (57, -0.25), (64, 0.25), (66, -0.15), (73, 0.15)] {
+    add(cinch + 0.2, length, pan: at(pan)) { t, u in
+        let env = smooth(cinch + 0.2, cinch + 1.6, t) * exp(-max(0, t - (cinch + 1.6)) * 0.6)
+        return 0.03 * env * soft(hz(n), u)
     }
 }
 
-// Wefts: a felt mallet that flies across with each shuttle (top from the left, bottom from the right, the orange
-// from the left, a fifth up and a touch brighter), its echo trailing the thread.
-for (start, n, dir, gain) in [(2.4, 66.0, 1.0, 0.016), (3.0, 69, -1.0, 0.016), (3.6, 76, 1.0, 0.022)] {
-    let f = hz(n)
-    add(start, start + 2.6, pan: { u in dir * (-0.7 + 1.4 * min(1, u / 1.2)) }) { _, u in
-        let attack = smooth(0, 0.03, u)
-        let body = exp(-u * 1.9) * (sin(2 * .pi * f * u) + 0.12 * sin(4 * .pi * f * u) * exp(-u * 5))
-        return gain * attack * body
-    }
-}
-
-// Tension: a quiet rising breath (filtered noise) into the cinch, cut as the threads pull taut.
-var seed: UInt64 = 7
-var noise = 0.0
-add(cinch - 0.9, cinch + 0.05) { t, _ in
-    seed = seed &* 6364136223846793005 &+ 1442695040888963407
-    let white = Double(Int64(bitPattern: seed >> 1)) / Double(Int64.max) - 0.5
-    noise += 0.06 * (white - noise)
-    return 0.05 * smooth(cinch - 0.9, cinch - 0.05, t) * (1 - smooth(cinch - 0.02, cinch + 0.05, t)) * noise
-}
-
-// The cinch: one soft, deep pluck, its pitch settling as the threads do, with a quiet octave above.
-add(cinch, cinch + 3.0) { _, u in
-    let attack = smooth(0, 0.012, u)
-    let f = hz(38) * (1 + 0.06 * exp(-u * 18))
-    let body = exp(-u * 2.4) * (sin(2 * .pi * f * u) + 0.35 * sin(4 * .pi * f * u) * exp(-u * 4))
-    return 0.17 * attack * body
-}
-
-// Bloom: D major add 9, low and warm, swelling as the light spreads and the window comes in, then a long decay
-// into the welcome.
-for (n, pan) in [(50.0, 0), (57, -0.25), (62, 0.25), (64, -0.15), (66, 0.15), (69, 0)] {
-    add(cinch + 0.3, length, pan: at(pan)) { t, u in
-        let env = smooth(cinch + 0.3, cinch + 1.5, t) * exp(-max(0, t - (cinch + 1.5)) * 0.75)
-        return 0.042 * env * soft(hz(n), u)
-    }
-}
-
-// Rolled off above ~3 kHz (two one-pole low-passes): nothing bright, nothing sharp.
+// Rolled off above ~4.5 kHz (two one-pole low-passes): nothing bright, nothing sharp.
 func lowpass(_ x: inout [Double]) {
-    let a = 1 - exp(-2 * .pi * 3000 / rate)
+    let a = 1 - exp(-2 * .pi * 4500 / rate)
     for _ in 0..<2 {
         var y = 0.0
         for i in 0..<x.count { y += a * (x[i] - y); x[i] = y }
