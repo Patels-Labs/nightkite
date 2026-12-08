@@ -125,6 +125,14 @@ final class TerminalView: NSView {
         window.makeFirstResponder(self)
     }
 
+    /// After an overlay closes: the key window's terminal takes the keyboard back, if nothing else has it.
+    static func refocus() {
+        guard let window = NSApp.keyWindow else { return }
+        if window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
+        func find(_ v: NSView) -> TerminalView? { (v as? TerminalView) ?? v.subviews.lazy.compactMap(find).first }
+        if let root = window.contentView { find(root)?.takeFocusIfFree() }
+    }
+
     /// Leaving the window: stop the daemon streaming this terminal to us.
     func release() {
         released = true

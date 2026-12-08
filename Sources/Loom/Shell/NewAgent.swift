@@ -102,7 +102,12 @@ private struct NewAgentForm: View {
                 ?? daemon.folders.first { $0.id == workspace.folder }?.id
                 ?? daemon.folders.first?.id
             workspace.newAgentFolder = nil
+            if let p = workspace.newAgentPrompt { prompt = p }
+            workspace.newAgentPrompt = nil
             promptFocused = true
+        }
+        .onChange(of: workspace.newAgentPrompt) {
+            if let p = workspace.newAgentPrompt { prompt = p; workspace.newAgentPrompt = nil }
         }
     }
 

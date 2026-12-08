@@ -16,6 +16,10 @@ struct MainWindow: View {
                 Surface.content
                 stage
                 if !daemon.folders.isEmpty { Toolbar(daemon: daemon, workspace: workspace) }
+                if workspace.paletteShown {
+                    CommandPalette(daemon: daemon, workspace: workspace)
+                        .transition(.scale(scale: Scale.appear, anchor: .top).combined(with: .opacity))
+                }
             }
             if let folder = filesFolder {
                 FilesPanel(daemon: daemon, folder: folder).frame(width: 240)
@@ -23,9 +27,11 @@ struct MainWindow: View {
         }
         .background(WindowGlass())
         .ignoresSafeArea()
+        .animation(Motion.snap.animation, value: workspace.paletteShown)
         .frame(minWidth: 1120, minHeight: 520)
         .task {
             if Snapshot.settings != nil { openWindow(id: "settings") }
+            if Snapshot.palette != nil { workspace.paletteShown = true }
             await daemon.start()
         }
         .onChange(of: front?.folder) { if let f = front?.folder { workspace.folder = f } }
