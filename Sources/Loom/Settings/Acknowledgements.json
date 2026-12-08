@@ -85,6 +85,13 @@
    "direct": false
   },
   {
+   "name": "equivalent",
+   "version": "1.0.3",
+   "license": "Apache-2.0 OR MIT",
+   "url": "https://github.com/indexmap-rs/equivalent",
+   "direct": false
+  },
+  {
    "name": "errno",
    "version": "0.3.15",
    "license": "MIT OR Apache-2.0",
@@ -92,10 +99,24 @@
    "direct": false
   },
   {
+   "name": "foldhash",
+   "version": "0.2.0",
+   "license": "Zlib",
+   "url": "https://github.com/orlp/foldhash",
+   "direct": false
+  },
+  {
    "name": "globset",
    "version": "0.4.22",
    "license": "Unlicense OR MIT",
    "url": "https://github.com/BurntSushi/ripgrep/tree/master/crates/globset",
+   "direct": false
+  },
+  {
+   "name": "hashbrown",
+   "version": "0.17.2",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/rust-lang/hashbrown",
    "direct": false
   },
   {
@@ -111,6 +132,13 @@
    "license": "Unlicense OR MIT",
    "url": "https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore",
    "direct": true
+  },
+  {
+   "name": "indexmap",
+   "version": "2.14.2",
+   "license": "Apache-2.0 OR MIT",
+   "url": "https://github.com/indexmap-rs/indexmap",
+   "direct": false
   },
   {
    "name": "itoa",
@@ -211,6 +239,13 @@
    "direct": false
   },
   {
+   "name": "regex",
+   "version": "1.13.2",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/rust-lang/regex",
+   "direct": false
+  },
+  {
    "name": "regex-automata",
    "version": "0.4.19",
    "license": "MIT OR Apache-2.0",
@@ -302,10 +337,136 @@
    "direct": false
   },
   {
+   "name": "streaming-iterator",
+   "version": "0.1.9",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/sfackler/streaming-iterator",
+   "direct": false
+  },
+  {
+   "name": "thiserror",
+   "version": "2.0.21",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/dtolnay/thiserror",
+   "direct": false
+  },
+  {
    "name": "tokio",
    "version": "1.54.1",
    "license": "MIT",
    "url": "https://github.com/tokio-rs/tokio",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter",
+   "version": "0.27.2",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-bash",
+   "version": "0.25.1",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter-bash",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-css",
+   "version": "0.25.0",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter-css",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-go",
+   "version": "0.25.0",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter-go",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-highlight",
+   "version": "0.27.2",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-html",
+   "version": "0.23.2",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter-html",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-javascript",
+   "version": "0.25.0",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter-javascript",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-json",
+   "version": "0.24.8",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter-json",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-language",
+   "version": "0.1.9",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter",
+   "direct": false
+  },
+  {
+   "name": "tree-sitter-python",
+   "version": "0.25.0",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter-python",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-ruby",
+   "version": "0.23.1",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter-ruby",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-rust",
+   "version": "0.24.2",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter-rust",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-swift",
+   "version": "0.7.4",
+   "license": "MIT",
+   "url": "https://github.com/alex-pinkus/tree-sitter-swift",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-toml-ng",
+   "version": "0.7.0",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter-grammars/tree-sitter-toml",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-typescript",
+   "version": "0.23.2",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter/tree-sitter-typescript",
+   "direct": true
+  },
+  {
+   "name": "tree-sitter-yaml",
+   "version": "0.7.2",
+   "license": "MIT",
+   "url": "https://github.com/tree-sitter-grammars/tree-sitter-yaml",
    "direct": true
   },
   {

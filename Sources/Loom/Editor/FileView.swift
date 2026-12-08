@@ -78,7 +78,7 @@ struct FileView: View {
     }
 
     private var editor: some View {
-        CodeEditor(text: text, marked: doc.marked, editable: doc.loaded, label: (path as NSString).lastPathComponent) { l, c in cursor = (l, c) }
+        CodeEditor(text: text, marked: doc.marked, editable: doc.loaded, label: (path as NSString).lastPathComponent, language: (path as NSString).pathExtension) { l, c in cursor = (l, c) }
             .opacity(doc.loaded ? 1 : 0)
     }
 

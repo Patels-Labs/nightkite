@@ -3,6 +3,7 @@
 
 mod chat;
 mod files;
+mod highlight;
 mod hooks;
 mod limits;
 mod search;
@@ -97,6 +98,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).is_some_and(|a| a == "hook") {
         return hooks::run();
+    }
+    if args.get(1).is_some_and(|a| a == "highlight") {
+        return highlight::run();
     }
     if args.get(1).is_some_and(|a| a == "statusline") {
         return limits::statusline();

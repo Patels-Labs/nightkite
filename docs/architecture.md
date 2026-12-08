@@ -132,16 +132,17 @@ Loom.app (Swift, AppKit + SwiftUI)          loomd (Rust, one per user)
 **Recommendation: the virtualised line view.**
 - Selection, copy and find are implemented over line indices (find runs in the daemon).
 - Accessibility exposes the visible range as an `NSAccessibility` text area.
-- **Editing:** files under 10 MB open in a TextKit 2 editor (STTextView-style line handling, the daemon's tree-sitter spans as attributes). Larger files and all diffs use the read-only line view.
+- **Editing:** files under 10 MB open in a TextKit 2 editor (STTextView-style line handling, tree-sitter spans as rendering attributes). Larger files and all diffs use the read-only line view.
 - **Agent and you in one file:** `loomd` watches open files on FSEvents. If an agent writes while the buffer is clean, the editor reloads in place and marks the agent's lines. If the buffer is dirty, a banner offers Compare (a three-way diff: base, yours, agent's), Keep Mine or Take Agent's. Saving never silently overwrites an agent's write.
 - **Markdown:** the same editor plus a preview (`swift-markdown` → native text), as Source, Split or Preview.
 - **Notebooks (`.ipynb`):** cells edited in place, Markdown cells rendered, outputs shown from the file (text, tables, PNG/SVG). No kernel in v1: running is "ask the agent to rerun". Saves keep the JSON's key order and unknown fields.
 
 **Highlighting**
-- `tree-sitter` + `tree-sitter-highlight` in the daemon.
-- Grammars are compiled by cargo through `cc`. Start with Rust, Swift, TypeScript/JS, Python, Go, Ruby, JSON, TOML, YAML, Markdown and shell.
-- The visible window is highlighted first (under 5 ms); the rest is parsed in the background, and reparsed incrementally when an agent edits the file.
-- Theme colours come from the app's light and dark palettes, so code follows the theme.
+- `tree-sitter` + `tree-sitter-highlight` in `loomd highlight`, a process of its own the app keeps running (`core/loomd/src/highlight.rs`), not the daemon: the editor's text (unsaved too) can be far larger than a frame, a parse mustn't hold up terminals, and a grammar that crashes takes nothing with it. Grammars compile once per process (Swift's query takes a quarter second); after that a request is a few milliseconds.
+- Requests on stdin carry a revision, the file's extension and the text; replies carry the revision and packed spans in UTF-16 offsets. The editor drops a reply whose revision isn't its latest, and applies spans as TextKit 2 rendering attributes, so the text, undo and the saved state are untouched. Re-highlighted 150 ms after typing stops, and on reload.
+- Rust, Swift, JavaScript/JSX, TypeScript/TSX, Python, Go, Ruby, JSON, TOML, YAML, shell, HTML (with its `<script>` and `<style>`) and CSS. Markdown has its preview instead.
+- Whole-file and not incremental; files over 2 MB stay plain.
+- Colours are the design's editor colours (keyword, type, function, string, comment), light and dark, from LoomKit's `Syntax`.
 
 **Diffs**
 - `imara-diff` (histogram) in the daemon.
@@ -300,7 +301,8 @@ Loom works like the Claude Code app: you open a folder and agents run in it. The
    - **Done** (PRs 4–11): folders, Claude and Codex sessions as chat or terminal, hooks and state, the Agents and Files panels, tabs, ⌘J, the overview, notifications, permission prompts. Tried against a real Claude on 8 December: permission prompts in chat and terminal, interrupts in both, notifications. Codex is untested (not installed).
 3. **Editor and review.** Editor (code, Markdown, notebooks) with the agent-conflict banner, the folder's diffs with per-agent attribution, review notes, "Ask agent to commit", the palette.
    - **Done** (PRs 14, 15, 17): ⌘K palette; Review (wire v11 `Diff`, attribution from hooks and chat tool calls, notes sent to idle chat sessions, Ask to Commit); the editor (TextKit 2 with gutter, file watching with reload-in-place and the conflict banner, Markdown preview, notebooks round-tripping byte for byte).
-   - **Deferred:** syntax highlighting (tree-sitter in loomd), a virtualised view for huge files, edit attribution surviving a daemon restart.
+   - **Done later:** syntax highlighting in the editor.
+   - **Deferred:** syntax highlighting in diffs, a virtualised view for huge files, edit attribution surviving a daemon restart.
 4. **Sessions and polish.** Session search and archive, usage meters, Settings, empty and error states, all `--bench-*` passing, handover on update.
    - **Done** (PRs 12, 13, 16): search and archive, Settings (with acknowledgements and the icon changer), empty and error states (missing agent with Choose…, moved folder with Locate…, core restarted note, recent folders).
    - **Left:** handover on update.
