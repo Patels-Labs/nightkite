@@ -57,6 +57,7 @@ impl Chat {
 
     pub fn user(&mut self, text: &str) {
         self.streaming = None;
+        self.stopping = false; // a stop that never landed (the turn had already ended) isn't this turn's
         self.push(ChatKind::User { text: cap(text, MAX_TEXT) });
     }
 
