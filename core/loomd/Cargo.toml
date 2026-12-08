@@ -9,6 +9,7 @@ publish.workspace = true
 alacritty_terminal = "0.26.0"
 libc = "0.2.191"
 loom-proto = { version = "0.1.0", path = "../loom-proto" }
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["rt", "net", "io-util", "macros", "time", "sync"] }
 

@@ -118,3 +118,36 @@ private final class Mutex: @unchecked Sendable {
     print("echo round trip p50 \(p50) ms, max \(ms.max()!) ms")
     #expect(p50 < 3)
 }
+
+/// Folders and sessions end to end: replies pair with requests by `req`, models decode from the daemon's JSON.
+@Test func sessionsOverTheWire() throws {
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
+    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    let dir = FileManager.default.temporaryDirectory.appending(path: "shuttle-sessions-\(getpid())")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let conn = try DaemonLauncher.connect(socket: dir.appending(path: "loomd.sock").path, helper: helper)
+    defer { DaemonLauncher.stop(pid: conn.daemonPID) }
+
+    let replies = Mutex(Grid(), [DaemonMsg]())
+    nonisolated(unsafe) var byReq: [UInt32: DaemonMsg] = [:]
+    let lock = NSLock()
+    conn.start(onFrame: { f in
+        guard f.kind == Wire.Kind.control.rawValue, let r = Reply(json: f.payload) else { return }
+        if let req = r.req { lock.lock(); byReq[req] = r.msg; lock.unlock() } else { replies.update { _, m in m.append(r.msg) } }
+    }, onClose: {})
+    func ask(_ req: UInt32, _ msg: ClientMsg) -> DaemonMsg? {
+        conn.send(msg.frame(req: req))
+        return wait { lock.lock(); defer { lock.unlock() }; return byReq[req] }
+    }
+
+    guard case .state = ask(1, .subscribe) else { Issue.record("no state"); return }
+    guard case let .folderChanged(folder) = ask(2, .addFolder(path: dir.path)) else { Issue.record("no folder"); return }
+    #expect(folder.name == dir.lastPathComponent)
+    guard case let .sessionChanged(s) = ask(3, .newSession(folder: folder.id, agent: .shell, cols: 80, rows: 24)) else { Issue.record("no session"); return }
+    #expect(s.agent == .shell && s.terminal != nil && s.title == "Shell")
+    guard case .error = ask(4, .newSession(folder: 999, agent: .shell, cols: 80, rows: 24)) else { Issue.record("expected an error"); return }
+    // The subscriber also heard about the session as an event.
+    let heard = wait { replies.read { _, m in m.contains { if case let .sessionChanged(x) = $0 { x.id == s.id } else { false } } ? true : nil } }
+    #expect(heard == true)
+}

@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 2; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 3; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -64,11 +64,29 @@ pub fn control<T: Serialize>(msg: &T) -> Vec<u8> {
 
 // ---- control messages ---------------------------------------------------------------------------
 
+/// A request. `req` is echoed in its reply so replies pair with requests even when other messages interleave.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Request {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub req: Option<u32>,
+    #[serde(flatten)]
+    pub msg: ClientMsg,
+}
+
+/// A daemon message: a reply (with the request's `req`) or an event (no `req`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub req: Option<u32>,
+    #[serde(flatten)]
+    pub msg: DaemonMsg,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ClientMsg {
     Hello { version: u32 },
-    /// Start a terminal. `program` None = the user's login shell. The opener is attached to it.
+    /// Start a bare terminal. `program` None = the user's login shell. The opener is attached to it.
     Open {
         program: Option<String>,
         #[serde(default)]
@@ -83,6 +101,34 @@ pub enum ClientMsg {
     Resize { id: u32, cols: u16, rows: u16 },
     /// End the terminal's process.
     Close { id: u32 },
+
+    /// Get every folder and session now (`State`), then a message whenever one changes.
+    Subscribe,
+    /// Replies `FolderChanged`.
+    AddFolder { path: String },
+    /// Ends the folder's sessions and forgets them.
+    RemoveFolder { id: u32 },
+    /// Starts an agent in a folder; replies `SessionChanged` with its terminal, which the requester is attached to.
+    NewSession {
+        folder: u32,
+        agent: Agent,
+        #[serde(default)]
+        title: Option<String>,
+        cols: u16,
+        rows: u16,
+    },
+    /// Starts an ended session again (an agent resumes its conversation). Replies `SessionChanged`.
+    ResumeSession { id: String, cols: u16, rows: u16 },
+    UpdateSession {
+        id: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        archived: Option<bool>,
+    },
+    /// Stops the session's process; the session stays, ended.
+    EndSession { id: String },
+    DeleteSession { id: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -90,10 +136,69 @@ pub enum ClientMsg {
 pub enum DaemonMsg {
     Hello { version: u32, pid: u32 },
     Opened { id: u32 },
-    /// Every Open and Attach gets exactly one reply (Opened, Attached or Error), in request order.
     Attached { id: u32 },
     Exited { id: u32 },
     Error { message: String },
+    State { folders: Vec<Folder>, sessions: Vec<Session> },
+    FolderChanged { folder: Folder },
+    FolderRemoved { id: u32 },
+    SessionChanged { session: Session },
+    SessionRemoved { id: String },
+    /// A request that needs no other answer succeeded.
+    Done,
+}
+
+/// What runs in a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Agent {
+    Shell,
+    Claude,
+    Codex,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    pub id: u32,
+    pub path: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionState {
+    /// Launched; the agent hasn't reported yet.
+    Starting,
+    Working,
+    /// Waiting on the user: a permission, a question, or input.
+    NeedsYou,
+    /// The agent finished its turn.
+    Idle,
+    /// The process is gone. Resume starts it again.
+    Ended,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    /// A UUID; for Claude it is also the conversation's session id.
+    pub id: String,
+    pub folder: u32,
+    pub agent: Agent,
+    pub title: String,
+    pub state: SessionState,
+    /// One line on what it's doing or waiting for.
+    #[serde(default)]
+    pub detail: String,
+    /// The running terminal, if the process is alive.
+    #[serde(default)]
+    pub terminal: Option<u32>,
+    /// Unix seconds.
+    pub created: u64,
+    pub active: u64,
+    #[serde(default)]
+    pub archived: bool,
 }
 
 // ---- screens ------------------------------------------------------------------------------------
@@ -238,5 +343,18 @@ mod tests {
     fn control_messages_are_camel_case_json() {
         let json = serde_json::to_string(&ClientMsg::Resize { id: 3, cols: 80, rows: 24 }).unwrap();
         assert_eq!(json, r#"{"type":"resize","id":3,"cols":80,"rows":24}"#);
+    }
+
+    #[test]
+    fn requests_and_replies_carry_req() {
+        let r: Request = serde_json::from_str(r#"{"req":5,"type":"newSession","folder":1,"agent":"claude","cols":80,"rows":24}"#).unwrap();
+        assert_eq!(r.req, Some(5));
+        assert!(matches!(r.msg, ClientMsg::NewSession { agent: Agent::Claude, title: None, .. }));
+        let hello: Request = serde_json::from_str(r#"{"type":"hello","version":3}"#).unwrap();
+        assert_eq!(hello.req, None);
+        let done = serde_json::to_string(&Reply { req: Some(2), msg: DaemonMsg::Done }).unwrap();
+        assert_eq!(done, r#"{"req":2,"type":"done"}"#);
+        let event = serde_json::to_string(&Reply { req: None, msg: DaemonMsg::FolderRemoved { id: 1 } }).unwrap();
+        assert_eq!(event, r#"{"type":"folderRemoved","id":1}"#);
     }
 }

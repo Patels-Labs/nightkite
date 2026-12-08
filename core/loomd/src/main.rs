@@ -2,6 +2,7 @@
 //! Usage: loomd [--socket PATH] | loomd --self-test
 
 mod selftest;
+mod store;
 mod terminal;
 
 use std::cell::RefCell;
@@ -13,19 +14,36 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
-use loom_proto::{ClientMsg, DaemonMsg, KIND_CONTROL, KIND_INPUT, PROTOCOL_VERSION};
+use loom_proto::{Agent, ClientMsg, DaemonMsg, Reply, Request, Session, SessionState, KIND_CONTROL, KIND_INPUT, PROTOCOL_VERSION};
+use store::Store;
 use terminal::{Cmd, Out, Terminal};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 
-#[derive(Default)]
 struct Daemon {
+    socket: PathBuf,
     terms: HashMap<u32, mpsc::UnboundedSender<Cmd>>,
     next_term: u32,
     next_conn: u64,
+    store: Store,
+    /// Connections that asked for folder and session changes.
+    subscribers: HashMap<u64, Out>,
 }
 type Shared = Rc<RefCell<Daemon>>;
+
+impl Daemon {
+    fn new(socket: &Path) -> Daemon {
+        Daemon {
+            socket: socket.to_path_buf(),
+            terms: HashMap::new(),
+            next_term: 0,
+            next_conn: 0,
+            store: Store::load(socket.with_extension("json")),
+            subscribers: HashMap::new(),
+        }
+    }
+}
 
 fn main() -> ExitCode {
     // A spawner may have SIGTERM ignored, and exec keeps "ignored": the app could then never stop a stale daemon.
@@ -79,7 +97,7 @@ fn serve(socket: &Path) -> std::io::Result<()> {
         let listener = UnixListener::bind(socket)?;
         fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
         eprintln!("loomd {} (protocol {PROTOCOL_VERSION}) listening on {}", env!("CARGO_PKG_VERSION"), socket.display());
-        let daemon: Shared = Rc::default();
+        let daemon: Shared = Rc::new(RefCell::new(Daemon::new(socket)));
         let uid = unsafe { libc::getuid() };
         loop {
             let (stream, _) = listener.accept().await?;
@@ -130,10 +148,12 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
             buf.drain(..used);
             match frame.kind {
                 KIND_CONTROL => {
-                    let msg = match serde_json::from_slice::<ClientMsg>(&frame.payload) {
+                    let Request { req, msg } = match serde_json::from_slice::<Request>(&frame.payload) {
                         Ok(m) => m,
                         Err(e) => {
-                            let _ = out.send(error(&format!("bad message: {e}"))).await;
+                            // Echo its req if it has one, so the sender's request doesn't wait forever.
+                            let req = serde_json::from_slice::<serde_json::Value>(&frame.payload).ok().and_then(|v| v.get("req")?.as_u64()).and_then(|r| u32::try_from(r).ok());
+                            let _ = out.send(reply(req, DaemonMsg::Error { message: format!("bad message: {e}") })).await;
                             continue;
                         }
                     };
@@ -142,7 +162,7 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                             ClientMsg::Hello { version } => {
                                 // Always answer with our version and pid, so a newer app can replace an older daemon.
                                 let pid = std::process::id();
-                                let _ = out.send(loom_proto::control(&DaemonMsg::Hello { version: PROTOCOL_VERSION, pid })).await;
+                                let _ = out.send(reply(req, DaemonMsg::Hello { version: PROTOCOL_VERSION, pid })).await;
                                 if version != PROTOCOL_VERSION {
                                     break 'conn;
                                 }
@@ -155,7 +175,8 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                             }
                         }
                     }
-                    handle(msg, conn, &out, &daemon, &mut attached).await;
+                    let answer = handle(msg, conn, &out, &daemon, &mut attached);
+                    let _ = out.send(reply(req, answer.unwrap_or_else(|message| DaemonMsg::Error { message }))).await;
                 }
                 KIND_INPUT if hello => {
                     send(&daemon, frame.channel, Cmd::Input(frame.payload));
@@ -167,52 +188,239 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
     for id in attached {
         send(&daemon, id, Cmd::Detach(conn));
     }
+    daemon.borrow_mut().subscribers.remove(&conn);
 }
 
-async fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut HashSet<u32>) {
+/// Handles one request. Ok is the reply; Err becomes an `error` reply. Both carry the request's `req`.
+fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut HashSet<u32>) -> Result<DaemonMsg, String> {
     match msg {
-        ClientMsg::Hello { .. } => {}
+        ClientMsg::Hello { .. } => Ok(DaemonMsg::Done),
         ClientMsg::Open { program, args, cwd, cols, rows } => {
-            let id = {
-                let mut d = daemon.borrow_mut();
-                d.next_term += 1;
-                d.next_term
-            };
-            match Terminal::start(id, program, args, cwd, cols, rows) {
-                Ok(term) => {
-                    let (tx, rx) = mpsc::unbounded_channel();
-                    let _ = tx.send(Cmd::Attach(conn, out.clone()));
-                    daemon.borrow_mut().terms.insert(id, tx);
-                    attached.insert(id);
-                    let d = daemon.clone();
-                    tokio::task::spawn_local(async move {
-                        term.run(rx).await;
-                        d.borrow_mut().terms.remove(&id);
-                    });
-                    let _ = out.send(loom_proto::control(&DaemonMsg::Opened { id })).await;
-                }
-                Err(e) => {
-                    let _ = out.send(error(&format!("could not start terminal: {e}"))).await;
-                }
-            }
+            let id = start_terminal(daemon, program, args, cwd, cols, rows, vec![], None).map_err(|e| format!("could not start terminal: {e}"))?;
+            attach(daemon, id, conn, out, attached);
+            Ok(DaemonMsg::Opened { id })
         }
         ClientMsg::Attach { id } => {
-            if send(daemon, id, Cmd::Attach(conn, out.clone())) {
-                attached.insert(id);
-                let _ = out.send(loom_proto::control(&DaemonMsg::Attached { id })).await;
-            } else {
-                let _ = out.send(error(&format!("no terminal {id}"))).await;
+            if !attach(daemon, id, conn, out, attached) {
+                return Err(format!("no terminal {id}"));
             }
+            Ok(DaemonMsg::Attached { id })
         }
         ClientMsg::Detach { id } => {
             send(daemon, id, Cmd::Detach(conn));
             attached.remove(&id);
+            Ok(DaemonMsg::Done)
         }
         ClientMsg::Resize { id, cols, rows } => {
             send(daemon, id, Cmd::Resize(cols, rows));
+            Ok(DaemonMsg::Done)
         }
         ClientMsg::Close { id } => {
             send(daemon, id, Cmd::Close);
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::Subscribe => {
+            let mut d = daemon.borrow_mut();
+            d.subscribers.insert(conn, out.clone());
+            Ok(DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() })
+        }
+        ClientMsg::AddFolder { path } => {
+            let folder = daemon.borrow_mut().store.add_folder(&path).map_err(|e| format!("{path}: {e}"))?;
+            broadcast(daemon, DaemonMsg::FolderChanged { folder: folder.clone() });
+            Ok(DaemonMsg::FolderChanged { folder })
+        }
+        ClientMsg::RemoveFolder { id } => {
+            let ids: Vec<String> = daemon.borrow().store.sessions.iter().filter(|s| s.folder == id).map(|s| s.id.clone()).collect();
+            for s in ids {
+                delete_session(daemon, &s);
+            }
+            let removed = {
+                let mut d = daemon.borrow_mut();
+                let before = d.store.folders.len();
+                d.store.folders.retain(|f| f.id != id);
+                d.store.save();
+                before != d.store.folders.len()
+            };
+            if removed {
+                broadcast(daemon, DaemonMsg::FolderRemoved { id });
+            }
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::NewSession { folder, agent, title, cols, rows } => {
+            if daemon.borrow().store.folder(folder).is_none() {
+                return Err(format!("no folder {folder}"));
+            }
+            let id = daemon.borrow_mut().store.new_session(folder, agent, title).id;
+            launch(daemon, &id, false, cols, rows, conn, out, attached)
+        }
+        ClientMsg::ResumeSession { id, cols, rows } => {
+            let session = daemon.borrow().store.session(&id).cloned().ok_or(format!("no session {id}"))?;
+            // A terminal whose process just exited may not be removed yet; then launch afresh.
+            if session.terminal.is_some_and(|t| attach(daemon, t, conn, out, attached)) {
+                return Ok(DaemonMsg::SessionChanged { session });
+            }
+            launch(daemon, &id, true, cols, rows, conn, out, attached)
+        }
+        ClientMsg::UpdateSession { id, title, archived } => {
+            let session = daemon
+                .borrow_mut()
+                .store
+                .update(&id, |s| {
+                    if let Some(t) = title.filter(|t| !t.trim().is_empty()) {
+                        s.title = t;
+                    }
+                    if let Some(a) = archived {
+                        s.archived = a;
+                    }
+                })
+                .ok_or(format!("no session {id}"))?;
+            broadcast(daemon, DaemonMsg::SessionChanged { session: session.clone() });
+            Ok(DaemonMsg::SessionChanged { session })
+        }
+        ClientMsg::EndSession { id } => {
+            let terminal = daemon.borrow().store.session(&id).ok_or(format!("no session {id}"))?.terminal;
+            if let Some(t) = terminal {
+                send(daemon, t, Cmd::Close); // its exit marks the session ended
+            }
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::DeleteSession { id } => {
+            delete_session(daemon, &id);
+            Ok(DaemonMsg::Done)
+        }
+    }
+}
+
+fn attach(daemon: &Shared, id: u32, conn: u64, out: &Out, attached: &mut HashSet<u32>) -> bool {
+    let ok = send(daemon, id, Cmd::Attach(conn, out.clone()));
+    if ok {
+        attached.insert(id);
+    }
+    ok
+}
+
+/// Starts a PTY and its task. `session`: whose process it is, so its exit ends that session.
+#[allow(clippy::too_many_arguments)]
+fn start_terminal(
+    daemon: &Shared,
+    program: Option<String>,
+    args: Vec<String>,
+    cwd: Option<String>,
+    cols: u16,
+    rows: u16,
+    env: Vec<(String, String)>,
+    session: Option<String>,
+) -> std::io::Result<u32> {
+    let id = {
+        let mut d = daemon.borrow_mut();
+        d.next_term += 1;
+        d.next_term
+    };
+    let term = Terminal::start(id, program, args, cwd, cols, rows, env)?;
+    let (tx, rx) = mpsc::unbounded_channel();
+    daemon.borrow_mut().terms.insert(id, tx);
+    let d = daemon.clone();
+    tokio::task::spawn_local(async move {
+        term.run(rx).await;
+        d.borrow_mut().terms.remove(&id);
+        if let Some(s) = session {
+            let changed = d.borrow_mut().store.update(&s, |s| {
+                if s.terminal == Some(id) {
+                    s.terminal = None;
+                    s.state = SessionState::Ended;
+                    s.detail = "Ended".into();
+                }
+            });
+            if let Some(session) = changed {
+                broadcast(&d, DaemonMsg::SessionChanged { session });
+            }
+        }
+    });
+    Ok(id)
+}
+
+/// Runs a session's agent in its folder, through the user's interactive login shell so their PATH and setup
+/// apply (zsh reads `.zshrc`, where most people put PATH, only when interactive).
+#[allow(clippy::too_many_arguments)]
+fn launch(daemon: &Shared, id: &str, resume: bool, cols: u16, rows: u16, conn: u64, out: &Out, attached: &mut HashSet<u32>) -> Result<DaemonMsg, String> {
+    let (session, cwd, socket) = {
+        let d = daemon.borrow();
+        let s = d.store.session(id).cloned().ok_or(format!("no session {id}"))?;
+        let cwd = d.store.folder(s.folder).map(|f| f.path.clone()).ok_or("the session's folder is gone")?;
+        (s, cwd, d.socket.to_string_lossy().into_owned())
+    };
+    let (program, args) = match agent_command(&session, resume) {
+        None => (None, vec![]),
+        Some(cmd) => (Some(login_shell()), vec!["-l".into(), "-i".into(), "-c".into(), cmd]),
+    };
+    let env = vec![("LOOM_SESSION".into(), session.id.clone()), ("LOOM_SOCKET".into(), socket)];
+    let started = start_terminal(daemon, program, args, Some(cwd), cols, rows, env, Some(session.id.clone()));
+    let session = daemon
+        .borrow_mut()
+        .store
+        .update(id, |s| match &started {
+            Ok(t) => {
+                s.terminal = Some(*t);
+                s.state = if s.agent == Agent::Shell { SessionState::Idle } else { SessionState::Starting };
+                s.detail.clear();
+            }
+            Err(e) => {
+                s.state = SessionState::Ended;
+                s.detail = format!("Couldn’t start: {e}");
+            }
+        })
+        .ok_or("session vanished")?;
+    broadcast(daemon, DaemonMsg::SessionChanged { session: session.clone() });
+    let t = started.map_err(|e| format!("could not start {}: {e}", session.title))?;
+    attach(daemon, t, conn, out, attached);
+    Ok(DaemonMsg::SessionChanged { session })
+}
+
+/// The command line for an agent session, or None for a plain login shell.
+/// ponytail: Codex resume reopens the newest session; `codex resume <id>` once Loom records Codex's own id.
+fn agent_command(s: &Session, resume: bool) -> Option<String> {
+    match (s.agent, resume) {
+        (Agent::Shell, _) => None,
+        (Agent::Claude, false) => Some(format!("exec claude --session-id {}", s.id)),
+        (Agent::Claude, true) => Some(format!("exec claude --resume {}", s.id)),
+        (Agent::Codex, false) => Some("exec codex".into()),
+        (Agent::Codex, true) => Some("exec codex resume --last".into()),
+    }
+}
+
+fn login_shell() -> String {
+    std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into())
+}
+
+fn delete_session(daemon: &Shared, id: &str) {
+    let terminal = {
+        let mut d = daemon.borrow_mut();
+        let Some(pos) = d.store.sessions.iter().position(|s| s.id == id) else { return };
+        let s = d.store.sessions.remove(pos);
+        d.store.save();
+        s.terminal
+    };
+    if let Some(t) = terminal {
+        send(daemon, t, Cmd::Close);
+    }
+    broadcast(daemon, DaemonMsg::SessionRemoved { id: id.to_string() });
+}
+
+/// Tells every subscriber. A subscriber whose queue is full gets a fresh full `State` as soon as it has room,
+/// so it never misses a change (it replaces its whole picture).
+fn broadcast(daemon: &Shared, msg: DaemonMsg) {
+    let frame = reply(None, msg);
+    let subs: Vec<(u64, Out)> = daemon.borrow().subscribers.iter().map(|(c, o)| (*c, o.clone())).collect();
+    for (_, out) in subs {
+        if out.try_send(frame.clone()).is_err() {
+            let d = daemon.clone();
+            tokio::task::spawn_local(async move {
+                let state = {
+                    let d = d.borrow();
+                    DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }
+                };
+                let _ = out.send(reply(None, state)).await;
+            });
         }
     }
 }
@@ -221,6 +429,10 @@ fn send(daemon: &Shared, id: u32, cmd: Cmd) -> bool {
     daemon.borrow().terms.get(&id).is_some_and(|t| t.send(cmd).is_ok())
 }
 
+fn reply(req: Option<u32>, msg: DaemonMsg) -> Vec<u8> {
+    loom_proto::control(&Reply { req, msg })
+}
+
 fn error(message: &str) -> Vec<u8> {
-    loom_proto::control(&DaemonMsg::Error { message: message.to_string() })
+    reply(None, DaemonMsg::Error { message: message.to_string() })
 }

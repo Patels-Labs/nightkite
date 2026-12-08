@@ -13,7 +13,7 @@ struct TerminalPane: NSViewRepresentable {
 final class TerminalView: NSView {
     static let padding: CGFloat = 12          // spacing token
     /// Reattached on the next launch (the shell outlives the app). Per socket: Debug and Release daemons number apart.
-    static let savedKey = "terminal:" + Daemon.socket
+    static let savedKey = "session:" + Daemon.socket
 
     private let metal = CAMetalLayer()
     private var renderer: Renderer?
@@ -92,21 +92,26 @@ final class TerminalView: NSView {
 
     private func start() async {
         let handler: Daemon.Handler = { [weak self] in self?.receive($0) }
-        let (cols, rows) = size
+        let d = Daemon.shared
         id = nil
         sentSize = (0, 0)
+        let (cols, rows) = size
         if Bench.latencyRequested {
-            id = await Daemon.shared.open(program: "/bin/cat", cwd: nil, cols: cols, rows: rows, handler: handler)
+            if case let .opened(t) = await d.request(.open(program: "/bin/cat", cwd: nil, cols: cols, rows: rows), handler: handler) { id = t }
             sendSize()
             Bench.latency(self)
             return
         }
-        if let saved = UserDefaults.standard.object(forKey: Self.savedKey) as? Int, let old = UInt32(exactly: saved),
-           await Daemon.shared.attach(old, handler: handler) {
-            id = old
-        } else {
-            id = await Daemon.shared.open(cwd: NSHomeDirectory(), cols: cols, rows: rows, handler: handler)
-            if let id { UserDefaults.standard.set(Int(id), forKey: Self.savedKey) }
+        // This window's session: the last one (running, or resumed), else a new shell in the home folder.
+        if let saved = UserDefaults.standard.string(forKey: Self.savedKey),
+           case let .sessionChanged(s) = await d.request(.resumeSession(id: saved, cols: cols, rows: rows), handler: handler),
+           let t = s.terminal {
+            id = t
+        } else if case let .folderChanged(home) = await d.request(.addFolder(path: NSHomeDirectory())),
+                  case let .sessionChanged(s) = await d.request(.newSession(folder: home.id, agent: .shell, cols: cols, rows: rows), handler: handler),
+                  let t = s.terminal {
+            id = t
+            UserDefaults.standard.set(s.id, forKey: Self.savedKey)
         }
         sendSize()
     }
@@ -119,8 +124,7 @@ final class TerminalView: NSView {
             draw(onPresented: onPresent)
             onPresent = nil
         case .exited:
-            UserDefaults.standard.removeObject(forKey: Self.savedKey)
-            window?.close()
+            window?.close()  // the session is kept, ended; the next launch resumes it
         case .disconnected:
             // The daemon died or was replaced; a new one is spawned and the shell reattached if it survived.
             Task { try? await Task.sleep(for: .milliseconds(500)); await start() }

@@ -32,6 +32,17 @@ impl Daemon {
     fn client(&self) -> Client {
         Client::connect(&self.socket)
     }
+    /// Stops the daemon and starts a new one on the same socket (and state file).
+    fn restart(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.child = Command::new(env!("CARGO_BIN_EXE_loomd")).arg("--socket").arg(&self.socket).stderr(Stdio::null()).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while UnixStream::connect(&self.socket).is_err() {
+            assert!(Instant::now() < deadline, "daemon never listened");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 impl Drop for Daemon {
@@ -47,13 +58,15 @@ struct Client {
     buf: Vec<u8>,
     /// What each terminal looks like, rebuilt from screen frames.
     grids: HashMap<u32, (u16, u16, Vec<String>)>,
+    /// Control messages seen while waiting for a particular reply.
+    events: Vec<DaemonMsg>,
 }
 
 impl Client {
     fn connect(path: &PathBuf) -> Client {
         let s = UnixStream::connect(path).unwrap();
         s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
-        let mut c = Client { s, buf: Vec::new(), grids: HashMap::new() };
+        let mut c = Client { s, buf: Vec::new(), grids: HashMap::new(), events: Vec::new() };
         c.send(&ClientMsg::Hello { version: PROTOCOL_VERSION });
         assert!(matches!(c.wait_msg(|m| matches!(m, DaemonMsg::Hello { .. })), DaemonMsg::Hello { version: PROTOCOL_VERSION, .. }));
         c
@@ -224,4 +237,90 @@ fn a_second_daemon_on_the_same_socket_steps_aside() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("already running"));
     let mut c = d.client(); // the first one still owns the socket
     c.open_sh();
+}
+
+impl Client {
+    /// Sends with a request id and waits for the reply that carries it (other messages are skipped).
+    fn request(&mut self, req: u32, msg: ClientMsg) -> DaemonMsg {
+        self.s.write_all(&control(&Request { req: Some(req), msg })).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while let Some(f) = self.next(until) {
+            if f.kind == KIND_CONTROL {
+                let r: Reply = serde_json::from_slice(&f.payload).unwrap();
+                if r.req == Some(req) {
+                    return r.msg;
+                }
+                self.events.push(r.msg);
+            }
+        }
+        panic!("no reply to request {req}");
+    }
+    /// Waits for an event (no req) matching `want`, including ones already seen.
+    fn wait_event(&mut self, want: impl Fn(&DaemonMsg) -> bool) -> DaemonMsg {
+        if let Some(i) = self.events.iter().position(&want) {
+            return self.events.remove(i);
+        }
+        self.wait_msg(want)
+    }
+}
+
+fn folder_and_shell(c: &mut Client, dir: &std::path::Path) -> (u32, Session) {
+    let DaemonMsg::FolderChanged { folder } = c.request(1, ClientMsg::AddFolder { path: dir.to_string_lossy().into() }) else { panic!("no folder") };
+    let DaemonMsg::SessionChanged { session } = c.request(2, ClientMsg::NewSession { folder: folder.id, agent: Agent::Shell, title: None, cols: 80, rows: 24 }) else { panic!("no session") };
+    (folder.id, session)
+}
+
+#[test]
+fn a_session_runs_in_its_folder_and_subscribers_see_it() {
+    let d = Daemon::start();
+    let dir = d.socket.parent().unwrap().to_path_buf();
+    let mut watcher = d.client();
+    assert!(matches!(watcher.request(9, ClientMsg::Subscribe), DaemonMsg::State { .. }));
+
+    let mut c = d.client();
+    let (_, s) = folder_and_shell(&mut c, &dir);
+    let t = s.terminal.expect("running");
+    assert_eq!((s.agent, s.state), (Agent::Shell, SessionState::Idle));
+    c.type_text(t, "pwd; printf 'loom-%s\\n' $LOOM_SESSION\n");
+    c.wait_text(t, &format!("loom-{}", s.id), 10);
+    let real = std::fs::canonicalize(&dir).unwrap();
+    c.wait_text(t, real.to_str().unwrap(), 10);
+
+    let seen = watcher.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.id == s.id));
+    assert!(matches!(seen, DaemonMsg::SessionChanged { .. }));
+
+    c.type_text(t, "exit\n");
+    let ended = watcher.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.id == s.id && session.state == SessionState::Ended));
+    let DaemonMsg::SessionChanged { session } = ended else { unreachable!() };
+    assert_eq!(session.terminal, None);
+}
+
+#[test]
+fn sessions_survive_a_daemon_restart_ended_and_resume() {
+    let mut d = Daemon::start();
+    let dir = d.socket.parent().unwrap().to_path_buf();
+    let id = {
+        let mut c = d.client();
+        folder_and_shell(&mut c, &dir).1.id
+    };
+    d.restart();
+    let mut c = d.client();
+    let DaemonMsg::State { folders, sessions } = c.request(1, ClientMsg::Subscribe) else { panic!("no state") };
+    assert_eq!(folders.len(), 1);
+    let s = sessions.iter().find(|s| s.id == id).expect("kept");
+    assert_eq!((s.state, s.terminal), (SessionState::Ended, None));
+
+    let DaemonMsg::SessionChanged { session } = c.request(2, ClientMsg::ResumeSession { id: id.clone(), cols: 80, rows: 24 }) else { panic!("no resume") };
+    let t = session.terminal.expect("running again");
+    c.type_text(t, MARK);
+    c.wait_text(t, "loom-ok", 10);
+}
+
+#[test]
+fn errors_answer_the_request_that_caused_them() {
+    let d = Daemon::start();
+    let mut c = d.client();
+    assert!(matches!(c.request(7, ClientMsg::NewSession { folder: 99, agent: Agent::Shell, title: None, cols: 80, rows: 24 }), DaemonMsg::Error { .. }));
+    assert!(matches!(c.request(8, ClientMsg::AddFolder { path: "/definitely/not/here".into() }), DaemonMsg::Error { .. }));
+    assert!(matches!(c.request(9, ClientMsg::Attach { id: 1234 }), DaemonMsg::Error { .. }));
 }

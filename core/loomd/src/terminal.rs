@@ -61,7 +61,7 @@ pub struct Terminal {
 
 impl Terminal {
     /// Spawns the process now so a bad program or cwd is reported to the client that asked.
-    pub fn start(id: u32, program: Option<String>, args: Vec<String>, cwd: Option<String>, cols: u16, rows: u16) -> io::Result<Self> {
+    pub fn start(id: u32, program: Option<String>, args: Vec<String>, cwd: Option<String>, cols: u16, rows: u16, env: Vec<(String, String)>) -> io::Result<Self> {
         let (cols, rows) = loom_proto::clamp_size(cols, rows);
         let opts = Options {
             shell: program.map(|p| Shell::new(p, args)),
@@ -69,6 +69,7 @@ impl Terminal {
             env: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Loom")]
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
+                .chain(env)
                 .collect(),
             ..Default::default()
         };

@@ -27,8 +27,9 @@ final class Screen: @unchecked Sendable {
     }
 }
 
-/// The app's one connection to loomd, shared by every terminal view.
-@MainActor
+/// The app's one connection to loomd, shared by every view: requests, terminal screens, and a live copy of the
+/// daemon's folders and sessions (the daemon is the source of truth; this mirrors it).
+@MainActor @Observable
 final class Daemon {
     static let shared = Daemon()
 
@@ -46,36 +47,42 @@ final class Daemon {
         #endif
     }()
 
-    private var connecting: Task<DaemonConnection, any Error>?
-    private var conn: DaemonConnection?
-    private var terminals: [UInt32: Handler] = [:]
-    nonisolated private let screens = Screens()
-    /// Open and Attach each get exactly one reply, in request order.
-    private var pending: [(attach: UInt32?, handler: Handler, reply: CheckedContinuation<UInt32?, Never>)] = []
+    private(set) var folders: [Folder] = []
+    private(set) var sessions: [Session] = []
+    private(set) var connected = false
+
+    @ObservationIgnored private var connecting: Task<DaemonConnection, any Error>?
+    @ObservationIgnored private var conn: DaemonConnection?
+    @ObservationIgnored private var terminals: [UInt32: Handler] = [:]
+    @ObservationIgnored nonisolated private let screens = Screens()
+    @ObservationIgnored private var nextReq: UInt32 = 0
+    /// Waiting requests by `req`. A handler is registered on the reply's terminal before anyone resumes.
+    @ObservationIgnored private var pending: [UInt32: (handler: Handler?, reply: CheckedContinuation<DaemonMsg, Never>)] = [:]
 
     var daemonPID: Int32? { conn?.daemonPID }
 
-    /// Opens a terminal; `handler` is registered before any of its events are delivered.
-    func open(program: String? = nil, cwd: String?, cols: UInt16, rows: UInt16, handler: @escaping Handler) async -> UInt32? {
-        await request(.open(program: program, cwd: cwd, cols: cols, rows: rows), attach: nil, handler: handler)
+    /// Sends a request and waits for its reply. Without a daemon the reply is an `error`.
+    /// `handler`: attach it to whatever terminal the reply names (opened, attached, or a session's).
+    @discardableResult
+    func request(_ msg: ClientMsg, handler: Handler? = nil) async -> DaemonMsg {
+        guard let conn = await connection() else { return .error("Loom’s core isn’t running") }
+        guard self.conn === conn else { return .error("Loom’s core stopped") }  // closed while we connected
+        nextReq &+= 1
+        let req = nextReq
+        return await withCheckedContinuation { reply in
+            pending[req] = (handler, reply)
+            conn.send(msg.frame(req: req))
+        }
     }
 
-    /// Re-attaches to a terminal that outlived the last launch. False if the daemon no longer has it.
-    func attach(_ id: UInt32, handler: @escaping Handler) async -> Bool {
-        terminals[id] = handler
-        return await request(.attach(id: id), attach: id, handler: handler) != nil
+    /// Re-attaches a handler to a terminal another request already attached (after a reconnect, say).
+    func listen(_ terminal: UInt32, handler: @escaping Handler) {
+        terminals[terminal] = handler
+        draw(terminal)
     }
 
     func input(_ bytes: Data, to id: UInt32) { conn?.input(bytes, to: id) }
     func resize(_ id: UInt32, cols: UInt16, rows: UInt16) { conn?.send(.resize(id: id, cols: cols, rows: rows)) }
-
-    private func request(_ msg: ClientMsg, attach: UInt32?, handler: @escaping Handler) async -> UInt32? {
-        guard let conn = await connection() else { return nil }
-        return await withCheckedContinuation { reply in
-            pending.append((attach, handler, reply))
-            conn.send(msg)
-        }
-    }
 
     private func connection() async -> DaemonConnection? {
         if let conn { return conn }
@@ -84,15 +91,17 @@ final class Daemon {
             let c = try await connecting!.value
             if conn !== c {
                 conn = c
+                connected = true
                 let screens = screens
                 c.start(onFrame: { f in
                     if f.kind == Wire.Kind.screen.rawValue {
                         guard screens.get(f.channel).apply(f.payload) else { return }
                         DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.draw(f.channel) } }
-                    } else {
-                        DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.control(f) } }
+                    } else if f.kind == Wire.Kind.control.rawValue, let r = Reply(json: f.payload) {
+                        DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.receive(r) } }
                     }
                 }, onClose: { DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.closed() } } })
+                c.send(ClientMsg.subscribe.frame(req: 0))  // req 0: the state snapshot, handled like an event
             }
             return c
         } catch {
@@ -109,29 +118,44 @@ final class Daemon {
         terminals[id]?(.draw(grid, appliedAt: screen.appliedAt))
     }
 
-    private func control(_ f: Wire.Frame) {
-        guard f.kind == Wire.Kind.control.rawValue, let msg = DaemonMsg(json: f.payload) else { return }
+    private func receive(_ r: Reply) {
+        apply(r.msg)
+        guard let req = r.req, let p = pending.removeValue(forKey: req) else { return }
+        if let handler = p.handler, let t = Self.terminal(in: r.msg) {
+            terminals[t] = handler
+            draw(t)  // a first frame that beat this reply
+        }
+        p.reply.resume(returning: r.msg)
+    }
+
+    private static func terminal(in msg: DaemonMsg) -> UInt32? {
         switch msg {
-        case let .opened(id):
-            guard !pending.isEmpty else { return }
-            let p = pending.removeFirst()
-            terminals[id] = p.handler
-            p.reply.resume(returning: id)
-            draw(id)  // a first frame that beat this reply
-        case let .attached(id):
-            guard !pending.isEmpty else { return }
-            pending.removeFirst().reply.resume(returning: id)
-            draw(id)
-        case let .error(message):
-            FileHandle.standardError.write(Data("loomd: \(message)\n".utf8))
-            guard !pending.isEmpty else { return }
-            let p = pending.removeFirst()
-            if let id = p.attach { terminals[id] = nil }
-            p.reply.resume(returning: nil)
+        case let .opened(id), let .attached(id): id
+        case let .sessionChanged(s): s.terminal
+        default: nil
+        }
+    }
+
+    /// Keeps the mirror of folders and sessions current.
+    private func apply(_ msg: DaemonMsg) {
+        switch msg {
+        case let .state(f, s):
+            folders = f
+            sessions = s
+        case let .folderChanged(f):
+            if let i = folders.firstIndex(where: { $0.id == f.id }) { folders[i] = f } else { folders.append(f) }
+        case let .folderRemoved(id):
+            folders.removeAll { $0.id == id }
+        case let .sessionChanged(s):
+            if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }
+        case let .sessionRemoved(id):
+            sessions.removeAll { $0.id == id }
         case let .exited(id):
             screens.remove(id)
             terminals.removeValue(forKey: id)?(.exited)
-        case .hello: break
+        case let .error(message):
+            FileHandle.standardError.write(Data("loomd: \(message)\n".utf8))
+        default: break
         }
     }
 
@@ -139,8 +163,9 @@ final class Daemon {
     private func closed() {
         conn = nil
         connecting = nil
-        pending.forEach { $0.reply.resume(returning: nil) }
-        pending = []
+        connected = false
+        pending.values.forEach { $0.reply.resume(returning: .error("Loom’s core stopped")) }
+        pending = [:]
         let gone = terminals
         terminals = [:]
         gone.values.forEach { $0(.disconnected) }

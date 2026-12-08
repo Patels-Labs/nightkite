@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 2
+    public static let protocolVersion: UInt32 = 3
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -47,6 +47,29 @@ public enum Wire {
 
 // MARK: - Control messages (JSON, tagged by "type", camelCase like serde's output)
 
+public enum Agent: String, Codable, Sendable, CaseIterable { case shell, claude, codex }
+
+public struct Folder: Codable, Sendable, Equatable, Identifiable {
+    public let id: UInt32
+    public let path: String
+    public let name: String
+}
+
+public enum SessionState: String, Codable, Sendable { case starting, working, needsYou, idle, ended }
+
+public struct Session: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let folder: UInt32
+    public let agent: Agent
+    public var title: String
+    public var state: SessionState
+    public var detail: String
+    public var terminal: UInt32?
+    public let created: UInt64
+    public var active: UInt64
+    public var archived: Bool
+}
+
 public enum ClientMsg: Sendable, Equatable {
     case hello
     case open(program: String?, args: [String] = [], cwd: String?, cols: UInt16, rows: UInt16)
@@ -54,45 +77,117 @@ public enum ClientMsg: Sendable, Equatable {
     case detach(id: UInt32)
     case resize(id: UInt32, cols: UInt16, rows: UInt16)
     case close(id: UInt32)
+    case subscribe
+    case addFolder(path: String)
+    case removeFolder(id: UInt32)
+    case newSession(folder: UInt32, agent: Agent, title: String? = nil, cols: UInt16, rows: UInt16)
+    case resumeSession(id: String, cols: UInt16, rows: UInt16)
+    case updateSession(id: String, title: String? = nil, archived: Bool? = nil)
+    case endSession(id: String)
+    case deleteSession(id: String)
 
     var json: [String: Any] {
-        switch self {
+        let null = NSNull()
+        return switch self {
         case .hello: ["type": "hello", "version": Wire.protocolVersion]
         case let .open(program, args, cwd, cols, rows):
-            ["type": "open", "program": program as Any? ?? NSNull(), "args": args, "cwd": cwd as Any? ?? NSNull(), "cols": cols, "rows": rows]
+            ["type": "open", "program": program as Any? ?? null, "args": args, "cwd": cwd as Any? ?? null, "cols": cols, "rows": rows]
         case let .attach(id): ["type": "attach", "id": id]
         case let .detach(id): ["type": "detach", "id": id]
         case let .resize(id, cols, rows): ["type": "resize", "id": id, "cols": cols, "rows": rows]
         case let .close(id): ["type": "close", "id": id]
+        case .subscribe: ["type": "subscribe"]
+        case let .addFolder(path): ["type": "addFolder", "path": path]
+        case let .removeFolder(id): ["type": "removeFolder", "id": id]
+        case let .newSession(folder, agent, title, cols, rows):
+            ["type": "newSession", "folder": folder, "agent": agent.rawValue, "title": title as Any? ?? null, "cols": cols, "rows": rows]
+        case let .resumeSession(id, cols, rows): ["type": "resumeSession", "id": id, "cols": cols, "rows": rows]
+        case let .updateSession(id, title, archived):
+            ["type": "updateSession", "id": id, "title": title as Any? ?? null, "archived": archived as Any? ?? null]
+        case let .endSession(id): ["type": "endSession", "id": id]
+        case let .deleteSession(id): ["type": "deleteSession", "id": id]
         }
     }
 
-    public var frame: Data {
-        let body = try! JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+    /// The control frame; `req` comes back in the reply.
+    public func frame(req: UInt32? = nil) -> Data {
+        var j = json
+        if let req { j["req"] = req }
+        let body = try! JSONSerialization.data(withJSONObject: j, options: [.sortedKeys])
         return Wire.frame(.control, body)
     }
+
+    public var frame: Data { frame() }
 }
 
-public enum DaemonMsg: Sendable, Equatable {
+public enum DaemonMsg: Sendable, Equatable, Decodable {
     case hello(version: UInt32, pid: Int32)
     case opened(id: UInt32)
     case attached(id: UInt32)
     case exited(id: UInt32)
     case error(String)
+    case state(folders: [Folder], sessions: [Session])
+    case folderChanged(Folder)
+    case folderRemoved(id: UInt32)
+    case sessionChanged(Session)
+    case sessionRemoved(id: String)
+    case done
 
-    public init?(json data: Data) {
-        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let type = o["type"] as? String else { return nil }
-        let u32 = { (k: String) in (o[k] as? NSNumber).map { UInt32(truncating: $0) } }
-        switch type {
-        case "hello": guard let v = u32("version"), let pid = o["pid"] as? NSNumber else { return nil }
-            self = .hello(version: v, pid: pid.int32Value)
-        case "opened": guard let id = u32("id") else { return nil }; self = .opened(id: id)
-        case "attached": guard let id = u32("id") else { return nil }; self = .attached(id: id)
-        case "exited": guard let id = u32("id") else { return nil }; self = .exited(id: id)
-        case "error": self = .error(o["message"] as? String ?? "unknown error")
-        default: return nil
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        switch try c.decode(String.self, forKey: .type) {
+        case "hello": self = .hello(version: try c.decode(UInt32.self, forKey: .version), pid: try c.decode(Int32.self, forKey: .pid))
+        case "opened": self = .opened(id: try c.decode(UInt32.self, forKey: .id))
+        case "attached": self = .attached(id: try c.decode(UInt32.self, forKey: .id))
+        case "exited": self = .exited(id: try c.decode(UInt32.self, forKey: .id))
+        case "error": self = .error((try? c.decode(String.self, forKey: .message)) ?? "unknown error")
+        case "state": self = .state(folders: try c.decode([Folder].self, forKey: .folders), sessions: try c.decode([Session].self, forKey: .sessions))
+        case "folderChanged": self = .folderChanged(try c.decode(Folder.self, forKey: .folder))
+        case "folderRemoved": self = .folderRemoved(id: try c.decode(UInt32.self, forKey: .id))
+        case "sessionChanged": self = .sessionChanged(try c.decode(Session.self, forKey: .session))
+        case "sessionRemoved": self = .sessionRemoved(id: try c.decode(String.self, forKey: .id))
+        case "done": self = .done
+        case let t: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message \(t)")
         }
     }
+
+    public init?(json data: Data) {
+        guard let m = try? JSONDecoder().decode(DaemonMsg.self, from: data) else { return nil }
+        self = m
+    }
+}
+
+/// A daemon message with the `req` of the request it answers (nil for events).
+public struct Reply: Sendable, Decodable {
+    public let req: UInt32?
+    public let msg: DaemonMsg
+
+    private enum K: String, CodingKey { case req }
+
+    public init(from decoder: any Decoder) throws {
+        req = try decoder.container(keyedBy: K.self).decodeIfPresent(UInt32.self, forKey: .req)
+        msg = try DaemonMsg(from: decoder)
+    }
+
+    public init(req: UInt32?, msg: DaemonMsg) {
+        self.req = req
+        self.msg = msg
+    }
+
+    /// A reply this build can't decode (a newer daemon's message) still answers its request, as an error.
+    public init?(json data: Data) {
+        if let r = try? JSONDecoder().decode(Reply.self, from: data) {
+            self = r
+        } else if let req = (try? JSONDecoder().decode(Req.self, from: data))?.req {
+            self.init(req: req, msg: .error("Unreadable reply from Loom’s core"))
+        } else {
+            return nil
+        }
+    }
+
+    private struct Req: Decodable { let req: UInt32? }
 }
 
 // MARK: - Screens
