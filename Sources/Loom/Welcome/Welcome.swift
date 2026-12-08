@@ -214,19 +214,22 @@ private struct StepHead: View {
 
 // MARK: - Hello
 
-/// The icon lands as the window comes in, and the title writes itself in letter by letter.
+/// The icon is where the opening's threads land, and the title writes itself in letter by letter.
 private struct HelloPage: View {
     @State private var intro = Intro.shared
     @State private var shown = false
+    private var landed: Bool { intro.phase == .playing }
 
     var body: some View {
         VStack(spacing: Space.s16) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 128, height: 128)
-                .scaleEffect(shown || Motion.reduced ? 1 : Scale.appear)
-                .opacity(shown ? 1 : 0)
+                // After the opening the threads have landed here already: it's simply there as the window comes in.
+                .scaleEffect(shown || landed || Motion.reduced ? 1 : Scale.appear)
+                .opacity(shown || landed ? 1 : 0)
                 .animation(Motion.bouncy.animation, value: shown)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { intro.iconFrame = $0 }
                 .accessibilityHidden(true)
             WrittenText("Welcome to Loom", shown: shown)
                 .font(LoomFont.title.font)
