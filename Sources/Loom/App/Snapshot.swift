@@ -10,7 +10,7 @@ enum Snapshot {
     static var settings: String? { argument("--snapshot-settings") }
     /// `--snapshot-palette <query>`: with the command palette open on that query.
     static var palette: String? { argument("--snapshot-palette") }
-    /// `--snapshot-welcome hello|agents|look|start`: with the welcome open on that step.
+    /// `--snapshot-welcome hello|bring|agents|look|start`: with the welcome open on that step.
     static var welcome: String? { argument("--snapshot-welcome") }
 
     @MainActor static func runIfRequested() {
