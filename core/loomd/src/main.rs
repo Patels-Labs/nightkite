@@ -284,7 +284,8 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                     // parallel tool starting doesn't hide the question; finishing, stopping or a new prompt do.
                     // ponytail: a late permission Notification after the answer can leave it waiting until the next event.
                     let starts_tool = event.get("hook_event_name").and_then(|e| e.as_str()) == Some("PreToolUse");
-                    if s.terminal.is_some() && !(s.state == SessionState::NeedsYou && starts_tool) {
+                    // A chat reports through its own output; a hook would be from the terminal it replaced.
+                    if s.terminal.is_some() && !s.chat && !(s.state == SessionState::NeedsYou && starts_tool) {
                         s.state = state;
                         s.detail = detail;
                     }
@@ -368,9 +369,15 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         }
         ClientMsg::ResumeSession { id, cols, rows } => {
             let session = daemon.borrow().store.session(&id).cloned().ok_or(format!("no session {id}"))?;
-            // A process that just exited may not be removed yet; then launch afresh.
-            if session.terminal.is_some_and(|t| daemon.borrow().procs.contains_key(&t) || attach(daemon, t, conn, out, attached)) {
-                return Ok(DaemonMsg::SessionChanged { session });
+            if let Some(t) = session.terminal {
+                let is_chat = daemon.borrow().procs.contains_key(&t);
+                if (is_chat && session.chat) || (!is_chat && attach(daemon, t, conn, out, attached)) {
+                    return Ok(DaemonMsg::SessionChanged { session });
+                }
+                if is_chat || daemon.borrow().relaunch.contains(&id) {
+                    return Err(format!("{} is switching views. Try again in a moment.", session.title));
+                }
+                // Otherwise its terminal has just exited and isn't removed yet: launch afresh.
             }
             launch(daemon, &id, true, None, cols, rows, Some((conn, out, attached)))
         }
@@ -396,6 +403,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         }
         ClientMsg::EndSession { id } => {
             let terminal = daemon.borrow().store.session(&id).ok_or(format!("no session {id}"))?.terminal;
+            daemon.borrow_mut().relaunch.remove(&id); // ended means ended, even mid-switch
             if let Some(t) = terminal {
                 close(daemon, t); // its exit marks the session ended
             }
@@ -424,9 +432,17 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 return Err(format!("{} isn’t a chat", s.title));
             }
             let Some(p) = running(daemon, &s) else {
+                if s.terminal.is_some() || daemon.borrow().relaunch.contains(&session) {
+                    return Err(format!("{} is switching views. Try again in a moment.", s.title));
+                }
                 // Ended: start it again with this as its next message.
                 return launch(daemon, &session, true, Some(&text), 100, 30, None);
             };
+            match s.state {
+                SessionState::NeedsYou => return Err("Answer Claude’s question first.".into()),
+                SessionState::Working | SessionState::Starting => return Err("Claude is still working. Stop it, or wait until it’s done.".into()),
+                _ => {}
+            }
             let _ = p.send(chat::user_line(&text));
             daemon.borrow_mut().chats.entry(session.clone()).or_default().user(&text);
             flush_soon(daemon, &session);
@@ -436,10 +452,16 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         ClientMsg::ChatAnswer { session, request, allow } => {
             let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
             let p = running(daemon, &s).ok_or(format!("{} has ended", s.title))?;
-            let line = daemon.borrow_mut().chats.get_mut(&session).and_then(|c| c.answer(&request, allow)).ok_or("that question was already answered")?;
+            let (line, more) = {
+                let mut d = daemon.borrow_mut();
+                let c = d.chats.get_mut(&session).ok_or("that question was already answered")?;
+                (c.answer(&request, allow).ok_or("that question was already answered")?, c.asking())
+            };
             let _ = p.send(line);
             flush_soon(daemon, &session);
-            set_state(daemon, &session, s.terminal, SessionState::Working, "Thinking".into());
+            if !more {
+                set_state(daemon, &session, s.terminal, SessionState::Working, "Thinking".into());
+            }
             Ok(DaemonMsg::Done)
         }
         ClientMsg::ChatInterrupt { session } => {
@@ -520,8 +542,10 @@ fn start_terminal(
 
 /// A session's process (`id`) has gone: the session has ended, unless it was switching views.
 fn ended(daemon: &Shared, session: &str, id: u32) {
+    let mut current = false;
     let changed = daemon.borrow_mut().store.update(session, |s| {
         if s.terminal == Some(id) {
+            current = true;
             s.terminal = None;
             s.state = SessionState::Ended;
             s.detail = "Ended".into();
@@ -530,8 +554,11 @@ fn ended(daemon: &Shared, session: &str, id: u32) {
     if let Some(session) = changed {
         broadcast(daemon, DaemonMsg::SessionChanged { session });
     }
-    if daemon.borrow_mut().relaunch.remove(session) {
-        let _ = launch(daemon, session, true, None, 100, 30, None);
+    // Only the process being switched away from starts the other view (a newer one may already run).
+    if current && daemon.borrow_mut().relaunch.remove(session) {
+        if let Err(e) = launch(daemon, session, true, None, 100, 30, None) {
+            eprintln!("loomd: switching {session}: {e}");
+        }
     }
 }
 
@@ -558,6 +585,7 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
         d.procs.insert(id, Proc { input: input.clone(), kill: kill.clone() });
         id
     };
+    daemon.borrow_mut().chats.entry(session.to_string()).or_default();
     let _ = input.send(chat::initialize());
     if let Some(p) = prompt {
         let _ = input.send(chat::user_line(p));
@@ -595,7 +623,7 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
                     Ok(0) | Err(_) => break,
                     // Lines that aren't JSON (a shell's greeting) are skipped.
                     Ok(_) => if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&line) {
-                        let state = d.borrow_mut().chats.entry(session.clone()).or_default().apply(&v);
+                        let Some(state) = d.borrow_mut().chats.get_mut(&session).map(|c| c.apply(&v)) else { continue };
                         flush_soon(&d, &session);
                         if let Some((state, detail)) = state {
                             set_state(&d, &session, Some(id), state, detail);
@@ -604,11 +632,10 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
                 },
             }
         }
+        let _ = child.start_kill(); // closed its output but kept running: it's done either way
         let status = child.wait().await;
         d.borrow_mut().procs.remove(&id);
-        {
-            let mut dm = d.borrow_mut();
-            let c = dm.chats.entry(session.clone()).or_default();
+        if let Some(c) = d.borrow_mut().chats.get_mut(&session) {
             c.drop_asks();
             let tail = tail.borrow().clone();
             if !killed && !status.is_ok_and(|s| s.success()) && !tail.is_empty() {
@@ -675,7 +702,13 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         let cwd = d.store.folder(s.folder).map(|f| f.path.clone()).ok_or("the session's folder is gone")?;
         (s, cwd, d.socket.to_string_lossy().into_owned())
     };
-    let chat = session.chat && session.agent == Agent::Claude;
+    // Trust is checked at each start: it may have been withdrawn since. Untrusted, the terminal asks.
+    let chat = session.chat && session.agent == Agent::Claude && chat::trusted(Path::new(&cwd));
+    if session.chat && !chat {
+        daemon.borrow_mut().store.update(id, |s| s.chat = false);
+    }
+    // Resuming a conversation Claude never saved fails; start it under its id instead.
+    let resume = resume && (session.agent != Agent::Claude || chat::has_transcript(&cwd, &session.id));
     let mut env = vec![("LOOM_SESSION".into(), session.id.clone()), ("LOOM_SOCKET".into(), socket)];
     let started = if chat {
         // Chat reports through its own output, and takes the prompt as its first message.

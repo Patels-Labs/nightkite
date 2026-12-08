@@ -17,7 +17,8 @@ const MAX_TEXT: usize = 200_000;
 const MAX_LINE: usize = 300;
 const MAX_DIFF_LINES: usize = 40;
 
-/// A chat's conversation and who's following it. Outlives its process, so a restart keeps what was said.
+/// A chat's conversation and who's following it. Outlives its process (not the daemon), so switching views or
+/// resuming keeps what was said.
 #[derive(Default)]
 pub struct Chat {
     pub items: Vec<ChatItem>,
@@ -63,6 +64,10 @@ impl Chat {
     /// Takes one line of Claude's output. Returns the session's new state, when it has one.
     pub fn apply(&mut self, v: &Value) -> Option<(SessionState, String)> {
         let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        // ponytail: a sub-agent's own messages are skipped; its Task call shows as one tool.
+        if v.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+            return None;
+        }
         match v.get("type").and_then(Value::as_str)? {
             "stream_event" => {
                 let e = &v["event"];
@@ -140,7 +145,7 @@ impl Chat {
                 Some((SessionState::NeedsYou, hooks::asks(&tool, Some(&input))))
             }
             "result" => {
-                self.streaming = None;
+                self.drop_asks(); // the turn is over (or was stopped): nothing left can be answered
                 let secs = v["duration_ms"].as_u64().unwrap_or(0) / 1000;
                 let took = if secs >= 60 { format!("{}m {:02}s", secs / 60, secs % 60) } else { format!("{secs}s") };
                 if v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success" {
@@ -165,7 +170,12 @@ impl Chat {
         Some(json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request, "response": response } }).to_string())
     }
 
-    /// Questions the process asked that can no longer be answered (it ended): mark them so.
+    /// Whether a question is still waiting for an answer.
+    pub fn asking(&self) -> bool {
+        !self.asks.is_empty()
+    }
+
+    /// Questions that can no longer be answered (the turn or the process ended): mark them so.
     pub fn drop_asks(&mut self) {
         for (_, (item, _)) in std::mem::take(&mut self.asks) {
             if let Some(ChatKind::Ask { allowed, .. }) = self.item(item) {
@@ -274,15 +284,25 @@ fn outcome(content: &Value) -> String {
     }
 }
 
+/// At most `max` bytes, without control characters (other than newline and tab), which JSON would escape to six
+/// bytes each: so a capped string stays small on the wire too.
 fn cap(s: &str, max: usize) -> String {
+    let s: String = s.chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').collect();
     if s.len() <= max {
-        return s.to_string();
+        return s;
     }
     let mut end = max;
     while !s.is_char_boundary(end) {
         end -= 1;
     }
     format!("{}…", &s[..end])
+}
+
+/// Whether Claude has saved this conversation (so `--resume` can find it): a never-used session has none.
+pub fn has_transcript(cwd: &str, session: &str) -> bool {
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".claude"));
+    let dir: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    config.join("projects").join(dir).join(format!("{session}.jsonl")).exists()
 }
 
 /// The command line for a chat session, through `$LOOM_CLAUDE` when set (else `claude` on the user's PATH).
@@ -369,5 +389,8 @@ mod tests {
         assert!(fs.len() > 1 && fs.iter().all(|f| f.len() < loom_proto::MAX_FRAME));
         assert_eq!(frames("s", &[], true).len(), 1, "an empty chat still resets");
         assert_eq!(cap("héllo", 2), "h…");
+        assert_eq!(cap("a\u{0}b\nc", 10), "ab\nc");
+        let sub = serde_json::json!({"type":"assistant","parent_tool_use_id":"t9","message":{"content":[{"type":"text","text":"inner"}]}});
+        assert_eq!(c.apply(&sub), None);
     }
 }

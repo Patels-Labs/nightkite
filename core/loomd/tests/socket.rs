@@ -472,6 +472,7 @@ fn a_chat_session_streams_asks_and_resumes() {
     let mut items = Default::default();
     c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Ask { .. })));
     w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::NeedsYou && session.detail == "Wants to run make test"));
+    assert!(matches!(c.request(40, ClientMsg::ChatSend { session: s.id.clone(), text: "and also".into() }), DaemonMsg::Error { .. }), "a question waits first");
     assert_eq!(c.request(4, ClientMsg::ChatAnswer { session: s.id.clone(), request: "r1".into(), allow: true }), DaemonMsg::Done);
     c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Meta { .. })));
     w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::Idle));
@@ -492,7 +493,11 @@ fn a_chat_session_streams_asks_and_resumes() {
     late.chat_until(&s.id, &mut seen, |i| i.len() == 5);
     assert_eq!(seen.values().cloned().collect::<Vec<_>>(), want);
 
-    // Ended, a message starts it again on the same conversation; a failure says why.
+    // Ended, a message starts it again on the same conversation (Claude saved it); a failure says why.
+    let munged: String = folder.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let transcripts = home.join(".claude/projects").join(munged);
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::write(transcripts.join(format!("{}.jsonl", s.id)), "{}\n").unwrap();
     c.request(6, ClientMsg::EndSession { id: s.id.clone() });
     w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::Ended));
     assert!(matches!(c.request(7, ClientMsg::ChatSend { session: s.id.clone(), text: "fail".into() }), DaemonMsg::SessionChanged { .. }));
