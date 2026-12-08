@@ -107,6 +107,7 @@ private struct GeneralPage: View {
     let daemon: Daemon
     @AppStorage(Appearance.key) private var theme = Appearance.auto.rawValue
     @AppStorage(AppIcon.key) private var icon = ""
+    @AppStorage(Intro.soundKey) private var introSound = true
     @State private var login = SMAppService.mainApp.status
     @State private var loginError: String?
 
@@ -146,6 +147,9 @@ private struct GeneralPage: View {
                 }
                 Toggle("Open Loom at login", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
                     .toggleStyle(.switch).labelsHidden()
+            }
+            SettingsRow(label: "Opening sound", detail: "With the light, when Loom opens for the first time") {
+                Toggle("Opening sound", isOn: $introSound).toggleStyle(.switch).labelsHidden()
             }
             SettingsRow(label: "Welcome", detail: "The opening and the first steps, as on first launch") {
                 Button("Show Again") { Welcome.shared.replay() }.buttonStyle(QuietCapsuleButtonStyle.small)

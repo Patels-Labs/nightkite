@@ -14,6 +14,7 @@ enum SelfTest {
             "helper": FileManager.default.isExecutableFile(atPath: Bundle.main.bundleURL.appending(path: "Contents/Helpers/loomd").path),
             "render": MainActor.assumeIsolated { renders() },
             "importers": Importers.selfTest(),
+            "openingSound": Bundle.main.url(forResource: "Opening", withExtension: "m4a") != nil,
             "keymap": Keymap.allCases.allSatisfy { k in Set(Keymap.Command.allCases.map { k.keys($0).caps }).count == Keymap.Command.allCases.count }
                 && Keymap.vscode.moved == [.palette, .review],
             "fuzzy": Fuzzy.score("main", "Sources/Main.swift")! > Fuzzy.score("main", "Sources/ermaxinon.swift") ?? 0

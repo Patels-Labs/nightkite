@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import LoomKit
 import SwiftUI
 
@@ -38,6 +39,11 @@ import SwiftUI
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var escape: Any?
     @ObservationIgnored private var watchdog: DispatchWorkItem?
+    @ObservationIgnored private var sound: AVAudioPlayer?
+
+    static let soundKey = "introSound"
+    /// The opening's sound (`scripts/opening-sound.swift` renders it), in step with the light. Off in Settings.
+    static var soundOn: Bool { UserDefaults.standard.object(forKey: soundKey) as? Bool ?? true }
 
     private static var override: String? { ProcessInfo.processInfo.environment["LOOM_INTRO"] }
     static var automated: Bool { Snapshot.path != nil || Bench.latencyRequested }
@@ -73,6 +79,9 @@ import SwiftUI
         let dog = DispatchWorkItem { [weak self] in if self?.startedAt == nil { self?.finish() } }
         watchdog = dog
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: dog)
+        // Ready before the first frame, so starting it costs nothing; no device or file just means silence.
+        sound = Self.soundOn ? Bundle.main.url(forResource: "Opening", withExtension: "m4a").flatMap { try? AVAudioPlayer(contentsOf: $0) } : nil
+        sound?.prepareToPlay()
         waitForScreen(tries: 0)
     }
 
@@ -126,6 +135,7 @@ import SwiftUI
         }
 
         startedAt = CACurrentMediaTime()
+        sound?.play()  // the wall clock leads; the sound just starts with it
         watchdog?.cancel()
         let timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         RunLoop.main.add(timer, forMode: .common)
@@ -154,13 +164,19 @@ import SwiftUI
         light = 1 - Self.smooth(Self.revealStart + 0.9, Self.end - 0.1, t)
         if shown > 0.3, !shownYet { shownYet = true }  // far enough in for the welcome to be seen
         dimmer?.alphaValue = 0.72 * Self.smooth(0, 1, t) * (1 - Self.smooth(Self.revealStart + 1.0, Self.end, t))
-        if t >= Self.end { finish() }
+        if t >= Self.end { finish(early: false) }
     }
 
     /// Ends the opening from wherever it is: the window in, the light and the dimmer out, quickly if cut short.
-    private func finish() {
+    /// `early`: cut short (Escape, focus lost…), so the sound fades too; at the natural end its tail rings on.
+    private func finish(early: Bool = true) {
         guard phase == .playing else { return }
         phase = .done
+        if let sound, early {
+            sound.setVolume(0, fadeDuration: 0.2)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { sound.stop() }
+        }
+        sound = nil
         timer?.invalidate()
         timer = nil
         watchdog?.cancel()
