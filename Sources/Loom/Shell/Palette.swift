@@ -22,6 +22,7 @@ struct CommandPalette: View {
 
     var body: some View {
         let items = items(query)
+        let chosen = min(chosen, max(items.count - 1, 0))  // the list can shrink under it
         ZStack(alignment: .top) {
             // Anywhere else closes it.
             Color.clear.contentShape(Rectangle()).onTapGesture(perform: close)
@@ -32,34 +33,47 @@ struct CommandPalette: View {
                     TextField("Sessions, files and commands", text: $query)
                         .textFieldStyle(.plain)
                         .focused($focused)
-                        .onSubmit { run(items) }
+                        .onSubmit { run(items, chosen) }
+                        // On the field itself, or its editor takes them first.
+                        .onKeyPress(.downArrow) { move(chosen, 1, items.count) }
+                        .onKeyPress(.upArrow) { move(chosen, -1, items.count) }
+                        .onKeyPress(.escape) { close(); return .handled }
                         .accessibilityLabel("Command palette")
                 }
                 .font(.system(size: 15))
                 .padding(.horizontal, Space.s12)
                 .frame(height: Height.h44)
 
-                ForEach(Array(items.enumerated()), id: \.offset) { i, item in
-                    if i == 0 || items[i - 1].group != item.group {
-                        Text(item.group).loomText(.headline).padding(EdgeInsets(top: Space.s12, leading: Space.s12, bottom: Space.s4, trailing: Space.s12))
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
+                                if i == 0 || items[i - 1].group != item.group {
+                                    Text(item.group).loomText(.headline).padding(EdgeInsets(top: Space.s12, leading: Space.s12, bottom: Space.s4, trailing: Space.s12))
+                                }
+                                row(item, on: i == chosen).id(i).onTapGesture { run(items, i) }
+                            }
+                        }
                     }
-                    row(item, on: i == chosen).onTapGesture { chosen = i; run(items) }
+                    .scrollIndicators(.never)
+                    .frame(maxHeight: 380)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onChange(of: chosen) { scroll.scrollTo(chosen) }
                 }
                 if items.isEmpty {
                     Text("Nothing matches “\(query)”").loomText(.footnote).padding(Space.s12)
+                        .accessibilityAddTraits(.updatesFrequently)
                 }
             }
             .padding(Space.s8)
             .frame(width: 560)
             .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Radius.lgMax, style: .continuous))
             .padding(.top, 88)
-            .onKeyPress(.downArrow) { move(1, items.count) }
-            .onKeyPress(.upArrow) { move(-1, items.count) }
-            .onKeyPress(.escape) { close(); return .handled }
+            .accessibilityAddTraits(.isModal)
         }
         .loomText(.body)
         .onAppear { focused = true }
-        .onChange(of: query) { chosen = 0 }
+        .onChange(of: query) { self.chosen = 0 }
     }
 
     private func row(_ item: Item, on: Bool) -> some View {
@@ -77,26 +91,34 @@ struct CommandPalette: View {
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 
-    private func move(_ by: Int, _ count: Int) -> KeyPress.Result {
+    private func move(_ from: Int, _ by: Int, _ count: Int) -> KeyPress.Result {
         guard count > 0 else { return .ignored }
-        chosen = (chosen + by + count) % count
+        chosen = (from + by + count) % count
         return .handled
     }
 
-    private func run(_ items: [Item]) {
-        guard items.indices.contains(chosen) else { return }
-        let item = items[chosen]
+    private func run(_ items: [Item], _ i: Int) {
+        guard items.indices.contains(i) else { return }
+        let item = items[i]
         close()
         item.run()
     }
 
     private func close() { workspace.paletteShown = false }
 
+    /// With no folder there's nowhere to start one: open a folder first.
+    private func newAgent(_ task: String?) {
+        guard !daemon.folders.isEmpty else { return workspace.openFolder() }
+        workspace.newAgentShown = true
+        workspace.newAgentPrompt = task
+    }
+
     // MARK: What matches
 
     private func items(_ query: String) -> [Item] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        return sessions(q) + files(q) + commands(q)
+        // Files last: ↩ on a typed query shouldn't open some file in another app before "Search…".
+        return sessions(q) + commands(q) + files(q)
     }
 
     private func sessions(_ q: String) -> [Item] {
@@ -131,13 +153,11 @@ struct CommandPalette: View {
                 workspace.query = q
                 workspace.open(Workspace.search)
             })
-            all.append(Item(group: "Commands", label: "New Agent", detail: "with task “\(q)”", keys: ["⌘", "N"]) {
-                workspace.newAgentPrompt = q
-                workspace.newAgentShown = true
-            })
+            all.append(Item(group: "Commands", label: "New Agent", detail: "with task “\(q)”", keys: ["⌘", "N"]) { newAgent(q) })
+        } else {
+            all.append(Item(group: "Commands", label: "New Agent", keys: ["⌘", "N"]) { newAgent(nil) })
         }
         all += [
-            Item(group: "Commands", label: "New Agent", keys: q.isEmpty ? ["⌘", "N"] : []) { workspace.newAgentShown = true },
             Item(group: "Commands", label: "Next Agent That Needs You", keys: ["⌘", "J"]) { workspace.nextNeedingYou(in: daemon.sessions) },
             Item(group: "Commands", label: "All Agents in the Folder", keys: ["⌘", "1"]) { workspace.selected = Workspace.overview },
             Item(group: "Commands", label: "Archived Sessions") { workspace.open(Workspace.archive) },
@@ -151,16 +171,17 @@ struct CommandPalette: View {
 /// Characters of the query, in order, anywhere in the text (case-insensitive). Runs and word starts score higher.
 enum Fuzzy {
     static func score(_ query: String, _ text: String) -> Int? {
-        let q = Array(query.lowercased()), t = Array(text.lowercased())
-        var score = 0, ti = 0, run = 0
-        for c in q where c != " " {
+        var t = text.lowercased().unicodeScalars.makeIterator()
+        var score = 0, run = 0, count = 0
+        var prev: Unicode.Scalar = "/"  // the text's start counts as a word start
+        for c in query.lowercased().unicodeScalars where c != " " {
             var found = false
-            while ti < t.count {
-                defer { ti += 1 }
-                if t[ti] == c {
-                    let start = ti == 0 || "/._- ".contains(t[ti - 1])
+            while let x = t.next() {
+                count += 1
+                defer { prev = x }
+                if x == c {
                     run += 1
-                    score += 1 + (start ? 8 : 0) + run * 2
+                    score += 1 + ("/._- ".unicodeScalars.contains(prev) ? 8 : 0) + run * 2
                     found = true
                     break
                 }
@@ -168,6 +189,7 @@ enum Fuzzy {
             }
             if !found { return nil }
         }
-        return score - t.count / 8  // shorter wins a tie
+        while t.next() != nil { count += 1 }
+        return score - count / 8  // shorter wins a tie
     }
 }

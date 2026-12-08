@@ -106,6 +106,9 @@ private struct NewAgentForm: View {
             workspace.newAgentPrompt = nil
             promptFocused = true
         }
+        .onChange(of: workspace.newAgentPrompt) {
+            if let p = workspace.newAgentPrompt { prompt = p; workspace.newAgentPrompt = nil }
+        }
     }
 
     private func row<C: View>(_ label: String, @ViewBuilder _ control: () -> C) -> some View {

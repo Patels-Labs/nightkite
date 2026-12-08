@@ -412,6 +412,10 @@ private struct ShortcutsPage: View {
         SettingsGroup(title: "Agents") {
             keys("New agent", "⌘", "N")
             keys("Next agent that needs you", "⌘", "J")
+            keys("Command palette", "⌘", "K")
+            keys("Search all sessions", "⇧", "⌘", "F")
+            keys("All agents in the folder", "⌘", "1")
+            keys("Tabs", "⌘", "2–9")
             keys("Send, or allow what an agent asks", "⌘", "↩")
         }
         SettingsGroup(title: "Window") {

@@ -20,16 +20,14 @@ struct LoomApp: App {
             CommandMenu("Agents") {
                 Button("Next Agent That Needs You") { Workspace.shared.nextNeedingYou(in: Daemon.shared.sessions) }
                     .keyboardShortcut("j")
-                Button("Command Palette…") { Workspace.shared.paletteShown.toggle() }
+                Button("Command Palette…") { Workspace.inMain { Workspace.shared.paletteShown.toggle() } }
                     .keyboardShortcut("k")
-                Button("Search All Sessions") {
-                    Workspace.shared.open(Workspace.search)
-                }
-                .keyboardShortcut("f", modifiers: [.command, .shift])
+                Button("Search All Sessions") { Workspace.inMain { Workspace.shared.open(Workspace.search) } }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
                 Divider()
-                Button("All Agents in the Folder") { Workspace.shared.selectTab(1) }.keyboardShortcut("1")
+                Button("All Agents in the Folder") { Workspace.inMain { Workspace.shared.selectTab(1) } }.keyboardShortcut("1")
                 ForEach(2...9, id: \.self) { n in
-                    Button("Tab \(n)") { Workspace.shared.selectTab(n) }.keyboardShortcut(KeyEquivalent(Character("\(n)")))
+                    Button("Tab \(n)") { Workspace.inMain { Workspace.shared.selectTab(n) } }.keyboardShortcut(KeyEquivalent(Character("\(n)")))
                 }
             }
         }

@@ -15,10 +15,21 @@ final class Workspace {
 
     private(set) var tabs: [String] = []
     var selected: String? { didSet { save() } }
-    var newAgentShown = false
+    var newAgentShown = false { didSet { if !newAgentShown { newAgentPrompt = nil } } }
     /// What New Agent's prompt starts with, when something (the palette) chose it.
     var newAgentPrompt: String?
-    var paletteShown = false
+    var paletteShown = false {
+        didSet {
+            if paletteShown { newAgentShown = false }
+            // Back to the terminal in front, which lost the keyboard to the palette's field.
+            else { DispatchQueue.main.async { TerminalView.refocus() } }
+        }
+    }
+
+    /// Runs a menu command only while the main window is in front, not Settings.
+    static func inMain(_ action: () -> Void) {
+        if NSApp.keyWindow?.identifier?.rawValue.hasPrefix("main") == true { action() }
+    }
     /// The folder the overview shows: that of the last session in front.
     var folder: UInt32? { didSet { if folder != oldValue { save() } } }
     /// What you've typed to each chat and not sent yet, so it survives switching sessions and views.
