@@ -39,7 +39,7 @@ struct NotebookView: View {
         .onChange(of: doc.text, initial: true) {
             guard doc.text != read else { return }
             read = doc.text
-            nb = (try? JSONSerialization.jsonObject(with: Data(doc.text.utf8), options: .json5Allowed)) as? [String: Any]
+            nb = (try? JSONSerialization.jsonObject(with: Data(doc.text.utf8))) as? [String: Any]
         }
     }
 
@@ -138,7 +138,8 @@ struct NotebookView: View {
 
     /// JSON as Jupyter writes it (Python's json: keys in code point order, one-space indent, shortest floats,
     /// non-ASCII as is), so a save changes only what you did.
-    /// ponytail: floats of 1e16 and up print as Swift does ("1e+16"), not Python ("1e+16" only from 1e16; 1e15 differs).
+    /// ponytail: Swift switches to exponents sooner than Python (1e15 prints "1e+15", Python "1000000000000000.0");
+    /// rare in notebooks, a Python-repr formatter if it bites.
     static func serialize(_ obj: Any) -> String? {
         var out = ""
         guard emit(obj, 0, &out) else { return nil }
@@ -155,7 +156,7 @@ struct NotebookView: View {
             else if CFNumberIsFloatType(n) {
                 let d = n.doubleValue
                 out += d.isNaN ? "NaN" : d.isInfinite ? (d < 0 ? "-Infinity" : "Infinity") : "\(d)"
-            } else { out += "\(n.int64Value)" }
+            } else { out += n.stringValue }  // also past Int64
         case let a as [Any]:
             if a.isEmpty { out += "[]"; break }
             out += "[\n"
