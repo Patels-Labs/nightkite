@@ -84,6 +84,7 @@ import SwiftUI
     }
 
     private func present(_ window: NSWindow) {
+        guard carrier == nil else { return }  // a stale wait from an earlier run
         let frame = window.frame.insetBy(dx: -Self.margin, dy: -Self.margin)
         let carrier = Self.overlay(frame: frame, level: window.level)
         let host = NSHostingView(rootView: WeaveView(intro: self, box: CGSize(width: window.frame.width / 2, height: window.frame.height / 2),
@@ -108,9 +109,14 @@ import SwiftUI
             (NSApplication.didResignActiveNotification, nil), (NSApplication.didHideNotification, nil),
             (NSWindow.didMoveNotification, window), (NSWindow.didResizeNotification, window), (NSWindow.willCloseNotification, window),
         ]
+        let settling: Set<Notification.Name> = [NSWindow.didMoveNotification, NSWindow.didResizeNotification]
         for (name, object) in ends {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.finish() }
+                MainActor.assumeIsolated {
+                    // SwiftUI may still size and place the window in the first moments; that isn't the user.
+                    if settling.contains(name), let s = self?.startedAt, CACurrentMediaTime() - s < 0.3 { return }
+                    self?.finish()
+                }
             })
         }
         escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in

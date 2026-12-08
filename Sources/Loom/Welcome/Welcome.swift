@@ -27,13 +27,18 @@ import SwiftUI
         }
     }
 
+    /// Nothing moves while the opening plays: the window is there (and key) before it can be seen.
+    private var still: Bool { Intro.shared.phase == .playing }
+
     func go(_ to: Step) {
-        guard to != step else { return }
+        guard to != step, !still else { return }
+        // The direction first, so the page leaving reads it too; the step on the next turn.
         forward = Step.allCases.firstIndex(of: to)! > Step.allCases.firstIndex(of: step)!
-        withAnimation(Motion.smooth.animation) { step = to }
+        DispatchQueue.main.async { withAnimation(Motion.smooth.animation) { self.step = to } }
     }
 
     func next() {
+        guard !still else { return }
         let all = Step.allCases
         if let i = all.firstIndex(of: step), i + 1 < all.count { go(all[i + 1]) } else { finish() }
     }
@@ -44,6 +49,7 @@ import SwiftUI
     }
 
     func finish() {
+        guard !still else { return }
         UserDefaults.standard.set(true, forKey: Self.key)
         withAnimation(Motion.quick.animation) { shown = false }
     }
@@ -52,6 +58,8 @@ import SwiftUI
         forward = true
         step = .hello
         shown = true
+        let main = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
+        main?.makeFirstResponder(nil)  // typing mustn't reach a terminal under the welcome
         NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.makeKeyAndOrderFront(nil)
         Intro.shared.replay()
     }
@@ -76,6 +84,7 @@ struct WelcomeView: View {
         }
         .loomText(.body)
         .contentShape(Rectangle())  // nothing under it takes a click
+        .onAppear { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.makeFirstResponder(nil) }
     }
 
     @ViewBuilder private var page: some View {
@@ -175,7 +184,7 @@ private struct HelloPage: View {
                 .animation(Motion.quick.animation.delay(Motion.reduced ? 0 : 0.45), value: shown)
         }
         .onAppear { if intro.revealed { shown = true } }
-        .onChange(of: intro.revealed) { if intro.revealed { shown = true } }
+        .onChange(of: intro.revealed) { shown = intro.revealed }  // a replay writes it in again
     }
 }
 

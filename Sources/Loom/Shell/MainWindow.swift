@@ -25,6 +25,9 @@ struct MainWindow: View {
                 FilesPanel(daemon: daemon, folder: folder).frame(width: 240)
             }
         }
+        // Under the welcome, nothing takes a click, a shortcut or VoiceOver's focus.
+        .disabled(welcome.shown)
+        .accessibilityHidden(welcome.shown)
         .overlay {
             if welcome.shown {
                 WelcomeView(daemon: daemon)
