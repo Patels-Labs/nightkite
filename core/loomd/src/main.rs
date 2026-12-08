@@ -2,6 +2,7 @@
 //! Usage: loomd [--socket PATH] | loomd --self-test
 
 mod files;
+mod hooks;
 mod selftest;
 mod store;
 mod terminal;
@@ -65,6 +66,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--self-test") {
         return selftest::run();
+    }
+    if args.get(1).is_some_and(|a| a == "hook") {
+        return hooks::run();
     }
     let socket = match args.iter().position(|a| a == "--socket") {
         Some(i) => match args.get(i + 1) {
@@ -236,6 +240,21 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         }
         ClientMsg::Close { id } => {
             send(daemon, id, Cmd::Close);
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::Hook { session, event } => {
+            if let Some((state, detail)) = hooks::state(&event) {
+                let changed = daemon.borrow_mut().store.update(&session, |s| {
+                    // Only a running session moves; a late hook can't revive an ended one.
+                    if s.terminal.is_some() {
+                        s.state = state;
+                        s.detail = detail;
+                    }
+                });
+                if let Some(session) = changed {
+                    broadcast(daemon, DaemonMsg::SessionChanged { session });
+                }
+            }
             Ok(DaemonMsg::Done)
         }
         ClientMsg::WatchFiles { folder } => {
@@ -410,6 +429,10 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
     if let Some(p) = prompt {
         env.push(("LOOM_PROMPT".into(), p.to_string()));
     }
+    if session.agent == Agent::Claude {
+        let loomd = std::env::current_exe().map_err(|e| format!("can't find loomd: {e}"))?;
+        env.push(("LOOM_SETTINGS".into(), hooks::settings(&loomd)));
+    }
     let started = start_terminal(daemon, program, args, Some(cwd), cols, rows, env, Some(session.id.clone()));
     let session = daemon
         .borrow_mut()
@@ -417,7 +440,8 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         .update(id, |s| match &started {
             Ok(t) => {
                 s.terminal = Some(*t);
-                s.state = if s.agent == Agent::Shell { SessionState::Idle } else { SessionState::Starting };
+                // Claude reports through hooks; a shell and Codex (no hooks yet) are simply ready.
+                s.state = if s.agent == Agent::Claude { SessionState::Starting } else { SessionState::Idle };
                 s.detail.clear();
             }
             Err(e) => {
@@ -439,8 +463,8 @@ fn agent_command(s: &Session, resume: bool, prompt: Option<&str>) -> Option<Stri
     let prompt = if prompt.is_some() { " -- \"$LOOM_PROMPT\"" } else { "" };
     match (s.agent, resume) {
         (Agent::Shell, _) => None,
-        (Agent::Claude, false) => Some(format!("exec claude --session-id {}{prompt}", s.id)),
-        (Agent::Claude, true) => Some(format!("exec claude --resume {}", s.id)),
+        (Agent::Claude, false) => Some(format!("exec claude --settings \"$LOOM_SETTINGS\" --session-id {}{prompt}", s.id)),
+        (Agent::Claude, true) => Some(format!("exec claude --settings \"$LOOM_SETTINGS\" --resume {}", s.id)),
         (Agent::Codex, false) => Some(format!("exec codex{prompt}")),
         (Agent::Codex, true) => Some("exec codex resume --last".into()),
     }
@@ -463,8 +487,8 @@ mod tests {
     #[test]
     fn prompts_travel_in_the_environment_and_name_the_session() {
         let s = store::Store::load(std::env::temp_dir().join("never-saved.json")).new_session(1, Agent::Claude, None);
-        assert_eq!(agent_command(&s, false, Some("it's $HOME")).unwrap(), format!("exec claude --session-id {} -- \"$LOOM_PROMPT\"", s.id));
-        assert_eq!(agent_command(&s, true, None).unwrap(), format!("exec claude --resume {}", s.id));
+        assert_eq!(agent_command(&s, false, Some("it's $HOME")).unwrap(), format!("exec claude --settings \"$LOOM_SETTINGS\" --session-id {} -- \"$LOOM_PROMPT\"", s.id));
+        assert_eq!(agent_command(&s, true, None).unwrap(), format!("exec claude --settings \"$LOOM_SETTINGS\" --resume {}", s.id));
         assert_eq!(title_from("  Fix the login bug\nmore detail"), "Fix the login bug");
         let long = "Add a dark mode toggle to the Settings page using the existing theme tokens please";
         assert_eq!(title_from(long), "Add a dark mode toggle to the Settings page using the…");
