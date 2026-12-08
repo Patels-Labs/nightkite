@@ -24,6 +24,7 @@ struct MainWindow: View {
         .ignoresSafeArea()
         .frame(minWidth: 1120, minHeight: 520)
         .task { await daemon.start() }
+        .onChange(of: front?.folder) { if let f = front?.folder { workspace.folder = f } }
         .onChange(of: daemon.sessions) {
             Notifier.shared.badge(daemon.sessions)
             if daemon.loaded { workspace.prune(to: daemon.sessions) }
@@ -35,7 +36,9 @@ struct MainWindow: View {
     }
 
     @ViewBuilder private var stage: some View {
-        if let s = front, s.chat {
+        if workspace.selected == Workspace.overview, let folder = overviewFolder {
+            Overview(daemon: daemon, workspace: workspace, folder: folder)
+        } else if let s = front, s.chat {
             ChatPane(session: s, daemon: daemon, folder: daemon.folders.first { $0.id == s.folder })
                 .id(s.id)
         } else if let s = front {
@@ -55,9 +58,13 @@ struct MainWindow: View {
         }
     }
 
-    /// The Files panel answers the session in front; with none, the first folder.
+    /// The Files panel answers the session in front; with none, the overview's folder.
     private var filesFolder: Folder? {
-        daemon.folders.first { $0.id == front?.folder } ?? daemon.folders.first
+        daemon.folders.first { $0.id == front?.folder } ?? overviewFolder
+    }
+
+    private var overviewFolder: Folder? {
+        daemon.folders.first { $0.id == workspace.folder } ?? daemon.folders.first
     }
 
     private var front: Session? {
@@ -75,8 +82,11 @@ private struct Toolbar: View {
         VStack(alignment: .leading, spacing: Space.s8) {
             HStack(spacing: Space.s8) {
                 let open = workspace.openSessions(in: daemon)
-                if !open.isEmpty {
-                    CapsuleTabs(open.map { CapsuleTab(id: $0.id, symbol: $0.agent.symbol, title: $0.title, note: $0.state == .needsYou ? "needs you" : nil) },
+                let folder = daemon.folders.first { $0.id == workspace.folder } ?? daemon.folders.first
+                let overview = CapsuleTab(id: Workspace.overview, symbol: "square.grid.2x2", title: "", closable: false,
+                                          accessibilityLabel: "All agents in \(folder?.name ?? "the folder")")
+                Group {
+                    CapsuleTabs([overview] + open.map { CapsuleTab(id: $0.id, symbol: $0.agent.symbol, title: $0.title, note: $0.state == .needsYou ? "needs you" : nil) },
                                 selection: Binding(get: { workspace.selected }, set: { workspace.selected = $0 }),
                                 onClose: { workspace.close($0) })
                 }
@@ -122,7 +132,12 @@ private struct Breadcrumb: View {
 
     var body: some View {
         HStack(spacing: Space.s4) {
-            if let s = daemon.sessions.first(where: { $0.id == workspace.selected }) {
+            if workspace.selected == Workspace.overview, let f = daemon.folders.first(where: { $0.id == workspace.folder }) ?? daemon.folders.first {
+                let n = daemon.sessions.count { $0.folder == f.id && !$0.archived }
+                Text(f.name).fontWeight(.semibold).padding(.horizontal, 6).help(f.path)
+                Text([daemon.files[f.id]?.branch, n == 1 ? "1 agent" : "\(n) agents"].compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
+            } else if let s = daemon.sessions.first(where: { $0.id == workspace.selected }) {
                 let folder = daemon.folders.first { $0.id == s.folder }
                 Text(folder?.name ?? "").foregroundStyle(.secondary).padding(.horizontal, 6).help(folder?.path ?? "")
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)

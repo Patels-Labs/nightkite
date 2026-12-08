@@ -173,6 +173,19 @@ fn terminal_survives_the_client_and_reattach_gets_a_snapshot() {
 }
 
 #[test]
+fn peek_gives_the_screen_as_text() {
+    let d = Daemon::start();
+    let mut c = d.client();
+    let id = c.open_sh();
+    c.type_text(id, "echo peek-$((6*7))\n");
+    c.wait_text(id, "peek-42", 5);
+    c.send(&ClientMsg::Peek { id });
+    let DaemonMsg::Peek { lines, .. } = c.wait_msg(|m| matches!(m, DaemonMsg::Peek { .. })) else { unreachable!() };
+    assert!(lines.iter().any(|l| l == "peek-42"), "{lines:?}");
+    assert!(lines.last().is_some_and(|l| !l.is_empty()));
+}
+
+#[test]
 fn resize_reaches_the_program() {
     let d = Daemon::start();
     let mut c = d.client();

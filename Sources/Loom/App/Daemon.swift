@@ -60,6 +60,11 @@ final class Daemon {
     /// Conversations of the chat sessions someone is looking at (`follow`), by session id, in item order.
     private(set) var chats: [String: [ChatItem]] = [:]
     @ObservationIgnored private var followed: [String: Int] = [:]
+    /// Terminals' last lines, for the overview's tiles (`peek`).
+    private(set) var peeks: [UInt32: [String]] = [:]
+
+    /// Asks for a terminal's text; it arrives in `peeks`.
+    func peek(_ terminal: UInt32) { conn?.send(.peek(id: terminal)) }
 
     struct FolderFiles {
         var branch: String?
@@ -227,6 +232,8 @@ final class Daemon {
         case let .sessionRemoved(id):
             sessions.removeAll { $0.id == id }
             chats[id] = nil
+        case let .peek(id, lines):
+            if peeks[id] != lines { peeks[id] = lines }
         case let .chat(session, items, reset):
             guard followed[session] != nil else { return }
             var list = reset ? [] : chats[session] ?? []
@@ -236,6 +243,7 @@ final class Daemon {
             }
             chats[session] = list
         case let .exited(id):
+            peeks[id] = nil
             screens.remove(id)
             terminals.removeValue(forKey: id)?(.exited)
         case let .error(message):
