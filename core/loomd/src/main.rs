@@ -402,14 +402,17 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             Ok(DaemonMsg::Done)
         }
         ClientMsg::Diff { folder, path } => {
-            let root = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)).ok_or(format!("no folder {folder}"))?;
+            let Some(root) = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)) else {
+                return Ok(DaemonMsg::Diffed { folder, path, lines: vec!["The folder isn’t open any more.".into()], truncated: false });
+            };
             let out = out.clone();
             tokio::task::spawn_local(async move {
                 let p = path.clone();
                 let msg = match tokio::task::spawn_blocking(move || files::diff(&root, &p)).await {
                     Ok(Ok((lines, truncated))) => DaemonMsg::Diffed { folder, path, lines, truncated },
-                    Ok(Err(message)) => DaemonMsg::Error { message },
-                    Err(e) => DaemonMsg::Error { message: e.to_string() },
+                    // Still a `Diffed`: the app waits for one before asking again.
+                    Ok(Err(e)) => DaemonMsg::Diffed { folder, path, lines: vec![format!("Couldn’t read the changes: {e}")], truncated: false },
+                    Err(e) => DaemonMsg::Diffed { folder, path, lines: vec![format!("Couldn’t read the changes: {e}")], truncated: false },
                 };
                 let _ = out.send(reply(None, msg)).await;
             });

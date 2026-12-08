@@ -291,7 +291,7 @@ struct DiffPane: View {
     }
 
     private func matches(_ n: ReviewNote, _ line: Line) -> Bool {
-        n.folder == folder.id && n.path == entry.path && n.line == line.number && n.sign == line.sign
+        n.folder == folder.id && n.path == entry.path && n.session == entry.by.last && n.line == line.number && n.sign == line.sign
     }
 
     private func save(_ line: Line) {

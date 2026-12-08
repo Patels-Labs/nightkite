@@ -105,7 +105,6 @@ final class Daemon {
         guard key != diffing else { return }
         diffing = key
         shownDiff = nil
-        diffAsked = false
         askDiff()
     }
 
@@ -214,6 +213,9 @@ final class Daemon {
                 conn = c
                 connected = true
                 pid = c.daemonPID
+                diffAsked = false  // a request on the old connection won't be answered
+                diffAgain = false
+                if diffing != nil { Task { askDiff() } }
                 connection += 1
                 let screens = screens
                 c.start(onFrame: { f in
@@ -280,10 +282,10 @@ final class Daemon {
             if diffing?.folder == folder { askDiff() }
         case let .diffed(folder, path, lines, truncated):
             let key = DiffKey(folder: folder, path: path)
-            guard key == diffing else { return }
-            shownDiff = (key, lines, truncated)
             diffAsked = false
-            if diffAgain { diffAgain = false; askDiff() }
+            if key == diffing { shownDiff = (key, lines, truncated) }
+            // A newer change, or the file chosen since: ask (again) now that nothing is in flight.
+            if diffAgain || (diffing != nil && key != diffing) { diffAgain = false; askDiff() }
         case let .sessionChanged(s):
             let old = sessions.first { $0.id == s.id }?.state
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }
