@@ -3,7 +3,7 @@ import LoomKit
 import Shuttle
 import SwiftUI
 
-/// ⌘K: one field for everything. Sessions, the folder's files and commands that match what you type; ↑↓ to choose,
+/// The command palette (⌘K, or the keymap's quick open): one field for everything. Sessions, the folder's files and commands that match what you type; ↑↓ to choose,
 /// ↩ to go, esc to close.
 struct CommandPalette: View {
     let daemon: Daemon
@@ -147,22 +147,24 @@ struct CommandPalette: View {
     }
 
     private func commands(_ q: String) -> [Item] {
+        let keymap = Keymap.current  // read as the palette opens
+        func k(_ c: Keymap.Command) -> [String] { keymap.keys(c).caps }
         var all: [Item] = []
         if !q.isEmpty {
-            all.append(Item(group: "Commands", label: "Search all sessions for “\(q)”", keys: ["⇧", "⌘", "F"]) {
+            all.append(Item(group: "Commands", label: "Search all sessions for “\(q)”", keys: k(.search)) {
                 workspace.query = q
                 workspace.open(Workspace.search)
             })
-            all.append(Item(group: "Commands", label: "New Agent", detail: "with task “\(q)”", keys: ["⌘", "N"]) { newAgent(q) })
+            all.append(Item(group: "Commands", label: "New Agent", detail: "with task “\(q)”", keys: k(.newAgent)) { newAgent(q) })
         } else {
-            all.append(Item(group: "Commands", label: "New Agent", keys: ["⌘", "N"]) { newAgent(nil) })
+            all.append(Item(group: "Commands", label: "New Agent", keys: k(.newAgent)) { newAgent(nil) })
         }
         all += [
-            Item(group: "Commands", label: "Next Agent That Needs You", keys: ["⌘", "J"]) { workspace.nextNeedingYou(in: daemon.sessions) },
+            Item(group: "Commands", label: "Next Agent That Needs You", keys: k(.nextNeedingYou)) { workspace.nextNeedingYou(in: daemon.sessions) },
             Item(group: "Commands", label: "All Agents in the Folder", keys: ["⌘", "1"]) { workspace.selected = Workspace.overview },
-            Item(group: "Commands", label: "Review Changes", keys: ["⇧", "⌘", "R"]) { workspace.open(Workspace.review) },
+            Item(group: "Commands", label: "Review Changes", keys: k(.review)) { workspace.open(Workspace.review) },
             Item(group: "Commands", label: "Archived Sessions") { workspace.open(Workspace.archive) },
-            Item(group: "Commands", label: "Open Folder…", keys: ["⌘", "O"]) { workspace.openFolder() },
+            Item(group: "Commands", label: "Open Folder…", keys: k(.openFolder)) { workspace.openFolder() },
         ]
         // The query-built ones always show; the rest only when they match.
         return all.filter { q.isEmpty || $0.label.contains("“") || Fuzzy.score(q, $0.label) != nil }

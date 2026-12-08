@@ -9,7 +9,7 @@ import SwiftUI
     static let shared = Welcome()
     static let key = "welcomed"
 
-    enum Step: String, CaseIterable { case hello, bring, agents, look, start }
+    enum Step: String, CaseIterable { case hello, bring, keys, agents, look, start }
 
     var shown: Bool
     private(set) var step: Step
@@ -73,6 +73,11 @@ import SwiftUI
                 return shown.isEmpty ? nil : EditorProjects(id: s.id, bundleID: s.bundleID, folders: Array(shown))
             }
             looking = false
+            // Keys like the editor you came from, when there's just one kind, unless you've already chosen.
+            let kinds = Set(found.compactMap { Keymap(editor: $0.id) })
+            if UserDefaults.standard.string(forKey: Keymap.key) == nil, kinds.count == 1, let km = kinds.first {
+                UserDefaults.standard.set(km.rawValue, forKey: Keymap.key)
+            }
             if picked.isEmpty {
                 picked = Array((sources ?? []).flatMap(\.folders).filter { !Importers.asks($0) && !open.contains($0) }.prefix(3))
             }
@@ -138,6 +143,7 @@ struct WelcomeView: View {
         switch welcome.step {
         case .hello: HelloPage()
         case .bring: BringStep(daemon: daemon)
+        case .keys: KeysStep()
         case .agents: AgentsStep()
         case .look: LookStep()
         case .start: StartStep(daemon: daemon)
@@ -358,6 +364,69 @@ private struct BringStep: View {
             .padding(.vertical, Space.s4)
             .cardSurface()
         }
+    }
+}
+
+// MARK: - Keys
+
+/// A preset as a tile per editor; under it, the commands that preset puts on other keys, the keycaps dropping in.
+private struct KeysStep: View {
+    @AppStorage(Keymap.key) private var keymapName = Keymap.loom.rawValue
+
+    var body: some View {
+        let keymap = Keymap(rawValue: keymapName) ?? .loom
+        VStack(alignment: .leading, spacing: Space.s12) {
+            StepHead(title: "Keys you know", line: "Coming from another editor? Loom can use its keys for the commands they share. Change it any time in Settings ▸ Shortcuts.")
+            HStack(spacing: Space.s8) {
+                ForEach(Keymap.allCases) { k in tile(k, on: k == keymap) }
+            }
+            SettingsGroup {
+                ForEach([Keymap.Command.palette, .review, .search, .newAgent], id: \.self) { c in
+                    let caps = keymap.keys(c).caps
+                    SettingsRow(label: c.title) {
+                        HStack(spacing: Space.s4) {
+                            ForEach(Array(caps.enumerated()), id: \.offset) { _, cap in
+                                Keycap(cap).transition(.scale(scale: Scale.appear).combined(with: .opacity))
+                            }
+                        }
+                        .id(caps)
+                    }
+                    .accessibilityLabel("\(c.title): \(caps.joined(separator: " "))")
+                }
+            }
+            .animation(Motion.bouncy.animation, value: keymapName)
+        }
+    }
+
+    private func tile(_ k: Keymap, on: Bool) -> some View {
+        Button { keymapName = k.rawValue } label: {
+            VStack(spacing: Space.s8) {
+                Group {
+                    if let url = k.bundleID.flatMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+                    } else if k == .loom {
+                        Image(nsImage: NSApp.applicationIconImage).resizable()
+                    } else {
+                        Image(systemName: "keyboard").font(.system(size: 20)).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 36, height: 36)
+                Text(k.rawValue).font(.system(size: 12, weight: on ? .semibold : .regular))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Space.s12)
+            .background(on ? Ink.paper.color.opacity(0.18) : Color.primary.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                    .strokeBorder(on ? Ink.ink.color : .clear, lineWidth: 1.5)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Keys like \(k.rawValue)")
+        .accessibilityAddTraits(on ? [.isSelected] : [])
+        .animation(Motion.snap.animation, value: on)
     }
 }
 
