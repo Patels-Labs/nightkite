@@ -134,14 +134,14 @@ struct CommandPalette: View {
         }
     }
 
-    /// The folder in view's files. Opening one hands it to its default app until Loom's editor lands.
+    /// The folder in view's files, each opening in a tab.
     private func files(_ q: String) -> [Item] {
         guard !q.isEmpty, let folder = daemon.folders.first(where: { $0.id == workspace.folder }) ?? daemon.folders.first,
               let entries = daemon.files[folder.id]?.tree.entries else { return [] }
         let ranked = entries.lazy.filter { !$0.dir }.compactMap { e in Fuzzy.score(q, e.path).map { (e, $0) } }
         return Array(ranked).sorted { $0.1 > $1.1 }.prefix(6).map { e, _ in
             Item(group: "Files", label: e.path, detail: e.status.map(FileTree.statusName) ?? "") {
-                NSWorkspace.shared.open(URL(fileURLWithPath: folder.path).appending(path: e.path))
+                workspace.openFile(folder.id, e.path)
             }
         }
     }

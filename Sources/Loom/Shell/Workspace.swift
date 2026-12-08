@@ -34,6 +34,33 @@ final class Workspace {
     }
     /// The folder the overview shows: that of the last session in front.
     var folder: UInt32? { didSet { if folder != oldValue { save() } } }
+    /// How each Markdown tab shows: source, both, or the preview.
+    var markdownModes: [String: MarkdownMode] = [:]
+    enum MarkdownMode: String, CaseIterable { case source = "Source", split = "Split", preview = "Preview" }
+
+    /// A file's tab: `f:<folder>:<path in it>`.
+    static func file(_ folder: UInt32, _ path: String) -> String { "f:\(folder):\(path)" }
+
+    static func parseFile(_ id: String) -> (folder: UInt32, path: String)? {
+        guard id.hasPrefix("f:") else { return nil }
+        let rest = id.dropFirst(2)
+        guard let colon = rest.firstIndex(of: ":"), let f = UInt32(rest[..<colon]) else { return nil }
+        return (f, String(rest[rest.index(after: colon)...]))
+    }
+
+    /// Opens a file of a folder in a tab of its own.
+    func openFile(_ folder: UInt32, _ path: String) {
+        self.folder = folder
+        open(Self.file(folder, path))
+    }
+
+    /// Opens a file by its full path, in the folder that holds it; outside every folder, in its default app.
+    func openFile(at absolute: String) {
+        let holder = Daemon.shared.folders.filter { absolute.hasPrefix($0.path + "/") }.max { $0.path.count < $1.path.count }
+        guard let f = holder else { NSWorkspace.shared.open(URL(fileURLWithPath: absolute)); return }
+        openFile(f.id, String(absolute.dropFirst(f.path.count + 1)))
+    }
+
     /// A Settings page to show when its window opens (`Page/Sub`, as `--snapshot-settings` spells it).
     var settingsPage: String?
     /// Review's notes on changed lines, not yet sent to the agent that changed them.
@@ -66,6 +93,23 @@ final class Workspace {
 
     func close(_ id: String) {
         guard let i = tabs.firstIndex(of: id) else { return }
+        if let (f, path) = Self.parseFile(id), let folder = Daemon.shared.folders.first(where: { $0.id == f }) {
+            let url = URL(fileURLWithPath: folder.path).appending(path: path)
+            if let doc = FileDoc.existing(url), doc.dirty {
+                let a = NSAlert()
+                a.messageText = "Save changes to “\(url.lastPathComponent)”?"
+                a.informativeText = "Your changes are lost if you don’t save them."
+                a.addButton(withTitle: "Save")
+                a.addButton(withTitle: "Don’t Save")
+                a.addButton(withTitle: "Cancel")
+                switch a.runModal() {
+                case .alertFirstButtonReturn: guard (try? doc.save()) != nil else { return }
+                case .alertSecondButtonReturn: break
+                default: return
+                }
+            }
+            FileDoc.closed(url)
+        }
         tabs.remove(at: i)
         if selected == id { selected = tabs.isEmpty ? Self.overview : tabs[min(i, tabs.count - 1)] }
         save()
@@ -86,7 +130,7 @@ final class Workspace {
 
     /// Drops tabs whose session is gone or archived; the session in front always has a tab.
     func prune(to sessions: [Session]) {
-        let live = Set(sessions.filter { !$0.archived }.map(\.id)).union(Self.views)
+        let live = Set(sessions.filter { !$0.archived }.map(\.id)).union(Self.views).union(tabs.filter { $0.hasPrefix("f:") })
         let kept = tabs.filter(live.contains)
         if kept != tabs { tabs = kept }
         guard let s = selected, s != Self.overview else { save(); return }

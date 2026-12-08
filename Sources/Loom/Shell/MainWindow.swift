@@ -55,6 +55,8 @@ struct MainWindow: View {
             ArchiveView(daemon: daemon, workspace: workspace)
         } else if workspace.selected == Workspace.review, let folder = overviewFolder {
             ReviewView(daemon: daemon, workspace: workspace, folder: folder).id(folder.id)
+        } else if let (f, path) = workspace.selected.flatMap(Workspace.parseFile), let folder = daemon.folders.first(where: { $0.id == f }) {
+            FileView(daemon: daemon, workspace: workspace, folder: folder, path: path).id(workspace.selected)
         } else if let s = front, s.chat {
             ChatPane(session: s, daemon: daemon, folder: daemon.folders.first { $0.id == s.folder })
                 .id(s.id)
@@ -105,6 +107,10 @@ private struct Toolbar: View {
             return CapsuleTab(id: id, symbol: "archivebox", title: "Archived")
         case Workspace.review:
             return CapsuleTab(id: id, symbol: "plusminus", title: "Changes")
+        case _ where id.hasPrefix("f:"):
+            guard let (f, path) = Workspace.parseFile(id), let folder = daemon.folders.first(where: { $0.id == f }) else { return nil }
+            let dirty = FileDoc.existing(URL(fileURLWithPath: folder.path).appending(path: path))?.dirty == true
+            return CapsuleTab(id: id, symbol: FileView.kind(path) == .notebook ? "book.pages" : "doc.text", title: (path as NSString).lastPathComponent, note: dirty ? "edited" : nil)
         default:
             return daemon.sessions.first { $0.id == id }.map { CapsuleTab(id: $0.id, symbol: $0.agent.symbol, title: $0.title, note: $0.state == .needsYou ? "needs you" : nil) }
         }
@@ -189,6 +195,23 @@ private struct Breadcrumb: View {
                 if let found = daemon.found, found.key == key, !key.query.isEmpty {
                     let n = found.hits.count { h in daemon.sessions.contains { $0.id == h.session } }
                     Text(n == 1 ? "1 result" : "\(n) results").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
+                }
+            } else if let id = workspace.selected, let (f, path) = Workspace.parseFile(id), let folder = daemon.folders.first(where: { $0.id == f }) {
+                Text(folder.name).foregroundStyle(.secondary).padding(.horizontal, 6).help(folder.path)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                Text(path).fontWeight(.semibold).truncationMode(.head).padding(.horizontal, 6)
+                if let by = daemon.files[f]?.tree.entries.first(where: { $0.path == path })?.by.last, let s = daemon.sessions.first(where: { $0.id == by }) {
+                    Text("changed by \(s.title)").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
+                }
+                Spacer(minLength: Space.s8)
+                if FileView.kind(path) == .markdown {
+                    Picker("Markdown view", selection: Binding(get: { workspace.markdownModes[id] ?? .split }, set: { workspace.markdownModes[id] = $0 })) {
+                        ForEach(Workspace.MarkdownMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
                 }
             } else if workspace.selected == Workspace.archive {
                 let n = daemon.sessions.count(where: \.archived)

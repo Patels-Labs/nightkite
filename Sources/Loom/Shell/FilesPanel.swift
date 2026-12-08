@@ -81,7 +81,11 @@ struct FilesPanel: View {
 
     private func select(_ row: FileTree.Row) {
         selected = row.entry.path
-        guard row.entry.dir else { return }
+        // A file opens in a tab (a deleted one has nothing to open).
+        guard row.entry.dir else {
+            if row.entry.status != "D" { Workspace.shared.openFile(folder.id, row.entry.path) }
+            return
+        }
         withAnimation(Motion.quick.animation) {
             if expanded[folder.id, default: []].remove(row.entry.path) == nil { expanded[folder.id, default: []].insert(row.entry.path) }
         }
@@ -96,7 +100,10 @@ struct FilesPanel: View {
 
     @ViewBuilder private func menu(for entry: FileEntry) -> some View {
         let url = URL(fileURLWithPath: folder.path).appending(path: entry.path)
-        if !entry.dir { Button("Open") { NSWorkspace.shared.open(url) } }
+        if !entry.dir {
+            Button("Open") { Workspace.shared.openFile(folder.id, entry.path) }
+            Button("Open in Default App") { NSWorkspace.shared.open(url) }
+        }
         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         Button("Copy Path") {
             NSPasteboard.general.clearContents()
