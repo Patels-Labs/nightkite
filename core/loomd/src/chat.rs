@@ -36,6 +36,8 @@ pub struct Chat {
     tools: HashMap<String, u32>,
     /// Open permission requests: request id → (item, the tool's input, which an allow hands back).
     asks: HashMap<String, (u32, Value)>,
+    /// The user asked to stop this turn, so its end reads as theirs, not an error.
+    pub stopping: bool,
 }
 
 impl Chat {
@@ -55,6 +57,7 @@ impl Chat {
 
     pub fn user(&mut self, text: &str) {
         self.streaming = None;
+        self.stopping = false; // a stop that never landed (the turn had already ended) isn't this turn's
         self.push(ChatKind::User { text: cap(text, MAX_TEXT) });
     }
 
@@ -161,7 +164,9 @@ impl Chat {
                 self.drop_asks(); // the turn is over (or was stopped): nothing left can be answered
                 let secs = v["duration_ms"].as_u64().unwrap_or(0) / 1000;
                 let took = if secs >= 60 { format!("{}m {:02}s", secs / 60, secs % 60) } else { format!("{secs}s") };
-                if v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success" {
+                if std::mem::take(&mut self.stopping) {
+                    self.push(ChatKind::Meta { text: format!("Stopped by you after {took}") });
+                } else if v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success" {
                     let why = v["result"].as_str().filter(|r| !r.is_empty()).map(|r| cap(r, MAX_LINE)).unwrap_or_else(|| s(v, "subtype").replace('_', " "));
                     self.push(ChatKind::Meta { text: format!("Stopped after {took}: {why}") });
                 } else {
@@ -417,7 +422,7 @@ pub fn user_line(text: &str) -> String {
     json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" }).to_string()
 }
 
-/// ponytail: shaped like the SDK's interrupt but not yet tried against a real Claude.
+/// The SDK's interrupt: tried against Claude Code 2.1, the turn ends at once with an `error_during_execution` result.
 pub fn interrupt_line(id: &str) -> String {
     json!({ "type": "control_request", "request_id": id, "request": { "subtype": "interrupt" } }).to_string()
 }

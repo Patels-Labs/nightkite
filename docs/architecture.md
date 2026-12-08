@@ -296,7 +296,7 @@ Loom works like the Claude Code app: you open a folder and agents run in it. The
    - **LoomKit** is a separate repo (`Patels-Labs/LoomKit`): the Glass & Motion UI components, shared with other apps. Loom depends on it from milestone 2.
    - **Deferred, on purpose:** application cursor-key mode (DECCKM) and other terminal modes in the screen header, underline/strikeout drawing, colour emoji, `loom-hold` per-agent holders, exit after 10 idle minutes, the fd handover on update, combining marks (dropped for now), pacing screens to the client's display cadence (fixed 8 ms tick for now).
 2. **Agents.** Folders, Claude Code and Codex in a folder as chat and terminal (one session, switchable), hooks plus state, the agents and Files panels, tabs and breadcrumbs, ⌘J to the next agent that needs you, the overview tab, notifications, permission prompts in chat and tiles.
-   - **Done** (PRs 4–11): folders, Claude and Codex sessions as chat or terminal, hooks and state, the Agents and Files panels, tabs, ⌘J, the overview, notifications, permission prompts. Not yet tried against real agents overnight (no quota spent): notifications, Codex, interrupt.
+   - **Done** (PRs 4–11): folders, Claude and Codex sessions as chat or terminal, hooks and state, the Agents and Files panels, tabs, ⌘J, the overview, notifications, permission prompts. Tried against a real Claude on 8 December: permission prompts in chat and terminal, interrupts in both, notifications. Codex is untested (not installed).
 3. **Editor and review.** Editor (code, Markdown, notebooks) with the agent-conflict banner, the folder's diffs with per-agent attribution, review notes, "Ask agent to commit", the palette.
    - **Done** (PRs 14, 15, 17): ⌘K palette; Review (wire v11 `Diff`, attribution from hooks and chat tool calls, notes sent to idle chat sessions, Ask to Commit); the editor (TextKit 2 with gutter, file watching with reload-in-place and the conflict banner, Markdown preview, notebooks round-tripping byte for byte).
    - **Deferred:** syntax highlighting (tree-sitter in loomd), a virtualised view for huge files, edit attribution surviving a daemon restart.
@@ -309,9 +309,10 @@ Loom works like the Claude Code app: you open a folder and agents run in it. The
 - **Claude Code** has a `PermissionRequest` hook that can return `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"|"deny"}}}`. Hooks may block for up to 600 s by default.
 - **Codex** documents a `PermissionRequest` hook event too. Its exact decision schema still needs confirming.
 - `loom hook` blocks on the daemon's socket until you answer in the tile, on a Relay device or in the terminal, then prints the decision. Settings deny rules still win, as the docs say.
-- **Two things to test:**
-  1. Whether the agent's own TUI prompt is suppressed while the hook is pending, so you don't see two prompts.
-  2. What happens on hook timeout.
-- If either goes badly, the tile shows "Answer in terminal" and focuses that terminal. Loom never types answers for you.
+- **Tested against Claude Code 2.1.322 (8 December 2026):**
+  1. The TUI prompt is *not* suppressed while a `PermissionRequest` hook is pending: "Do you want to proceed?" shows at once beside it, and whichever answers first wins (a hook's allow dismisses the TUI prompt).
+  2. On hook timeout nothing is decided: the TUI prompt simply stays and waits for you.
+- So terminal sessions are answered in the terminal: the hook only reports "needs you" (it never blocks), and the session tile focuses that terminal. Chat sessions answer from the permission card (`--permission-prompts host`), tested the same day. Loom never types answers for you.
+- Claude sends no hook when a turn is interrupted (Esc or ⌃C in its terminal), so after either key the daemon reads the screen for Claude's "Interrupted" line and sets the session idle.
 
 **State detection.** Hooks are events, not the source of truth. Herdr found that hooks miss interrupts and cancelled prompts (research §3). Screen/OSC detection runs on every output burst to confirm or correct the state.
