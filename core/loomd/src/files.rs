@@ -61,7 +61,7 @@ pub fn list(root: &Path) -> Listing {
             break;
         }
         let dir = entry.file_type().is_some_and(|t| t.is_dir());
-        files.push(FileEntry { status: if dir { None } else { status.remove(&path) }, path, dir });
+        files.push(FileEntry { status: if dir { None } else { status.remove(&path) }, path, dir, by: vec![] });
     }
     // Deleted files aren't on disk but belong in the tree, with their folders when those are gone too.
     if !truncated {
@@ -79,11 +79,50 @@ pub fn list(root: &Path) -> Listing {
                 missing.push(p);
                 parent = Path::new(missing.last().unwrap()).parent();
             }
-            files.extend(missing.into_iter().rev().map(|path| FileEntry { path, dir: true, status: None }));
-            files.push(FileEntry { path, dir: false, status: Some(status) });
+            files.extend(missing.into_iter().rev().map(|path| FileEntry { path, dir: true, status: None, by: vec![] }));
+            files.push(FileEntry { path, dir: false, status: Some(status), by: vec![] });
         }
     }
     Listing { branch, files, truncated }
+}
+
+/// Most lines a diff sends; and bytes, so it fits a frame.
+const MAX_DIFF_LINES: usize = 5000;
+const MAX_DIFF_BYTES: usize = 800_000;
+
+/// Blocking: what changed in `path` (relative to `root`) since the last commit; an untracked file is all added.
+pub fn diff(root: &Path, path: &str) -> Result<(Vec<String>, bool), String> {
+    if path.starts_with('/') || path.split('/').any(|c| c == "..") {
+        return Err(format!("not in the folder: {path}"));
+    }
+    let git = |args: &[&str]| Command::new("git").arg("-C").arg(root).args(args).env("GIT_OPTIONAL_LOCKS", "0").output();
+    let base = ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "--no-textconv"];
+    let mut out = git(&[&base[..], &["HEAD", "--", path]].concat()).map_err(|e| e.to_string())?;
+    // Untracked, or a repository without a commit yet: against nothing. (--no-index exits 1 when they differ.)
+    let untracked = || git(&["ls-files", "--", path]).is_ok_and(|o| o.stdout.is_empty());
+    if !out.status.success() || (out.stdout.is_empty() && untracked()) {
+        out = git(&[&base[..], &["--no-index", "--", "/dev/null", path]].concat()).map_err(|e| e.to_string())?;
+    }
+    Ok(hunks(&out.stdout))
+}
+
+/// The diff from its first hunk on, capped; a binary file's one line.
+fn hunks(out: &[u8]) -> (Vec<String>, bool) {
+    let text = String::from_utf8_lossy(out);
+    let mut lines = Vec::new();
+    let (mut bytes, mut started) = (0, false);
+    for line in text.lines() {
+        started |= line.starts_with("@@") || line.starts_with("Binary files");
+        if !started {
+            continue;
+        }
+        bytes += line.len();
+        if lines.len() == MAX_DIFF_LINES || bytes > MAX_DIFF_BYTES {
+            return (lines, true);
+        }
+        lines.push(line.to_string());
+    }
+    (lines, false)
 }
 
 /// The branch, and path (relative to `root`) → one-letter status: M, A, D, U (untracked), C (conflict).
@@ -140,6 +179,27 @@ fn xy(line: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diffs_changed_untracked_and_clean_files() {
+        let dir = std::env::temp_dir().join(format!("loomd-diff-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap().status.success());
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(dir.join("clean.txt"), "same\n").unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
+        std::fs::write(dir.join("a.txt"), "one\n2\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "fresh\n").unwrap();
+        let (a, _) = diff(&dir, "a.txt").unwrap();
+        assert!(a[0].starts_with("@@") && a.contains(&"-two".into()) && a.contains(&"+2".into()), "{a:?}");
+        assert_eq!(diff(&dir, "new.txt").unwrap().0[1..], ["+fresh".to_string()]);
+        assert!(diff(&dir, "clean.txt").unwrap().0.is_empty());
+        assert!(diff(&dir, "../etc/passwd").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parses_porcelain_v2() {

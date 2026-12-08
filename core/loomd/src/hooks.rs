@@ -76,6 +76,16 @@ pub fn trim(event: &Value) -> Value {
     Value::Object(out)
 }
 
+/// The file a tool call writes, if it's one of the agent's editing tools.
+pub fn edited(tool: &str, input: &Value) -> Option<String> {
+    let key = match tool {
+        "Edit" | "MultiEdit" | "Write" => "file_path",
+        "NotebookEdit" => "notebook_path",
+        _ => return None,
+    };
+    input[key].as_str().filter(|p| !p.is_empty()).map(str::to_string)
+}
+
 /// What a hook event says about the session: its new state and what it's doing. None: no change.
 pub fn state(event: &Value) -> Option<(SessionState, String)> {
     let s = |k: &str| event.get(k).and_then(Value::as_str).unwrap_or("");
@@ -124,6 +134,15 @@ pub fn doing(tool: &str, input: Option<&Value>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_name_their_file() {
+        assert_eq!(edited("Write", &json!({"file_path": "/a/b.rs"})).as_deref(), Some("/a/b.rs"));
+        assert_eq!(edited("NotebookEdit", &json!({"notebook_path": "/a/n.ipynb"})).as_deref(), Some("/a/n.ipynb"));
+        assert_eq!(edited("Read", &json!({"file_path": "/a/b.rs"})), None);
+        let line = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": "/x"}}]}});
+        assert_eq!(crate::chat::edits(&line), ["/x"]);
+    }
 
     #[test]
     fn events_become_states() {

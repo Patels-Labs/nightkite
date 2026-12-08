@@ -15,6 +15,7 @@ enum SelfTest {
             "render": MainActor.assumeIsolated { renders() },
             "fuzzy": Fuzzy.score("main", "Sources/Main.swift")! > Fuzzy.score("main", "Sources/ermaxinon.swift") ?? 0
                 && Fuzzy.score("zz", "MainWindow") == nil && Fuzzy.score("", "x") != nil,
+            "diffLines": DiffPane.parse(["@@ -3,2 +3,2 @@ f", " a", "-b", "+c"]).map { "\($0.sign)\($0.number)" } == ["@0", " 3", "-4", "+4"],
         ]
         let ok = checks.values.allSatisfy { $0 }
         let json = try! JSONSerialization.data(withJSONObject: ["ok": ok, "checks": checks], options: [.sortedKeys])

@@ -53,6 +53,8 @@ struct MainWindow: View {
             SearchView(daemon: daemon, workspace: workspace)
         } else if workspace.selected == Workspace.archive {
             ArchiveView(daemon: daemon, workspace: workspace)
+        } else if workspace.selected == Workspace.review, let folder = overviewFolder {
+            ReviewView(daemon: daemon, workspace: workspace, folder: folder).id(folder.id)
         } else if let s = front, s.chat {
             ChatPane(session: s, daemon: daemon, folder: daemon.folders.first { $0.id == s.folder })
                 .id(s.id)
@@ -100,6 +102,8 @@ private struct Toolbar: View {
             return CapsuleTab(id: id, symbol: "magnifyingglass", title: q.isEmpty ? "Search" : q.count > 24 ? q.prefix(23) + "…" : q)
         case Workspace.archive:
             return CapsuleTab(id: id, symbol: "archivebox", title: "Archived")
+        case Workspace.review:
+            return CapsuleTab(id: id, symbol: "plusminus", title: "Review")
         default:
             return daemon.sessions.first { $0.id == id }.map { CapsuleTab(id: $0.id, symbol: $0.agent.symbol, title: $0.title, note: $0.state == .needsYou ? "needs you" : nil) }
         }
@@ -162,6 +166,19 @@ private struct Breadcrumb: View {
                 let n = daemon.sessions.count { $0.folder == f.id && !$0.archived }
                 Text(f.name).fontWeight(.semibold).padding(.horizontal, 6).help(f.path)
                 Text([daemon.files[f.id]?.branch, n == 1 ? "1 agent" : "\(n) agents"].compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
+                Spacer(minLength: Space.s8)
+                let changed = daemon.files[f.id]?.tree.entries.count { !$0.dir && $0.status != nil } ?? 0
+                if changed > 0 {
+                    Button(changed == 1 ? "Review 1 Change" : "Review \(changed) Changes") { workspace.open(Workspace.review) }
+                        .buttonStyle(QuietCapsuleButtonStyle.small)
+                }
+            } else if workspace.selected == Workspace.review, let f = daemon.folders.first(where: { $0.id == workspace.folder }) ?? daemon.folders.first {
+                let changed = daemon.files[f.id]?.tree.entries.count { !$0.dir && $0.status != nil } ?? 0
+                Text(f.name).foregroundStyle(.secondary).padding(.horizontal, 6).help(f.path)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                Text("Review").fontWeight(.semibold).padding(.horizontal, 6)
+                Text([daemon.files[f.id]?.branch, changed == 1 ? "1 changed file" : "\(changed) changed files"].compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
             } else if workspace.selected == Workspace.search {
                 Text("All sessions").foregroundStyle(.secondary).padding(.horizontal, 6)

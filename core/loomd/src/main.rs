@@ -44,6 +44,10 @@ struct Daemon {
     procs: HashMap<u32, Proc>,
     /// Sessions to start again, in their other view, once their process has ended.
     relaunch: HashSet<String>,
+    /// Files agents edited (absolute path) → the sessions that did, first to last. Dropped once git no longer shows
+    /// the file changed (committed or reverted).
+    /// ponytail: in memory, so a daemon restart forgets who changed what; save it with the store if that bites.
+    edits: HashMap<PathBuf, Vec<String>>,
 }
 
 struct Proc {
@@ -75,6 +79,7 @@ impl Daemon {
             chats: HashMap::new(),
             procs: HashMap::new(),
             relaunch: HashSet::new(),
+            edits: HashMap::new(),
         }
     }
 }
@@ -314,6 +319,11 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             Ok(DaemonMsg::Done)
         }
         ClientMsg::Hook { session, event } => {
+            if event.get("hook_event_name").and_then(|e| e.as_str()) == Some("PostToolUse") {
+                if let Some(path) = hooks::edited(event["tool_name"].as_str().unwrap_or(""), &event["tool_input"]) {
+                    edited(daemon, &session, &path);
+                }
+            }
             if let Some((state, detail)) = hooks::state(&event) {
                 let changed = daemon.borrow_mut().store.update(&session, |s| {
                     // Only a running session moves; a late hook can't revive an ended one. While it waits on you, a
@@ -389,6 +399,20 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             drop(d);
             // The first listing goes out as an event too, so the reply needn't wait for the walk.
             let _ = daemon.borrow().changed.send(folder);
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::Diff { folder, path } => {
+            let root = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)).ok_or(format!("no folder {folder}"))?;
+            let out = out.clone();
+            tokio::task::spawn_local(async move {
+                let p = path.clone();
+                let msg = match tokio::task::spawn_blocking(move || files::diff(&root, &p)).await {
+                    Ok(Ok((lines, truncated))) => DaemonMsg::Diffed { folder, path, lines, truncated },
+                    Ok(Err(message)) => DaemonMsg::Error { message },
+                    Err(e) => DaemonMsg::Error { message: e.to_string() },
+                };
+                let _ = out.send(reply(None, msg)).await;
+            });
             Ok(DaemonMsg::Done)
         }
         ClientMsg::UnwatchFiles { folder } => {
@@ -725,6 +749,9 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
                     Ok(0) | Err(_) => break,
                     // Lines that aren't JSON (a shell's greeting) are skipped.
                     Ok(_) => if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&line) {
+                        for path in chat::edits(&v) {
+                            edited(&d, &session, &path);
+                        }
                         let Some(state) = d.borrow_mut().chats.get_mut(&session).map(|c| c.apply(&v)) else { continue };
                         flush_soon(&d, &session);
                         if let Some((state, detail)) = state {
@@ -980,6 +1007,17 @@ async fn archive_quiet(daemon: Shared) {
     }
 }
 
+/// An agent in `session` edited `path` (absolute): remember it, and relist its folder so Review shows who.
+fn edited(daemon: &Shared, session: &str, path: &str) {
+    let mut d = daemon.borrow_mut();
+    let Some(folder) = d.store.session(session).map(|s| s.folder) else { return };
+    let by = d.edits.entry(PathBuf::from(path)).or_default();
+    if !by.iter().any(|s| s == session) {
+        by.push(session.to_string());
+    }
+    let _ = d.changed.send(folder);
+}
+
 /// Relists folders that changed and sends the result to their watchers. Changes arriving within 150 ms of each
 /// other become one listing (a build or a checkout touches thousands of files).
 async fn relist_changed(mut changes: mpsc::UnboundedReceiver<u32>, daemon: Shared) {
@@ -992,7 +1030,23 @@ async fn relist_changed(mut changes: mpsc::UnboundedReceiver<u32>, daemon: Share
         }
         for folder in folders {
             let Some(path) = daemon.borrow().watches.contains_key(&folder).then(|| daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path))).flatten() else { continue };
-            let Ok(l) = tokio::task::spawn_blocking(move || files::list(&path)).await else { continue };
+            let root = path.clone();
+            let Ok(mut l) = tokio::task::spawn_blocking(move || files::list(&path)).await else { continue };
+            {
+                // Who changed each changed file; forget files git no longer shows changed.
+                let mut d = daemon.borrow_mut();
+                let mut changed = HashSet::new();
+                for f in l.files.iter_mut().filter(|f| f.status.is_some()) {
+                    let abs = root.join(&f.path);
+                    if let Some(by) = d.edits.get(&abs) {
+                        f.by = by.clone();
+                    }
+                    changed.insert(abs);
+                }
+                if !l.truncated {
+                    d.edits.retain(|p, _| !p.starts_with(&root) || changed.contains(p));
+                }
+            }
             let frame = reply(None, DaemonMsg::Files { folder, branch: l.branch, files: l.files, truncated: l.truncated });
             let outs: Vec<Out> = daemon.borrow().watches.get(&folder).map(|w| w.conns.values().cloned().collect()).unwrap_or_default();
             for out in outs {

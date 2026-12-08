@@ -87,6 +87,22 @@ final class Daemon {
         conn?.send(.search(query: key.query, archived: key.archived))
     }
 
+    /// A file in a folder, whose diff Review shows.
+    struct DiffKey: Equatable {
+        var folder: UInt32
+        var path: String
+    }
+
+    /// The diff Review shows, for `key`; asked for again whenever that folder's files change.
+    private(set) var shownDiff: (key: DiffKey, lines: [String], truncated: Bool)?
+    @ObservationIgnored private var diffing: DiffKey?
+
+    /// Shows `key`'s diff in `shownDiff` and keeps it current; nil stops.
+    func showDiff(_ key: DiffKey?) {
+        diffing = key
+        if let key { conn?.send(.diff(folder: key.folder, path: key.path)) }
+    }
+
     struct FolderFiles {
         var branch: String?
         var tree: FileTree  // built once per listing, not per redraw
@@ -248,6 +264,10 @@ final class Daemon {
             watched[id] = nil
         case let .files(folder, branch, entries, truncated):
             if watched[folder] != nil { files[folder] = FolderFiles(branch: branch, tree: FileTree(entries), truncated: truncated) }
+            if let d = diffing, d.folder == folder { conn?.send(.diff(folder: folder, path: d.path)) }
+        case let .diffed(folder, path, lines, truncated):
+            let key = DiffKey(folder: folder, path: path)
+            if key == diffing { shownDiff = (key, lines, truncated) }
         case let .sessionChanged(s):
             let old = sessions.first { $0.id == s.id }?.state
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }

@@ -333,6 +333,15 @@ pub fn has_transcript(cwd: &str, session: &str) -> bool {
 const HISTORY_BYTES: u64 = 16 << 20;
 const HISTORY_ITEMS: usize = 400;
 
+/// The files a line of Claude's output has it edit (its tool calls).
+pub fn edits(v: &Value) -> Vec<String> {
+    if v.get("type").and_then(Value::as_str) != Some("assistant") {
+        return vec![];
+    }
+    let blocks = v["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+    blocks.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use")).filter_map(|b| hooks::edited(b["name"].as_str().unwrap_or(""), &b["input"])).collect()
+}
+
 impl Chat {
     /// A conversation as Claude saved it, for a chat this daemon hasn't seen run (it restarted, or the session
     /// ran in the terminal). Only its last part, if it's long.

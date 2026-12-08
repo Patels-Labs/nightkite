@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 10
+    public static let protocolVersion: UInt32 = 11
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -68,11 +68,14 @@ public struct FileEntry: Codable, Sendable, Equatable {
     public let path: String
     public let dir: Bool
     public let status: String?
+    /// The sessions whose agent edited it since its last commit; empty when changed outside an agent.
+    public let by: [String]
 
-    public init(path: String, dir: Bool = false, status: String? = nil) {
+    public init(path: String, dir: Bool = false, status: String? = nil, by: [String] = []) {
         self.path = path
         self.dir = dir
         self.status = status
+        self.by = by
     }
 
     public init(from decoder: any Decoder) throws {
@@ -80,6 +83,7 @@ public struct FileEntry: Codable, Sendable, Equatable {
         path = try c.decode(String.self, forKey: .path)
         dir = try c.decodeIfPresent(Bool.self, forKey: .dir) ?? false
         status = try c.decodeIfPresent(String.self, forKey: .status)
+        by = try c.decodeIfPresent([String].self, forKey: .by) ?? []
     }
 }
 
@@ -191,6 +195,8 @@ public enum ClientMsg: Sendable, Equatable {
     case deleteSession(id: String)
     case watchFiles(folder: UInt32)
     case unwatchFiles(folder: UInt32)
+    /// What changed in a file since its last commit: replies `done`, then `diffed`.
+    case diff(folder: UInt32, path: String)
     case chatAttach(session: String)
     case chatDetach(session: String)
     case chatSend(session: String, text: String)
@@ -224,6 +230,7 @@ public enum ClientMsg: Sendable, Equatable {
         case let .deleteSession(id): ["type": "deleteSession", "id": id]
         case let .watchFiles(folder): ["type": "watchFiles", "folder": folder]
         case let .unwatchFiles(folder): ["type": "unwatchFiles", "folder": folder]
+        case let .diff(folder, path): ["type": "diff", "folder": folder, "path": path]
         case let .chatAttach(session): ["type": "chatAttach", "session": session]
         case let .chatDetach(session): ["type": "chatDetach", "session": session]
         case let .chatSend(session, text): ["type": "chatSend", "session": session, "text": text]
@@ -256,6 +263,8 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case sessionChanged(Session)
     case sessionRemoved(id: String)
     case files(folder: UInt32, branch: String?, files: [FileEntry], truncated: Bool)
+    /// A file's unified diff from its first `@@` on.
+    case diffed(folder: UInt32, path: String, lines: [String], truncated: Bool)
     /// A chat's items: all of them when `reset`, else the changed and new ones.
     case chat(session: String, items: [ChatItem], reset: Bool)
     /// A terminal's last lines as text.
@@ -264,7 +273,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case prefs(archiveAfter: UInt32)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, items, reset, lines, query, hits, archived, archiveAfter }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -282,6 +291,9 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
         case "files":
             self = .files(folder: try c.decode(UInt32.self, forKey: .folder), branch: try c.decodeIfPresent(String.self, forKey: .branch),
                           files: try c.decode([FileEntry].self, forKey: .files), truncated: try c.decode(Bool.self, forKey: .truncated))
+        case "diffed":
+            self = .diffed(folder: try c.decode(UInt32.self, forKey: .folder), path: try c.decode(String.self, forKey: .path),
+                           lines: try c.decode([String].self, forKey: .lines), truncated: try c.decode(Bool.self, forKey: .truncated))
         case "chat":
             self = .chat(session: try c.decode(String.self, forKey: .session), items: try c.decode([ChatItem].self, forKey: .items),
                          reset: try c.decode(Bool.self, forKey: .reset))
