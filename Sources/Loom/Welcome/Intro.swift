@@ -87,8 +87,7 @@ import SwiftUI
         guard carrier == nil else { return }  // a stale wait from an earlier run
         let frame = window.frame.insetBy(dx: -Self.margin, dy: -Self.margin)
         let carrier = Self.overlay(frame: frame, level: window.level)
-        let host = NSHostingView(rootView: WeaveView(intro: self, box: CGSize(width: window.frame.width / 2, height: window.frame.height / 2),
-                                                     radius: Self.corner))
+        let host = NSHostingView(rootView: weave(for: window))
         host.frame = CGRect(origin: .zero, size: frame.size)
         host.autoresizingMask = [.width, .height]
         carrier.contentView = host
@@ -114,7 +113,7 @@ import SwiftUI
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     // SwiftUI may still size and place the window in the first moments; that isn't the user.
-                    if settling.contains(name), let s = self?.startedAt, CACurrentMediaTime() - s < 0.3 { return }
+                    if settling.contains(name), let s = self?.startedAt, CACurrentMediaTime() - s < 0.3 { self?.follow(); return }
                     self?.finish()
                 }
             })
@@ -131,6 +130,18 @@ import SwiftUI
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         tick()
+    }
+
+    private func weave(for window: NSWindow) -> WeaveView {
+        WeaveView(intro: self, box: CGSize(width: window.frame.width / 2, height: window.frame.height / 2), radius: Self.corner)
+    }
+
+    /// The light keeps to the window while SwiftUI is still placing it.
+    private func follow() {
+        guard let window, let carrier else { return }
+        carrier.setFrame(window.frame.insetBy(dx: -Self.margin, dy: -Self.margin), display: false)
+        (carrier.contentView as? NSHostingView<WeaveView>)?.rootView = weave(for: window)
+        if let screen = window.screen { dimmer?.setFrame(screen.frame, display: false) }
     }
 
     private func tick() {
