@@ -74,8 +74,10 @@ final class Daemon {
     private(set) var pid: Int32?
     /// A session's detail when its agent's program couldn't be found (as loomd spells it).
     static let notFound = "Couldn’t find it"
-    /// When a different daemon answered a reconnect: Loom's core restarted while the app ran.
+    /// When a different daemon answered a reconnect: Loom's core restarted (or was replaced) while the app ran.
     var restarted: Date?
+    /// The last daemon this app talked to; unlike `pid`, kept through a disconnect.
+    @ObservationIgnored private var lastPID: Int32?
 
     /// What was searched for: the query, and archived sessions only (true), the rest (false) or all (nil).
     struct SearchKey: Equatable {
@@ -218,8 +220,9 @@ final class Daemon {
             if conn !== c {
                 conn = c
                 connected = true
-                if let old = pid, old != c.daemonPID { restarted = .now }
+                if let old = lastPID, old != c.daemonPID { restarted = .now }
                 pid = c.daemonPID
+                lastPID = c.daemonPID
                 diffAsked = false  // a request on the old connection won't be answered
                 diffAgain = false
                 if diffing != nil { Task { askDiff() } }
@@ -274,8 +277,8 @@ final class Daemon {
     private func apply(_ msg: DaemonMsg) {
         switch msg {
         case let .state(f, s):
-            let known = Set(RecentFolders.all.map(\.path))
-            for folder in f where !known.contains(folder.path) { RecentFolders.note(folder.path) }
+            // Seeded once from what's open; after that, opening a folder notes it.
+            if RecentFolders.all.isEmpty { for folder in f.reversed() { RecentFolders.note(folder.path) } }
             folders = f
             sessions = s
             loaded = true

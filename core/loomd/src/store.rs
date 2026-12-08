@@ -16,8 +16,9 @@ struct Saved {
     sessions: Vec<Session>,
     #[serde(default = "week")]
     archive_after: u32,
+    /// By agent name, so a store from a build that knows other agents still loads.
     #[serde(default)]
-    agent_paths: BTreeMap<Agent, String>,
+    agent_paths: BTreeMap<String, String>,
 }
 
 fn week() -> u32 {
@@ -53,7 +54,7 @@ impl Store {
                 Saved::default()
             }),
         };
-        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths };
+        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect() };
         for s in &mut store.sessions {
             if s.terminal.take().is_some() || s.state != SessionState::Ended {
                 s.state = SessionState::Ended;
@@ -65,7 +66,7 @@ impl Store {
 
     /// Writes atomically (temp file + rename), so a crash mid-write never loses the list.
     pub fn save(&self) {
-        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after, agent_paths: self.agent_paths.clone() };
+        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after, agent_paths: self.agent_paths.iter().map(|(a, p)| (serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), p.clone())).collect() };
         let tmp = self.path.with_extension("json.tmp");
         let ok = serde_json::to_vec_pretty(&saved).map_err(io::Error::other).and_then(|b| {
             let mut f = fs::File::create(&tmp)?;

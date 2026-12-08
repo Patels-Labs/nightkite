@@ -235,7 +235,7 @@ private struct RestartNote: View {
         HStack(spacing: Space.s8) {
             Image(systemName: "arrow.clockwise").foregroundStyle(.secondary)
             Text("Loom’s core restarted.")
-            Text(stopped == 0 ? "Running agents weren’t interrupted." : stopped == 1 ? "1 agent stopped; resume it from its tab." : "\(stopped) agents stopped; resume them from their tabs.")
+            Text(stopped == 0 ? "No agents were running." : stopped == 1 ? "1 agent stopped; resume it from its tab." : "\(stopped) agents stopped; resume them from their tabs.")
                 .foregroundStyle(.secondary)
             Button("Details") {
                 Workspace.shared.settingsPage = "About/Made for Loom"

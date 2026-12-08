@@ -418,7 +418,20 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             Ok(DaemonMsg::Done)
         }
         ClientMsg::MoveFolder { id, path } => {
+            let old = daemon.borrow().store.folder(id).map(|f| f.path.clone());
             let folder = daemon.borrow_mut().store.move_folder(id, &path).map_err(|e| format!("{path}: {e}"))?;
+            // Claude keeps conversations by folder path: copy them over, so Resume picks them up at the new place.
+            // ponytail: Codex's `resume --last` is per folder too; it starts fresh after a move.
+            if let Some(old) = old {
+                let ids: Vec<String> = daemon.borrow().store.sessions.iter().filter(|s| s.folder == id && s.agent == Agent::Claude).map(|s| s.id.clone()).collect();
+                for s in ids {
+                    let (from, to) = (chat::transcript(&old, &s), chat::transcript(&folder.path, &s));
+                    if from.exists() && !to.exists() {
+                        let _ = to.parent().map(std::fs::create_dir_all);
+                        let _ = std::fs::copy(&from, &to);
+                    }
+                }
+            }
             broadcast(daemon, DaemonMsg::FolderChanged { folder: folder.clone() });
             // Whoever watches it now follows the new place.
             if daemon.borrow().watches.contains_key(&id) {
@@ -672,10 +685,14 @@ fn ended(daemon: &Shared, session: &str, id: u32, missing: bool) {
 /// A session's detail when its agent's program wasn't found; the app offers to choose it.
 const NOT_FOUND: &str = "Couldn’t find it";
 
-/// Whether a dead process's last words are a shell failing to find the program: zsh, bash, fish, or a chosen path
-/// that isn't there any more.
+/// Whether a dead process's last words are its shell failing to find the program (zsh, bash, fish), or a chosen path
+/// that isn't there any more. Only the shell's own lines count: an agent's screen can quote such errors.
 fn not_found(last: &[String]) -> bool {
-    last.iter().rev().take(4).any(|l| l.contains("command not found") || l.contains("Unknown command") || l.contains("no such file or directory"))
+    last.iter().rev().filter(|l| !l.trim().is_empty()).take(2).any(|l| {
+        let l = l.trim_start();
+        ["zsh:", "bash:", "fish:", "sh:", "-zsh:", "-bash:"].iter().any(|p| l.starts_with(p))
+            && (l.contains("command not found") || l.contains("Unknown command") || l.contains("no such file or directory"))
+    })
 }
 
 /// Starts a chat session's agent with pipes, and the tasks that feed it and read it.
@@ -756,16 +773,17 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
         }
         let _ = child.start_kill(); // closed its output but kept running: it's done either way
         let status = child.wait().await;
+        let failed = !killed && !status.is_ok_and(|s| s.success());
         d.borrow_mut().procs.remove(&id);
         if let Some(c) = d.borrow_mut().chats.get_mut(&session) {
             c.drop_asks();
             let tail = tail.borrow().clone();
-            if !killed && !status.is_ok_and(|s| s.success()) && !tail.is_empty() {
+            if failed && !tail.is_empty() {
                 c.note(format!("Claude stopped: {tail}"));
             }
         }
         flush_soon(&d, &session);
-        let missing = not_found(&[tail.borrow().clone()]);
+        let missing = failed && not_found(&[tail.borrow().clone()]);
         ended(&d, &session, id, missing);
     });
     Ok(id)
@@ -938,6 +956,7 @@ mod tests {
         assert!(not_found(&["zsh: command not found: codex".into()]));
         assert!(not_found(&["bash: codex: command not found".into(), "".into()]));
         assert!(!not_found(&["Bye".into()]));
+        assert!(!not_found(&["  ⎿  zsh: command not found: foo".into(), "> ".into()]), "quoted by the agent");
     }
 }
 
