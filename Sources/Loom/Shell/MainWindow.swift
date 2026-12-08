@@ -39,6 +39,10 @@ struct MainWindow: View {
     @ViewBuilder private var stage: some View {
         if workspace.selected == Workspace.overview, let folder = overviewFolder {
             Overview(daemon: daemon, workspace: workspace, folder: folder)
+        } else if workspace.selected == Workspace.search {
+            SearchView(daemon: daemon, workspace: workspace)
+        } else if workspace.selected == Workspace.archive {
+            ArchiveView(daemon: daemon, workspace: workspace)
         } else if let s = front, s.chat {
             ChatPane(session: s, daemon: daemon, folder: daemon.folders.first { $0.id == s.folder })
                 .id(s.id)
@@ -79,15 +83,26 @@ private struct Toolbar: View {
     let daemon: Daemon
     let workspace: Workspace
 
+    private func tab(_ id: String) -> CapsuleTab<String>? {
+        switch id {
+        case Workspace.search:
+            let q = workspace.searchKey.query
+            return CapsuleTab(id: id, symbol: "magnifyingglass", title: q.isEmpty ? "Search" : q.count > 24 ? q.prefix(23) + "…" : q)
+        case Workspace.archive:
+            return CapsuleTab(id: id, symbol: "archivebox", title: "Archived")
+        default:
+            return daemon.sessions.first { $0.id == id }.map { CapsuleTab(id: $0.id, symbol: $0.agent.symbol, title: $0.title, note: $0.state == .needsYou ? "needs you" : nil) }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s8) {
             HStack(spacing: Space.s8) {
-                let open = workspace.openSessions(in: daemon)
                 let folder = daemon.folders.first { $0.id == workspace.folder } ?? daemon.folders.first
                 let overview = CapsuleTab(id: Workspace.overview, symbol: "square.grid.2x2", title: "", closable: false,
                                           accessibilityLabel: "All agents in \(folder?.name ?? "the folder")")
                 Group {
-                    CapsuleTabs([overview] + open.map { CapsuleTab(id: $0.id, symbol: $0.agent.symbol, title: $0.title, note: $0.state == .needsYou ? "needs you" : nil) },
+                    CapsuleTabs([overview] + workspace.tabs.compactMap { tab($0) },
                                 selection: Binding(get: { workspace.selected }, set: { workspace.selected = $0 }),
                                 onClose: { workspace.close($0) })
                 }
@@ -138,6 +153,19 @@ private struct Breadcrumb: View {
                 Text(f.name).fontWeight(.semibold).padding(.horizontal, 6).help(f.path)
                 Text([daemon.files[f.id]?.branch, n == 1 ? "1 agent" : "\(n) agents"].compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
+            } else if workspace.selected == Workspace.search {
+                Text("All sessions").foregroundStyle(.secondary).padding(.horizontal, 6)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                let key = workspace.searchKey
+                Text("“\(key.query)”").fontWeight(.semibold).truncationMode(.middle).padding(.horizontal, 6)
+                if let found = daemon.found, found.key == key, !key.query.isEmpty {
+                    let n = found.hits.count { h in daemon.sessions.contains { $0.id == h.session } }
+                    Text(n == 1 ? "1 result" : "\(n) results").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
+                }
+            } else if workspace.selected == Workspace.archive {
+                let n = daemon.sessions.count(where: \.archived)
+                Text("Archived").fontWeight(.semibold).padding(.horizontal, 6)
+                Text(n == 1 ? "1 session" : "\(n) sessions").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
             } else if let s = daemon.sessions.first(where: { $0.id == workspace.selected }) {
                 let folder = daemon.folders.first { $0.id == s.folder }
                 Text(folder?.name ?? "").foregroundStyle(.secondary).padding(.horizontal, 6).help(folder?.path ?? "")

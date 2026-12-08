@@ -66,6 +66,22 @@ final class Daemon {
     /// Asks for a terminal's text; it arrives in `peeks`.
     func peek(_ terminal: UInt32) { conn?.send(.peek(id: terminal)) }
 
+    /// What was searched for: the query, and archived sessions only (true), the rest (false) or all (nil).
+    struct SearchKey: Equatable {
+        var query: String
+        var archived: Bool?
+    }
+
+    /// The latest search's answer, for `key`. While a newer search runs it still holds the older one's, so check `key`.
+    private(set) var found: (key: SearchKey, hits: [SearchHit])?
+    @ObservationIgnored private var searching: SearchKey?
+
+    /// Searches every session; the answer arrives in `found`. An answer to an older search is dropped.
+    func search(_ key: SearchKey) {
+        searching = key
+        conn?.send(.search(query: key.query, archived: key.archived))
+    }
+
     struct FolderFiles {
         var branch: String?
         var tree: FileTree  // built once per listing, not per redraw
@@ -238,6 +254,9 @@ final class Daemon {
         case let .peek(id, lines):
             // A reply that outlived its terminal is dropped.
             if peeks[id] != lines, sessions.contains(where: { $0.terminal == id }) { peeks[id] = lines }
+        case let .found(query, archived, hits):
+            let key = SearchKey(query: query, archived: archived)
+            if key == searching { found = (key, hits) }
         case let .chat(session, items, reset):
             guard followed[session] != nil else { return }
             var list = reset ? [] : chats[session] ?? []

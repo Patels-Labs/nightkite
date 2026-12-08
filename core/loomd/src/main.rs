@@ -4,6 +4,7 @@
 mod chat;
 mod files;
 mod hooks;
+mod search;
 mod selftest;
 mod store;
 mod terminal;
@@ -148,6 +149,7 @@ fn serve(socket: &Path) -> std::io::Result<()> {
         let (changed, changes) = mpsc::unbounded_channel();
         let daemon: Shared = Rc::new(RefCell::new(Daemon::new(socket, changed)));
         tokio::task::spawn_local(relist_changed(changes, daemon.clone()));
+        tokio::task::spawn_local(archive_quiet(daemon.clone()));
         let uid = unsafe { libc::getuid() };
         loop {
             let (stream, _) = listener.accept().await?;
@@ -282,6 +284,32 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             send(daemon, id, Cmd::Peek(out.clone()));
             Ok(DaemonMsg::Done)
         }
+        ClientMsg::Search { query, archived } => {
+            let query: String = query.chars().take(search::MAX_QUERY).collect();  // the hits echo it: keep frames small
+            let docs: Vec<search::Doc> = {
+                let d = daemon.borrow();
+                let mut sessions: Vec<&Session> = d.store.sessions.iter().filter(|s| archived.is_none_or(|a| s.archived == a)).collect();
+                sessions.sort_by(|a, b| b.active.cmp(&a.active));
+                sessions
+                    .into_iter()
+                    .map(|s| search::Doc {
+                        session: s.id.clone(),
+                        title: s.title.clone(),
+                        transcript: (s.agent == Agent::Claude).then(|| d.store.folder(s.folder).map(|f| chat::transcript(&f.path, &s.id))).flatten(),
+                    })
+                    .collect()
+            };
+            let out = out.clone();
+            let generation = search::begin();
+            tokio::task::spawn_local(async move {
+                let q = query.clone();
+                let hits = tokio::task::spawn_blocking(move || search::run(&q, docs, generation)).await.unwrap_or_default();
+                if let Some(hits) = hits {
+                    let _ = out.send(reply(None, DaemonMsg::Found { query, archived, hits })).await;
+                }
+            });
+            Ok(DaemonMsg::Done)
+        }
         ClientMsg::Hook { session, event } => {
             if let Some((state, detail)) = hooks::state(&event) {
                 let changed = daemon.borrow_mut().store.update(&session, |s| {
@@ -395,6 +423,9 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                         s.title = t;
                     }
                     if let Some(a) = archived {
+                        if s.archived && !a {
+                            s.active = store::now();  // restored: not straight back into the archive
+                        }
                         s.archived = a;
                     }
                 });
@@ -862,6 +893,26 @@ fn broadcast(daemon: &Shared, msg: DaemonMsg) {
                 let _ = out.send(reply(None, state)).await;
             });
         }
+    }
+}
+
+/// Sessions not running and quiet this long move to the archive. They're never deleted unless you do it.
+// ponytail: fixed at 7 days; Settings → General sets it once Settings exists.
+const ARCHIVE_AFTER: u64 = 7 * 24 * 3600;
+
+/// Archives quiet sessions now and every hour.
+async fn archive_quiet(daemon: Shared) {
+    loop {
+        let cutoff = store::now().saturating_sub(ARCHIVE_AFTER);
+        let quiet: Vec<String> =
+            daemon.borrow().store.sessions.iter().filter(|s| !s.archived && s.terminal.is_none() && s.active < cutoff).map(|s| s.id.clone()).collect();
+        for id in quiet {
+            let changed = daemon.borrow_mut().store.update(&id, |s| s.archived = true);
+            if let Some(session) = changed {
+                broadcast(&daemon, DaemonMsg::SessionChanged { session });
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
     }
 }
 

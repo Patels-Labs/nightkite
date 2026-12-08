@@ -8,6 +8,10 @@ final class Workspace {
     private static let key = "workspace:" + Daemon.socket
     /// The overview tab: every session of a folder as a tile. Always there, never in `tabs`.
     static let overview = "overview"
+    /// Tabs that aren't sessions: every session that mentions `query`, and the archive. They sit in `tabs` like sessions.
+    static let search = "search"
+    static let archive = "archive"
+    static let views: Set<String> = [overview, search, archive]
 
     private(set) var tabs: [String] = []
     var selected: String? { didSet { save() } }
@@ -16,11 +20,22 @@ final class Workspace {
     var folder: UInt32? { didSet { if folder != oldValue { save() } } }
     /// What you've typed to each chat and not sent yet, so it survives switching sessions and views.
     var drafts: [String: String] = [:]
+    /// What the sidebar's search field holds; the search tab looks for it.
+    var query = "" { didSet { if query != oldValue { save() } } }
+    /// The search tab's filter: archived sessions only (true), the rest (false), or all (nil).
+    var searchArchived: Bool?
+    /// What the search tab is looking for.
+    var searchKey: Daemon.SearchKey {
+        // Capped as the daemon caps it (Unicode scalars), so its answer carries the same query.
+        let q = query.trimmingCharacters(in: .whitespaces).unicodeScalars.prefix(200)
+        return .init(query: String(String.UnicodeScalarView(q)), archived: searchArchived)
+    }
 
     private init() {
         let saved = UserDefaults.standard.dictionary(forKey: Self.key)
         tabs = saved?["tabs"] as? [String] ?? []
         selected = saved?["selected"] as? String ?? Self.overview
+        query = saved?["query"] as? String ?? ""
         folder = (saved?["folder"] as? NSNumber)?.uint32Value ?? (saved?["folder"] as? String).flatMap { UInt32($0) }
     }
 
@@ -46,17 +61,12 @@ final class Workspace {
 
     /// Drops tabs whose session is gone or archived; the session in front always has a tab.
     func prune(to sessions: [Session]) {
-        let live = Set(sessions.filter { !$0.archived }.map(\.id))
+        let live = Set(sessions.filter { !$0.archived }.map(\.id)).union(Self.views)
         let kept = tabs.filter(live.contains)
         if kept != tabs { tabs = kept }
         guard let s = selected, s != Self.overview else { save(); return }
         if !live.contains(s) { selected = tabs.last ?? Self.overview } else if !tabs.contains(s) { tabs.append(s) }
         save()
-    }
-
-    /// Tabs whose session still exists, in tab order.
-    func openSessions(in d: Daemon) -> [Session] {
-        tabs.compactMap { id in d.sessions.first { $0.id == id } }
     }
 
     /// Asks for a folder, opens it, then offers to start an agent in it.
@@ -83,6 +93,7 @@ final class Workspace {
         var saved: [String: Any] = ["tabs": tabs]
         saved["selected"] = selected
         saved["folder"] = folder.map { NSNumber(value: $0) }
+        saved["query"] = query
         UserDefaults.standard.set(saved, forKey: Self.key)
     }
 }

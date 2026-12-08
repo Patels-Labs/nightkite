@@ -7,7 +7,8 @@ import SwiftUI
 struct Sidebar: View {
     let daemon: Daemon
     let workspace: Workspace
-    @State private var query = ""
+    @State private var renaming: Session?
+    @State private var newTitle = ""
     @Namespace private var ns
 
     var body: some View {
@@ -15,7 +16,9 @@ struct Sidebar: View {
             HStack(spacing: Space.s4) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search sessions", text: $query).textFieldStyle(.plain)
+                    TextField("Search sessions", text: Binding(get: { workspace.query }, set: { workspace.query = $0 }))
+                        .textFieldStyle(.plain)
+                        .onSubmit { workspace.open(Workspace.search) }
                 }
                 .loomText(.body)
                 .padding(.leading, Space.s8)
@@ -58,22 +61,69 @@ struct Sidebar: View {
                     }
                 }
                 .animation(Motion.follow.animation, value: workspace.selected)
+                let archived = daemon.sessions.count(where: \.archived)
+                if archived > 0 { archiveRow(archived) }
             }
             .scrollIndicators(.never)
             .padding(.top, Space.s12)
         }
         .padding(.horizontal, Space.s8)
         .padding(.bottom, Space.s8)
+        .onChange(of: workspace.query) { _, q in
+            // Typing searches every session, in the search tab.
+            if !q.trimmingCharacters(in: .whitespaces).isEmpty, workspace.selected != Workspace.search { workspace.open(Workspace.search) }
+        }
+        .alert("Rename Session", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { s in
+            TextField("Title", text: $newTitle)
+            Button("Rename") {
+                let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                Task { await daemon.request(.updateSession(id: s.id, title: title)) }
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func archiveRow(_ count: Int) -> some View {
+        let on = workspace.selected == Workspace.archive
+        return HStack(spacing: Space.s8) {
+            Image(systemName: "archivebox").foregroundStyle(on ? AnyShapeStyle(Ink.ink.color) : AnyShapeStyle(.primary)).frame(width: 16)
+            Text("Archived")
+            Spacer(minLength: 0)
+            Text("\(count)").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+        }
+        .loomText(.body)
+        .padding(.horizontal, Space.s12)
+        .frame(height: 34)
+        .background(on ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: Radius.smMax, style: .continuous))
+        .contentShape(Rectangle())
+        .hoverFill(radius: Radius.smMax)
+        .onTapGesture { workspace.open(Workspace.archive) }
+        .padding(.top, Space.s16)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("Archived, \(count) sessions")
+        .accessibilityAction(.default) { workspace.open(Workspace.archive) }
     }
 
     private func sessions(in folder: Folder) -> [Session] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return daemon.sessions
-            .filter { $0.folder == folder.id && !$0.archived && (q.isEmpty || $0.title.localizedCaseInsensitiveContains(q)) }
-            .sorted { $0.active > $1.active }
+        daemon.sessions.filter { $0.folder == folder.id && !$0.archived }.sorted { $0.active > $1.active }
     }
 
     @ViewBuilder private func menu(for s: Session) -> some View {
+        Button("Rename…") {
+            newTitle = s.title
+            renaming = s
+        }
+        if s.agent == .claude, s.state == .idle || s.state == .ended {
+            Button(s.chat ? "Open in Terminal" : "Open in Chat") {
+                Task {
+                    if case .sessionChanged = await daemon.request(.setView(session: s.id, chat: !s.chat)) { workspace.open(s.id) }
+                }
+            }
+        }
+        Divider()
         if s.state != .ended {
             Button("End Session") { Task { await daemon.request(.endSession(id: s.id)) } }
         }
