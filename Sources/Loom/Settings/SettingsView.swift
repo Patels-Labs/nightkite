@@ -147,6 +147,9 @@ private struct GeneralPage: View {
                 Toggle("Open Loom at login", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
                     .toggleStyle(.switch).labelsHidden()
             }
+            SettingsRow(label: "Welcome", detail: "The opening and the first steps, as on first launch") {
+                Button("Show Again") { Welcome.shared.replay() }.buttonStyle(QuietCapsuleButtonStyle.small)
+            }
         }
         // It can change in System Settings while this is open.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in login = SMAppService.mainApp.status }
@@ -205,7 +208,7 @@ enum AppIcon: String, CaseIterable {
     }
 }
 
-private struct IconPicker: View {
+struct IconPicker: View {
     @Binding var selection: AppIcon
 
     var body: some View {
@@ -286,7 +289,7 @@ struct AgentsPage: View {
     }
 
     /// Its path and `--version`, in the shell loomd starts agents in (`$SHELL -l -i -c`).
-    nonisolated private static func find(_ command: String) async -> Found? {
+    nonisolated static func find(_ command: String) async -> Found? {
         let out = await shell("p=$(command -v \(command)) && echo \"$p\" && \"$p\" --version 2>/dev/null | head -1")
         let lines = out.split(separator: "\n").map(String.init)
         // An alias or function prints its definition, not a path: count only a real file.

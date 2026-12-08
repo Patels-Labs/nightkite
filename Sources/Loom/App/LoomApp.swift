@@ -36,6 +36,9 @@ struct LoomApp: App {
         .defaultSize(width: 1360, height: 820)
         .commands {
             CommandGroup(replacing: .appSettings) { SettingsCommand() }
+            CommandGroup(before: .help) {
+                Button("Welcome to Loom") { Welcome.shared.replay() }
+            }
             // From the menu, so ⌘N works wherever the keyboard is (a terminal, a chat, the editor).
             CommandGroup(replacing: .newItem) {
                 Button("New Agent…") {
@@ -50,7 +53,7 @@ struct LoomApp: App {
             CommandGroup(replacing: .saveItem) {
                 Button("Close Tab") {
                     guard NSApp.keyWindow?.identifier?.rawValue.hasPrefix("main") == true else { NSApp.keyWindow?.performClose(nil); return }
-                    if let s = Workspace.shared.selected, s != Workspace.overview { Workspace.shared.close(s) }
+                    if let s = Workspace.shared.selected, s != Workspace.overview, !Welcome.shared.shown { Workspace.shared.close(s) }
                 }
                 .keyboardShortcut("w")
             }

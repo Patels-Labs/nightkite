@@ -46,7 +46,7 @@ final class Workspace {
 
     /// Runs a menu command only while the main window is in front, not Settings.
     static func inMain(_ action: () -> Void) {
-        if NSApp.keyWindow?.identifier?.rawValue.hasPrefix("main") == true { action() }
+        if NSApp.keyWindow?.identifier?.rawValue.hasPrefix("main") == true, !Welcome.shared.shown { action() }
     }
     /// The folder the overview shows: that of the last session in front.
     var folder: UInt32? { didSet { if folder != oldValue { save() } } }

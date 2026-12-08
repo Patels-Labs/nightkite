@@ -1,0 +1,342 @@
+import LoomKit
+import Shuttle
+import SwiftUI
+
+/// The welcome, once: over the whole main window, after the opening light (`Intro`). A few steps (agents, look,
+/// a first folder), each a page that slides in from where you're going. Menu commands wait until it's done.
+/// `--snapshot-welcome <step>` shows one step for a snapshot; Settings ▸ General ▸ Show Again replays it all.
+@MainActor @Observable final class Welcome {
+    static let shared = Welcome()
+    static let key = "welcomed"
+
+    enum Step: String, CaseIterable { case hello, agents, look, start }
+
+    var shown: Bool
+    private(set) var step: Step
+    /// Which way the last step went, for the slide.
+    private(set) var forward = true
+
+    private init() {
+        if let s = Snapshot.welcome {
+            shown = true
+            step = Step(rawValue: s) ?? .hello
+        } else {
+            let override = ProcessInfo.processInfo.environment["LOOM_INTRO"]
+            shown = override != "0" && !Intro.automated && (override == "1" || !UserDefaults.standard.bool(forKey: Self.key))
+            step = .hello
+        }
+    }
+
+    /// Nothing moves while the opening plays: the window is there (and key) before it can be seen.
+    private var still: Bool { Intro.shared.phase == .playing }
+
+    func go(_ to: Step) {
+        guard to != step, !still else { return }
+        // The direction first, so the page leaving reads it too; the step on the next turn.
+        forward = Step.allCases.firstIndex(of: to)! > Step.allCases.firstIndex(of: step)!
+        DispatchQueue.main.async { withAnimation(Motion.smooth.animation) { self.step = to } }
+    }
+
+    func next() {
+        guard !still else { return }
+        let all = Step.allCases
+        if let i = all.firstIndex(of: step), i + 1 < all.count { go(all[i + 1]) } else { finish() }
+    }
+
+    func back() {
+        let all = Step.allCases
+        if let i = all.firstIndex(of: step), i > 0 { go(all[i - 1]) }
+    }
+
+    func finish() {
+        guard !still else { return }
+        UserDefaults.standard.set(true, forKey: Self.key)
+        withAnimation(Motion.quick.animation) { shown = false }
+    }
+
+    func replay() {
+        forward = true
+        step = .hello
+        shown = true
+        let main = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
+        main?.makeFirstResponder(nil)  // typing mustn't reach a terminal under the welcome
+        NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.makeKeyAndOrderFront(nil)
+        Intro.shared.replay()
+    }
+}
+
+struct WelcomeView: View {
+    let daemon: Daemon
+    @State private var welcome = Welcome.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Surface.content
+            page
+                .frame(width: 460)
+                .id(welcome.step)
+                .transition(slide)
+            VStack {
+                Spacer()
+                footer
+            }
+        }
+        .loomText(.body)
+        .contentShape(Rectangle())  // nothing under it takes a click
+        .onAppear { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.makeFirstResponder(nil) }
+    }
+
+    @ViewBuilder private var page: some View {
+        switch welcome.step {
+        case .hello: HelloPage()
+        case .agents: AgentsStep()
+        case .look: LookStep()
+        case .start: StartStep(daemon: daemon)
+        }
+    }
+
+    /// Forward, the next page comes from the trailing side and the last leaves to the leading; back, the reverse.
+    private var slide: AnyTransition {
+        if reduceMotion { return .opacity }
+        let ahead = AnyTransition.offset(x: Space.s24).combined(with: .opacity)
+        let behind = AnyTransition.offset(x: -Space.s24).combined(with: .opacity)
+        return .asymmetric(insertion: welcome.forward ? ahead : behind, removal: welcome.forward ? behind : ahead)
+    }
+
+    private var footer: some View {
+        HStack(spacing: Space.s12) {
+            Button("Back") { welcome.back() }
+                .buttonStyle(QuietCapsuleButtonStyle())
+                .opacity(welcome.step == .hello ? 0 : 1)
+                .disabled(welcome.step == .hello)
+            Dashes(count: Welcome.Step.allCases.count, current: Welcome.Step.allCases.firstIndex(of: welcome.step) ?? 0)
+            Spacer()
+            if welcome.step != .start {
+                Button("Skip") { welcome.finish() }.buttonStyle(QuietCapsuleButtonStyle())
+            }
+            Button(welcome.step == .start ? "Start Using Loom" : welcome.step == .hello ? "Get Started" : "Continue") { welcome.next() }
+                .buttonStyle(ProminentButtonStyle())
+                .keyboardShortcut(.defaultAction)
+        }
+        .padding(Space.s20)
+        .animation(Motion.quick.animation, value: welcome.step)
+    }
+}
+
+/// Where you are in the welcome: the current dash is long and ink, and slides along as you go.
+private struct Dashes: View {
+    let count: Int
+    let current: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<count, id: \.self) { i in
+                Capsule()
+                    .fill(i == current ? Ink.ink.color : Color.primary.opacity(0.18))
+                    .frame(width: i == current ? 20 : 6, height: 6)
+            }
+        }
+        .animation(Motion.glide.animation, value: current)
+        .accessibilityElement()
+        .accessibilityLabel("Step \(current + 1) of \(count)")
+    }
+}
+
+/// A step's heading: title, then a line on it.
+private struct StepHead: View {
+    let title: String
+    let line: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s8) {
+            Text(title).loomText(.title)
+            Text(line).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, Space.s8)
+    }
+}
+
+// MARK: - Hello
+
+/// The icon lands as the window comes in, and the title writes itself in letter by letter.
+private struct HelloPage: View {
+    @State private var intro = Intro.shared
+    @State private var shown = false
+
+    var body: some View {
+        VStack(spacing: Space.s16) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 128, height: 128)
+                .scaleEffect(shown || Motion.reduced ? 1 : Scale.appear)
+                .opacity(shown ? 1 : 0)
+                .animation(Motion.bouncy.animation, value: shown)
+                .accessibilityHidden(true)
+            WrittenText("Welcome to Loom", shown: shown)
+                .font(LoomFont.title.font)
+            Text("Claude Code and Codex in every folder: chats, terminals, and the changes they make, side by side.")
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .opacity(shown ? 1 : 0)
+                .animation(Motion.quick.animation.delay(Motion.reduced ? 0 : 0.45), value: shown)
+        }
+        .onAppear { if intro.revealed { shown = true } }
+        .onChange(of: intro.revealed) { shown = intro.revealed }  // a replay writes it in again
+    }
+}
+
+/// Text that writes itself in, each letter rising out of a blur a beat after the one before (as Arc's opening does):
+/// a spring per glyph, so the letters keep their kerning. Under Reduce Motion it fades in whole.
+struct WrittenText: View {
+    let text: String
+    let shown: Bool
+    init(_ text: String, shown: Bool) {
+        self.text = text
+        self.shown = shown
+    }
+
+    /// Each letter starts 20 ms after the last and settles on its own spring.
+    static let stagger = 0.02
+    static let spring = Spring(duration: 0.6, bounce: 0.26)
+
+    var body: some View {
+        if Motion.reduced {
+            Text(text).opacity(shown ? 1 : 0).animation(Motion.quick.animation, value: shown)
+        } else {
+            let total = Double(text.count) * Self.stagger + Self.spring.settlingDuration
+            Text(text)
+                .textRenderer(Writing(elapsed: shown ? total : 0))
+                .animation(.linear(duration: total), value: shown)
+                .accessibilityLabel(text)
+        }
+    }
+
+    private struct Writing: TextRenderer, Animatable {
+        var elapsed: Double
+        var animatableData: Double {
+            get { elapsed }
+            set { elapsed = newValue }
+        }
+
+        func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+            var i = 0
+            for line in layout {
+                for run in line {
+                    for glyph in run {
+                        let t = max(0, elapsed - Double(i) * WrittenText.stagger)
+                        let v = WrittenText.spring.value(target: 1.0, time: t)
+                        let rest = 1 - v
+                        var g = ctx
+                        let box = glyph.typographicBounds.rect
+                        g.opacity = min(1, max(0, v))
+                        g.addFilter(.blur(radius: max(0, 10 * rest)))
+                        g.translateBy(x: 0, y: rest * box.height)
+                        // A slight turn about the letter's foot, settling upright.
+                        g.translateBy(x: box.minX, y: box.maxY)
+                        g.rotate(by: .degrees(20 * rest))
+                        g.translateBy(x: -box.minX, y: -box.maxY)
+                        g.draw(glyph)
+                        i += 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Agents
+
+private struct AgentsStep: View {
+    @State private var found: [Agent: AgentsPage.Found?] = [:]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s12) {
+            StepHead(title: "Your agents", line: "Loom runs the agents you already have, from your PATH, as your shell sees it. Each signs in on its own.")
+            SettingsGroup(foot: "Missing one? Install it, then look again in Settings ▸ Agents. Loom never installs or signs in for you.") {
+                ForEach([Agent.claude, .codex], id: \.self) { agent in
+                    SettingsRow(label: agent.name, detail: detail(agent)) {
+                        switch found[agent] {
+                        case nil: ProgressView().controlSize(.small)
+                        case .some(nil): Text("Not found").foregroundStyle(.secondary)
+                        case let .some(f?):
+                            HStack(spacing: Space.s4) {
+                                Text(f.version).font(LoomFont.mono.font).foregroundStyle(.secondary)
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.ink.color)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .task {
+            await withTaskGroup(of: (Agent, AgentsPage.Found?).self) { group in
+                for (agent, command) in [(Agent.claude, "claude"), (.codex, "codex")] {
+                    group.addTask { (agent, await AgentsPage.find(command)) }
+                }
+                for await (agent, f) in group { withAnimation(Motion.quick.animation) { found[agent] = f } }
+            }
+        }
+    }
+
+    private func detail(_ agent: Agent) -> String {
+        switch found[agent] {
+        case nil: "Looking…"
+        case .some(nil): "Not on your PATH"
+        case let .some(f?): f.path
+        }
+    }
+}
+
+// MARK: - Look
+
+private struct LookStep: View {
+    @AppStorage(Appearance.key) private var theme = Appearance.auto.rawValue
+    @AppStorage(AppIcon.key) private var icon = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s12) {
+            StepHead(title: "Make it yours", line: "Loom follows your Mac’s accent colour. Change these any time in Settings.")
+            SettingsGroup {
+                SettingsRow(label: "Theme") {
+                    Picker("Theme", selection: $theme) {
+                        ForEach(Appearance.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
+                }
+                SettingsRow(label: "App icon") {
+                    IconPicker(selection: Binding(get: { AppIcon(rawValue: icon) ?? .bundled }, set: { icon = $0.rawValue }))
+                }
+                .padding(.vertical, Space.s8)
+            }
+        }
+        .onChange(of: theme) { Appearance.apply() }
+        .onChange(of: icon) { AppIcon.apply() }
+    }
+}
+
+// MARK: - Start
+
+private struct StartStep: View {
+    let daemon: Daemon
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s12) {
+            StepHead(title: "Pick a folder", line: "Agents work in folders. Open one to start; add more from the sidebar whenever you like.")
+            if daemon.folders.isEmpty {
+                Button("Open Folder…") { Workspace.shared.openFolder() }.buttonStyle(ProminentButtonStyle())
+            } else {
+                SettingsGroup(title: "Open in Loom") {
+                    ForEach(daemon.folders.prefix(4)) { f in
+                        SettingsRow(label: f.name, detail: (f.path as NSString).abbreviatingWithTildeInPath) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.ink.color)
+                        }
+                    }
+                }
+                Button("Open Another Folder…") { Workspace.shared.openFolder() }.buttonStyle(QuietCapsuleButtonStyle())
+            }
+        }
+    }
+}

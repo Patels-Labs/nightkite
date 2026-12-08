@@ -6,6 +6,7 @@ import SwiftUI
 struct MainWindow: View {
     @State private var daemon = Daemon.shared
     @State private var workspace = Workspace.shared
+    @State private var welcome = Welcome.shared
 
     var body: some View {
         HStack(spacing: 0) {
@@ -24,8 +25,18 @@ struct MainWindow: View {
                 FilesPanel(daemon: daemon, folder: folder).frame(width: 240)
             }
         }
+        // Under the welcome, nothing takes a click, a shortcut or VoiceOver's focus.
+        .disabled(welcome.shown)
+        .accessibilityHidden(welcome.shown)
+        .overlay {
+            if welcome.shown {
+                WelcomeView(daemon: daemon)
+                    .transition(.scale(scale: Scale.press).combined(with: .opacity))
+            }
+        }
         .background(WindowGlass())
         .background(TrafficLightInset())
+        .background(IntroAnchor())
         .ignoresSafeArea()
         .animation(Motion.snap.animation, value: workspace.paletteShown)
         .frame(minWidth: 1120, minHeight: 520)
