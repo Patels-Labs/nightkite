@@ -471,7 +471,7 @@ mod tests {
             kinds(&c),
             vec![
                 ChatKind::User { text: "Fix the bug".into() },
-                ChatKind::Tool { tool: "Bash".into(), arg: "make".into(), result: Some("built".into()), failed: false, diff: vec![] },
+                ChatKind::Tool { tool: "Bash".into(), arg: "make".into(), result: Some("built".into()), failed: false, diff: vec![], added: 0, removed: 0 },
                 ChatKind::Text { text: "Done.".into() },
             ]
         );
