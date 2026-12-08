@@ -1,84 +1,84 @@
 {
-  "fill-specializations": [
+  "fill-specializations" : [
     {
-      "value": {
-        "solid": "srgb:0.16471,0.18039,0.21569,1.00000"
+      "value" : {
+        "solid" : "display-p3:0.00000,0.00000,0.00000,1.00000"
       }
     },
     {
-      "appearance": "dark",
-      "value": {
-        "solid": "srgb:0.05882,0.06667,0.07843,1.00000"
+      "appearance" : "dark",
+      "value" : {
+        "solid" : "display-p3:0.00000,0.00000,0.00000,1.00000"
       }
     }
   ],
-  "groups": [
+  "groups" : [
     {
-      "layers": [
+      "layers" : [
         {
-          "glass": false,
-          "image-name": "warp-over.svg",
-          "name": "warp-over"
+          "glass" : false,
+          "image-name" : "warp-over.svg",
+          "name" : "warp-over"
         },
         {
-          "fill": {
-            "solid": "srgb:1.00000,0.47843,0.18039,1.00000"
+          "fill" : {
+            "solid" : "srgb:1.00000,0.47843,0.18039,1.00000"
           },
-          "glass": false,
-          "image-name": "weft-agent.svg",
-          "name": "weft-agent"
+          "glass" : false,
+          "image-name" : "weft-agent.svg",
+          "name" : "weft-agent"
         },
         {
-          "glass": false,
-          "image-name": "wefts.svg",
-          "name": "wefts"
+          "glass" : false,
+          "image-name" : "wefts.svg",
+          "name" : "wefts"
         },
         {
-          "glass": false,
-          "image-name": "warps.svg",
-          "name": "warps"
+          "glass" : false,
+          "image-name" : "warps.svg",
+          "name" : "warps"
         }
       ],
-      "lighting": "combined",
-      "name": "Threads",
-      "position": {
-        "scale": 1.18,
-        "translation-in-points": [
+      "lighting" : "combined",
+      "name" : "Threads",
+      "position" : {
+        "scale" : 1.18,
+        "translation-in-points" : [
           0,
           0
         ]
       },
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.35
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.35
       },
-      "specular": false,
-      "translucency": {
-        "enabled": false,
-        "value": 0
+      "specular" : false,
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0
       }
     },
     {
-      "layers": [
+      "layers" : [
         {
-          "glass": false,
-          "image-name": "grid.svg",
-          "name": "grid",
-          "opacity": 0.25
+          "glass" : false,
+          "image-name" : "grid.svg",
+          "name" : "grid",
+          "opacity" : 0.25
         }
       ],
-      "name": "Grid",
-      "shadow": {
-        "kind": "none",
-        "opacity": 0
+      "name" : "Grid",
+      "shadow" : {
+        "kind" : "none",
+        "opacity" : 0
       },
-      "translucency": {
-        "enabled": false,
-        "value": 0
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0
       }
     }
   ],
-  "supported-platforms": {
-    "squares": "shared"
+  "supported-platforms" : {
+    "squares" : "shared"
   }
 }
