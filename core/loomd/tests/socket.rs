@@ -479,7 +479,7 @@ fn a_chat_session_streams_asks_and_resumes() {
     let want = vec![
         ChatKind::User { text: "run the tests".into() },
         ChatKind::Text { text: "On it.".into() },
-        ChatKind::Tool { tool: "Bash".into(), arg: "make test".into(), result: Some("2 lines".into()), failed: false, diff: vec![] },
+        ChatKind::Tool { tool: "Bash".into(), arg: "make test".into(), result: Some("2 lines".into()), failed: false, diff: vec![], added: 0, removed: 0 },
         ChatKind::Ask { request: "r1".into(), tool: "Bash".into(), title: "Allow Claude to run this command?".into(), arg: "make test".into(), allowed: Some(true) },
         ChatKind::Meta { text: "Worked for 2s".into() },
     ];

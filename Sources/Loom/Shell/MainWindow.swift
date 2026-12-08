@@ -35,7 +35,10 @@ struct MainWindow: View {
     }
 
     @ViewBuilder private var stage: some View {
-        if let s = front {
+        if let s = front, s.chat {
+            ChatPane(session: s, daemon: daemon, folder: daemon.folders.first { $0.id == s.folder })
+                .id(s.id)
+        } else if let s = front {
             TerminalPane(session: s.id, terminal: s.terminal, connection: daemon.connection)
                 .id(s.id)
                 .padding(EdgeInsets(top: 84, leading: Space.s12, bottom: Space.s12, trailing: Space.s12))
@@ -92,6 +95,30 @@ private struct Toolbar: View {
 private struct Breadcrumb: View {
     let daemon: Daemon
     let workspace: Workspace
+    /// An error from switching views, and which session it's about.
+    @State private var failure: (session: String, message: String)?
+
+    /// Chat or Terminal: the same session, restarted in the other view (only between turns).
+    private func viewSwitch(_ s: Session) -> some View {
+        Picker("Session view", selection: Binding(get: { s.chat }, set: { chat in
+            Task {
+                if case let .error(message) = await daemon.request(.setView(session: s.id, chat: chat)) {
+                    failure = (s.id, message)
+                    try? await Task.sleep(for: .seconds(4))
+                    if failure?.message == message { failure = nil }
+                }
+            }
+        })) {
+            Text("Chat").tag(true)
+            Text("Terminal").tag(false)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .fixedSize()
+        .disabled(s.state != .idle && s.state != .ended)
+        .help(s.state == .idle || s.state == .ended ? "Switch between chat and terminal" : "Switch once Claude is done")
+    }
 
     var body: some View {
         HStack(spacing: Space.s4) {
@@ -104,9 +131,13 @@ private struct Breadcrumb: View {
                     Text(s.title).fontWeight(.semibold)
                 }
                 .padding(.horizontal, 6)
-                Text(s.summary).font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
-                    .id(s.summary)
+                let error = failure?.session == s.id ? failure?.message : nil
+                Text(error ?? s.summary).font(.system(size: 12)).foregroundStyle(error == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                    .padding(.leading, Space.s4)
+                    .id(error ?? s.summary)
                     .transition(.opacity)
+                Spacer(minLength: Space.s8)
+                if s.agent == .claude { viewSwitch(s) }
             }
         }
         .loomText(.body)
