@@ -26,6 +26,11 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		E0A6E161DAFBE37064D702A2 /* Loom */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			name = Loom;
 			path = Loom;
 			sourceTree = "<group>";
 		};
