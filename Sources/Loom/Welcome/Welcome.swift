@@ -9,12 +9,15 @@ import SwiftUI
     static let shared = Welcome()
     static let key = "welcomed"
 
-    enum Step: String, CaseIterable { case hello, agents, look, start }
+    enum Step: String, CaseIterable { case hello, bring, agents, look, start }
 
     var shown: Bool
     private(set) var step: Step
     /// Which way the last step went, for the slide.
     private(set) var forward = true
+    /// Other editors' recent projects (nil while looking), and the ones picked to open in Loom.
+    private(set) var sources: [EditorProjects]?
+    var picked: [String] = []
 
     private init() {
         if let s = Snapshot.welcome {
@@ -39,6 +42,7 @@ import SwiftUI
 
     func next() {
         guard !still else { return }
+        if step == .bring { bringPicked() }
         let all = Step.allCases
         if let i = all.firstIndex(of: step), i + 1 < all.count { go(all[i + 1]) } else { finish() }
     }
@@ -52,6 +56,30 @@ import SwiftUI
         guard !still else { return }
         UserDefaults.standard.set(true, forKey: Self.key)
         withAnimation(Motion.quick.animation) { shown = false }
+    }
+
+    /// Looks once, off the main thread; picks the newest few from the editor used most recently, leaving out
+    /// folders macOS would ask about (Desktop, Documents, Downloads) and ones already open.
+    func look(open: [String]) {
+        guard sources == nil else { return }
+        Task {
+            let found = await Task.detached { Importers.scan() }.value
+            sources = found
+            if picked.isEmpty, let first = found.first {
+                picked = Array(first.folders.filter { !Importers.asks($0) && !open.contains($0) }.prefix(3))
+            }
+        }
+    }
+
+    /// Opens what was picked, in order; a folder that's gone is passed over.
+    private func bringPicked() {
+        let paths = picked
+        picked = []
+        Task {
+            for path in paths where FileManager.default.fileExists(atPath: path) {
+                _ = await Daemon.shared.request(.addFolder(path: path))
+            }
+        }
     }
 
     func replay() {
@@ -90,6 +118,7 @@ struct WelcomeView: View {
     @ViewBuilder private var page: some View {
         switch welcome.step {
         case .hello: HelloPage()
+        case .bring: BringStep(daemon: daemon)
         case .agents: AgentsStep()
         case .look: LookStep()
         case .start: StartStep(daemon: daemon)
@@ -243,6 +272,80 @@ struct WrittenText: View {
                     }
                 }
             }
+        }
+    }
+}
+
+// MARK: - Bring
+
+/// Folders from other editors, each editor's newest first, a folder listed once under the first that had it.
+private struct BringStep: View {
+    let daemon: Daemon
+    @State private var welcome = Welcome.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s12) {
+            StepHead(title: "Bring your projects",
+                     line: "These are the folders you’ve had open in other editors. Pick the ones to open in Loom; it reads nothing else and changes nothing.")
+            if let sources = welcome.sources {
+                if sources.isEmpty {
+                    Text("No other editors’ projects found. Open folders any time from the sidebar.").foregroundStyle(.secondary)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            ForEach(listed(sources), id: \.0.id) { source, folders in
+                                group(source, folders)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.automatic)
+                    .frame(maxHeight: 380)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                HStack(spacing: Space.s8) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking…").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .onAppear { welcome.look(open: daemon.folders.map(\.path)) }
+    }
+
+    private func listed(_ sources: [EditorProjects]) -> [(EditorProjects, [String])] {
+        var seen = Set<String>()
+        return sources.compactMap { s in
+            let folders = s.folders.filter { seen.insert($0).inserted }.prefix(6)
+            return folders.isEmpty ? nil : (s, Array(folders))
+        }
+    }
+
+    private func group(_ source: EditorProjects, _ folders: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                if let icon = source.bundleID.flatMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: icon.path)).resizable().frame(width: 16, height: 16)
+                }
+                Text(source.id).loomText(.headline)
+            }
+            .padding(.horizontal, Space.s12)
+            VStack(spacing: 0) {
+                ForEach(folders, id: \.self) { path in
+                    let open = daemon.folders.contains { $0.path == path }
+                    SettingsRow(label: (path as NSString).lastPathComponent, detail: (path as NSString).abbreviatingWithTildeInPath) {
+                        if open {
+                            Text("Open").foregroundStyle(.secondary)
+                        } else {
+                            Toggle("Open \((path as NSString).lastPathComponent) in Loom", isOn: Binding(
+                                get: { welcome.picked.contains(path) },
+                                set: { on in if on { welcome.picked.append(path) } else { welcome.picked.removeAll { $0 == path } } }))
+                            .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, Space.s4)
+            .cardSurface()
         }
     }
 }

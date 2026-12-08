@@ -13,6 +13,7 @@ enum SelfTest {
             "icon": ["Loom", "LoomDev", "LoomPreview"].contains(info["CFBundleIconName"] as? String ?? ""),
             "helper": FileManager.default.isExecutableFile(atPath: Bundle.main.bundleURL.appending(path: "Contents/Helpers/loomd").path),
             "render": MainActor.assumeIsolated { renders() },
+            "importers": Importers.selfTest(),
             "fuzzy": Fuzzy.score("main", "Sources/Main.swift")! > Fuzzy.score("main", "Sources/ermaxinon.swift") ?? 0
                 && Fuzzy.score("zz", "MainWindow") == nil && Fuzzy.score("", "x") != nil,
             "notebookRoundTrip": MainActor.assumeIsolated { notebook() },
