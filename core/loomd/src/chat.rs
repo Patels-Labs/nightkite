@@ -317,11 +317,63 @@ fn cap(s: &str, max: usize) -> String {
     format!("{}…", &s[..end])
 }
 
-/// Whether Claude has saved this conversation (so `--resume` can find it): a never-used session has none.
-pub fn has_transcript(cwd: &str, session: &str) -> bool {
+/// Where Claude saves a conversation: `<config>/projects/<cwd, non-alphanumerics as '-'>/<session>.jsonl`.
+pub fn transcript(cwd: &str, session: &str) -> std::path::PathBuf {
     let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".claude"));
     let dir: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    config.join("projects").join(dir).join(format!("{session}.jsonl")).exists()
+    config.join("projects").join(dir).join(format!("{session}.jsonl"))
+}
+
+/// Whether Claude has saved this conversation (so `--resume` can find it): a never-used session has none.
+pub fn has_transcript(cwd: &str, session: &str) -> bool {
+    transcript(cwd, session).exists()
+}
+
+/// How much of a long conversation comes back from its transcript.
+const HISTORY_BYTES: u64 = 16 << 20;
+const HISTORY_ITEMS: usize = 400;
+
+impl Chat {
+    /// A conversation as Claude saved it, for a chat this daemon hasn't seen run (it restarted, or the session
+    /// ran in the terminal). Only its last part, if it's long.
+    pub fn from_transcript(path: &Path) -> Chat {
+        use std::io::{BufRead, Seek, SeekFrom};
+        let mut c = Chat::default();
+        let Ok(mut f) = std::fs::File::open(path) else { return c };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let skip_first = len > HISTORY_BYTES && f.seek(SeekFrom::Start(len - HISTORY_BYTES)).is_ok(); // mid-line: drop it
+        let mut lines = std::io::BufReader::new(f).split(b'\n').skip(usize::from(skip_first));
+        while let Some(Ok(line)) = lines.next() {
+            let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
+            if v["isSidechain"] == true || v["isMeta"] == true {
+                continue;
+            }
+            match v["type"].as_str() {
+                Some("user") => {
+                    // What you typed; not commands' output or the reminders Claude adds, which come tagged.
+                    let typed: Vec<&str> = match &v["message"]["content"] {
+                        Value::String(t) => vec![t.as_str()],
+                        Value::Array(parts) => parts.iter().filter(|p| p["type"] == "text").filter_map(|p| p["text"].as_str()).collect(),
+                        _ => vec![],
+                    };
+                    for t in typed.into_iter().filter(|t| !t.trim().is_empty() && !t.trim_start().starts_with('<')) {
+                        c.user(t);
+                    }
+                    c.apply(&v);
+                }
+                Some("assistant") => {
+                    c.apply(&v);
+                }
+                _ => {}
+            }
+        }
+        c.drop_asks();
+        if c.items.len() > HISTORY_ITEMS {
+            c.items.drain(..c.items.len() - HISTORY_ITEMS);
+        }
+        c.changed.clear();
+        c
+    }
 }
 
 /// The command line for a chat session, through `$LOOM_CLAUDE` when set (else `claude` on the user's PATH).
@@ -395,6 +447,35 @@ mod tests {
                 ChatKind::Meta { text: "Worked for 1m 12s".into() },
             ]
         );
+    }
+
+    #[test]
+    fn a_transcript_becomes_the_same_items() {
+        let path = std::env::temp_dir().join(format!("loom-transcript-{}.jsonl", std::process::id()));
+        let lines = [
+            r#"{"type":"session-owner"}"#,
+            r#"{"type":"user","message":{"role":"user","content":"Fix the bug"}}"#,
+            r#"{"type":"user","isMeta":true,"message":{"content":"<system-reminder>x</system-reminder>"}}"#,
+            r#"{"type":"user","message":{"content":"<command-name>/clear</command-name>"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hm"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make"}}]}}"#,
+            r#"{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"sub-agent"}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"built"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}"#,
+            "not json",
+        ];
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let c = Chat::from_transcript(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            kinds(&c),
+            vec![
+                ChatKind::User { text: "Fix the bug".into() },
+                ChatKind::Tool { tool: "Bash".into(), arg: "make".into(), result: Some("built".into()), failed: false, diff: vec![] },
+                ChatKind::Text { text: "Done.".into() },
+            ]
+        );
+        assert!(Chat::from_transcript(Path::new("/nonexistent")).items.is_empty());
     }
 
     #[test]

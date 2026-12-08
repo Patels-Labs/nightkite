@@ -410,8 +410,12 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             Ok(DaemonMsg::Done)
         }
         ClientMsg::ChatAttach { session } => {
-            if daemon.borrow().store.session(&session).is_none() {
-                return Err(format!("no session {session}"));
+            let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
+            // First look since this daemon started: what came before is in Claude's transcript.
+            // ponytail: read on the event loop (capped at 16 MB); move to spawn_blocking if it shows up in latency.
+            if s.agent == Agent::Claude && !daemon.borrow().chats.contains_key(&session) {
+                let cwd = daemon.borrow().store.folder(s.folder).map(|f| f.path.clone()).unwrap_or_default();
+                daemon.borrow_mut().chats.insert(session.clone(), Chat::from_transcript(&chat::transcript(&cwd, &session)));
             }
             daemon.borrow_mut().chats.entry(session.clone()).or_default().follow(&session, conn, out.clone());
             Ok(DaemonMsg::Done)
@@ -487,6 +491,10 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 return Err(format!("{} is busy. Switch once it’s done.", s.title));
             }
             let changed = daemon.borrow_mut().store.update(&session, |s| s.chat = chat).ok_or(format!("no session {session}"))?;
+            if chat {
+                // Its terminal turns never passed through here: the chat reloads from Claude's transcript.
+                daemon.borrow_mut().chats.remove(&session);
+            }
             broadcast(daemon, DaemonMsg::SessionChanged { session: changed.clone() });
             if let Some(t) = live {
                 daemon.borrow_mut().relaunch.insert(session.clone());
