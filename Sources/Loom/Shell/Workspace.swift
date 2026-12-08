@@ -22,11 +22,27 @@ final class Workspace {
     var newAgentPrompt: String?
     var paletteShown = false {
         didSet {
-            if paletteShown { newAgentShown = false }
-            // Back to the terminal in front, which lost the keyboard to the palette's field.
-            else { DispatchQueue.main.async { TerminalView.refocus() } }
+            guard paletteShown != oldValue else { return }
+            if paletteShown {
+                newAgentShown = false
+                before = NSApp.keyWindow?.firstResponder as? NSView
+            } else {
+                // Back to whatever had the keyboard before the palette's field took it (a chat, the editor, a
+                // terminal), unless what's in front changed; then the terminal in front, if any.
+                let view = before
+                before = nil
+                DispatchQueue.main.async {
+                    if let view, let w = view.window, w.isKeyWindow, w.firstResponder is NSTextView || w.firstResponder === w {
+                        w.makeFirstResponder(view)
+                    } else {
+                        TerminalView.refocus()
+                    }
+                }
+            }
         }
     }
+    /// What had the keyboard when the palette opened.
+    @ObservationIgnored private weak var before: NSView?
 
     /// Runs a menu command only while the main window is in front, not Settings.
     static func inMain(_ action: () -> Void) {

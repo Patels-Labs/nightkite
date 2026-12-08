@@ -160,14 +160,22 @@ final class Daemon {
     }
 
     /// Connects (spawning loomd if needed) and subscribes, so the mirror fills.
-    func start() async { _ = await connection() }
+    /// Connects, starting loomd if it isn't running. If that fails (it wouldn't start, or didn't answer), keeps trying.
+    func start() async {
+        if await connection() == nil { Task { await reconnect() } }
+    }
 
-    /// After losing the daemon: try again, backing off to every 5 s, until a connection holds.
+    /// After losing the daemon, or failing to reach it at all: try again, backing off to every 5 s, until a connection
+    /// holds. One loop at a time.
+    @ObservationIgnored private var reconnecting = false
     private func reconnect() async {
+        guard !reconnecting else { return }
+        reconnecting = true
+        defer { reconnecting = false }
         var wait = 0.5
         while !connected {
             try? await Task.sleep(for: .seconds(wait))
-            await start()
+            _ = await connection()
             wait = min(wait * 2, 5)
         }
     }

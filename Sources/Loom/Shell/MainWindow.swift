@@ -6,7 +6,6 @@ import SwiftUI
 struct MainWindow: View {
     @State private var daemon = Daemon.shared
     @State private var workspace = Workspace.shared
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         HStack(spacing: 0) {
@@ -26,11 +25,12 @@ struct MainWindow: View {
             }
         }
         .background(WindowGlass())
+        .background(TrafficLightInset())
         .ignoresSafeArea()
         .animation(Motion.snap.animation, value: workspace.paletteShown)
         .frame(minWidth: 1120, minHeight: 520)
         .task {
-            if Snapshot.settings != nil { openWindow(id: "settings") }
+            if Snapshot.settings != nil { SettingsView.show() }
             if Snapshot.palette != nil { workspace.paletteShown = true }
             await daemon.start()
         }
@@ -40,10 +40,8 @@ struct MainWindow: View {
             Notifier.shared.badge(daemon.sessions)
             if daemon.loaded { workspace.prune(to: daemon.sessions) }
         }
-        .background {
-            // ⌘N with no folder yet: there's nowhere to start an agent, so open one first.
-            if daemon.folders.isEmpty { Button("") { workspace.openFolder() }.keyboardShortcut("n").hidden() }
-        }
+        // The first state can match what's already there (no sessions): prune restored tabs then too.
+        .onChange(of: daemon.loaded) { if daemon.loaded { workspace.prune(to: daemon.sessions) } }
     }
 
     @ViewBuilder private var stage: some View {
@@ -75,6 +73,14 @@ struct MainWindow: View {
                 Button("New Agent") { workspace.newAgentShown = true }.buttonStyle(ProminentButtonStyle())
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if !daemon.loaded {
+            // Starting loomd, or retrying it: say so rather than show an empty window.
+            VStack(spacing: Space.s12) {
+                ProgressView().controlSize(.small)
+                Text("Connecting to Loom’s core…").loomText(.body).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity)
         }
     }
 
@@ -142,31 +148,6 @@ private struct Toolbar: View {
 private struct Breadcrumb: View {
     let daemon: Daemon
     let workspace: Workspace
-    /// An error from switching views, and which session it's about.
-    @State private var failure: (session: String, message: String)?
-
-    /// Chat or Terminal: the same session, restarted in the other view (only between turns).
-    private func viewSwitch(_ s: Session) -> some View {
-        Picker("Session view", selection: Binding(get: { s.chat }, set: { chat in
-            Task {
-                if case let .error(message) = await daemon.request(.setView(session: s.id, chat: chat)) {
-                    failure = (s.id, message)
-                    try? await Task.sleep(for: .seconds(4))
-                    if failure?.message == message { failure = nil }
-                }
-            }
-        })) {
-            Text("Chat").tag(true)
-            Text("Terminal").tag(false)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .fixedSize()
-        .disabled(s.state != .idle && s.state != .ended)
-        .help(s.state == .idle || s.state == .ended ? "Switch between chat and terminal" : "Switch once Claude is done")
-    }
-
     var body: some View {
         HStack(spacing: Space.s4) {
             if workspace.selected == Workspace.overview, let f = daemon.folders.first(where: { $0.id == workspace.folder }) ?? daemon.folders.first {
@@ -226,13 +207,12 @@ private struct Breadcrumb: View {
                     Text(s.title).fontWeight(.semibold)
                 }
                 .padding(.horizontal, 6)
-                let error = failure?.session == s.id ? failure?.message : nil
-                Text(error ?? s.summary).font(.system(size: 12)).foregroundStyle(error == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                // A session stays what it was started as, chat or terminal: no switch here.
+                Text(s.summary).font(.system(size: 12)).foregroundStyle(.secondary)
                     .padding(.leading, Space.s4)
-                    .id(error ?? s.summary)
+                    .id(s.summary)
                     .transition(.opacity)
                 Spacer(minLength: Space.s8)
-                if s.agent == .claude { viewSwitch(s) }
             }
             if daemon.restarted != nil {
                 // The overview and a session's crumbs end in a spacer already.
@@ -250,7 +230,6 @@ private struct Breadcrumb: View {
 /// Loom's core (loomd) restarted while the app ran: say so, and what it did to the agents, for a minute.
 private struct RestartNote: View {
     let daemon: Daemon
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         // Sessions don't survive a restart yet (no per-agent holders): it ends them, and they're resumable.
@@ -261,8 +240,7 @@ private struct RestartNote: View {
             Text(stopped == 0 ? "No agents were running." : stopped == 1 ? "1 agent stopped; resume it from its tab." : "\(stopped) agents stopped; resume them from their tabs.")
                 .foregroundStyle(.secondary)
             Button("Details") {
-                Workspace.shared.settingsPage = "About/Made for Loom"
-                openWindow(id: "settings")
+                SettingsView.show("About/Made for Loom")
                 daemon.restarted = nil
             }
             .buttonStyle(QuietCapsuleButtonStyle.small)
@@ -372,8 +350,7 @@ private struct EmptyState: View {
                                 .frame(height: 42)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
-                            .hoverFill(radius: Radius.md)
+                            .buttonStyle(HoverButtonStyle(radius: Radius.md))
                             .accessibilityLabel("Open \(r.name), \(r.path)")
                         }
                     }

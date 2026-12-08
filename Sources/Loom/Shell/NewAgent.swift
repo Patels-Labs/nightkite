@@ -15,7 +15,6 @@ struct NewAgentButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .keyboardShortcut("n")
         .help("New Agent ⌘N")
         .accessibilityLabel("New Agent")
         .popover(isPresented: $workspace.newAgentShown, arrowEdge: .bottom) {
@@ -76,7 +75,7 @@ private struct NewAgentForm: View {
             }
             .labelsHidden()
             if let path = daemon.folders.first(where: { $0.id == folder })?.path {
-                Text(failure ?? "Runs in \((path as NSString).abbreviatingWithTildeInPath)." + (agent == .claude ? " You can switch between chat and terminal between turns; it’s the same session." : ""))
+                Text(failure ?? "Runs in \((path as NSString).abbreviatingWithTildeInPath)." + (agent == .claude ? (chat ? " As a chat; it stays a chat." : " In a terminal; it stays a terminal.") : ""))
                     .loomText(.footnote)
                     .foregroundStyle(failure == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
             }
@@ -85,10 +84,9 @@ private struct NewAgentForm: View {
                 Button("Cancel") { workspace.newAgentShown = false }
                     .buttonStyle(QuietCapsuleButtonStyle())
                     .keyboardShortcut(.cancelAction)
-                Button(action: start) {
-                    HStack(spacing: 6) { Text("Start"); Text("⌘↩").font(.system(size: 11, design: .monospaced)).opacity(0.75) }
-                }
+                Button("Start", action: start)
                 .buttonStyle(ProminentButtonStyle())
+                .help("Start ⌘↩")
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(folder == nil || starting)
             }

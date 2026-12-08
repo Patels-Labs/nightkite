@@ -19,6 +19,9 @@ struct Saved {
     /// By agent name, so a store from a build that knows other agents still loads.
     #[serde(default)]
     agent_paths: BTreeMap<String, String>,
+    /// The next folder's id: never reused, so a client's tab naming a removed folder can't land in a new one.
+    #[serde(default)]
+    next_folder: u32,
 }
 
 fn week() -> u32 {
@@ -27,7 +30,7 @@ fn week() -> u32 {
 
 impl Default for Saved {
     fn default() -> Saved {
-        Saved { folders: vec![], sessions: vec![], archive_after: week(), agent_paths: BTreeMap::new() }
+        Saved { folders: vec![], sessions: vec![], archive_after: week(), agent_paths: BTreeMap::new(), next_folder: 0 }
     }
 }
 
@@ -39,6 +42,7 @@ pub struct Store {
     pub archive_after: u32,
     /// Agents run from a path you chose, not the PATH.
     pub agent_paths: BTreeMap<Agent, String>,
+    next_folder: u32,
 }
 
 impl Store {
@@ -54,7 +58,9 @@ impl Store {
                 Saved::default()
             }),
         };
-        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect() };
+        // A store from before `next_folder`: start past every id it has.
+        let next_folder = saved.next_folder.max(saved.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1);
+        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect(), next_folder };
         for s in &mut store.sessions {
             if s.terminal.take().is_some() || s.state != SessionState::Ended {
                 s.state = SessionState::Ended;
@@ -66,7 +72,7 @@ impl Store {
 
     /// Writes atomically (temp file + rename), so a crash mid-write never loses the list.
     pub fn save(&self) {
-        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after, agent_paths: self.agent_paths.iter().map(|(a, p)| (serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), p.clone())).collect() };
+        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after, agent_paths: self.agent_paths.iter().map(|(a, p)| (serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), p.clone())).collect(), next_folder: self.next_folder };
         let tmp = self.path.with_extension("json.tmp");
         let ok = serde_json::to_vec_pretty(&saved).map_err(io::Error::other).and_then(|b| {
             let mut f = fs::File::create(&tmp)?;
@@ -110,7 +116,8 @@ impl Store {
         if let Some(f) = self.folders.iter().find(|f| f.path == path) {
             return Ok(f.clone());
         }
-        let id = self.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+        let id = self.next_folder.max(1);
+        self.next_folder = id + 1;
         let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
         let folder = Folder { id, path, name };
         self.folders.push(folder.clone());

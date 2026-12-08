@@ -20,7 +20,7 @@ import Foundation
     var dirty: Bool { loaded && problem == nil && text != saved }
 
     /// Over this, files open read-only elsewhere (the architecture's line view will take them).
-    static let maxBytes = 10 << 20
+    nonisolated static let maxBytes = 10 << 20
 
     @ObservationIgnored private var source: DispatchSourceFileSystemObject?
     /// A reload is already on its way; `replacing` says whether it must re-arm the watch too.
@@ -51,10 +51,23 @@ import Foundation
         follow()
     }
 
-    /// Reads the file. First time, or with no unsaved edits, it replaces the text, marking the lines that changed.
+    /// Reads the file off the main thread (a slow disk, or macOS asking for folder access, mustn't freeze the window),
+    /// then applies it. First time, or with no unsaved edits, it replaces the text, marking the lines that changed.
     /// With unsaved edits, a different file on disk becomes `disk`, for you to resolve.
     private func reload(first: Bool = false) {
-        switch Self.read(url) {
+        let gen = generation, url = url
+        Task.detached(priority: .userInitiated) {
+            let result = Self.read(url)
+            await MainActor.run { [weak self] in
+                // Something wrote since this read started (a save, a resolve): its answer is stale.
+                guard let self, self.generation == gen else { return }
+                self.apply(result, first: first)
+            }
+        }
+    }
+
+    private func apply(_ result: Result<String, Unreadable>, first: Bool) {
+        switch result {
         case let .failure(why):
             // Gone with nothing unsaved: say so. With unsaved edits, keep them; ⌘S puts the file back.
             if first || text == saved { problem = why.why }
@@ -74,11 +87,15 @@ import Foundation
         }
     }
 
-    struct Unreadable: Error { let why: String }
+    /// Bumped by every change of `saved` made here, so reads begun before it are dropped.
+    @ObservationIgnored private var generation = 0
 
-    static func read(_ url: URL) -> Result<String, Unreadable> {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return .failure(Unreadable(why: "It isn’t there any more.")) }
-        if (attrs[.size] as? Int ?? 0) > maxBytes { return .failure(Unreadable(why: "It’s over 10 MB, too large to edit here.")) }
+    struct Unreadable: Error, Sendable { let why: String }
+
+    nonisolated static func read(_ url: URL) -> Result<String, Unreadable> {
+        // Size only: attributesOfItem also reads extended attributes, which is slow and can wait on a privacy prompt.
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return .failure(Unreadable(why: "It isn’t there any more.")) }
+        if size > maxBytes { return .failure(Unreadable(why: "It’s over 10 MB, too large to edit here.")) }
         guard let data = try? Data(contentsOf: url) else { return .failure(Unreadable(why: "Loom can’t read it.")) }
         if data.prefix(8000).contains(0) { return .failure(Unreadable(why: "It isn’t text.")) }
         guard let s = String(data: data, encoding: .utf8) else { return .failure(Unreadable(why: "It isn’t UTF-8 text.")) }
@@ -139,6 +156,7 @@ import Foundation
             throw Changed()
         }
         try text.write(to: url, atomically: true, encoding: .utf8)
+        generation += 1
         saved = text
         disk = nil
         marked = []
@@ -147,6 +165,7 @@ import Foundation
 
     /// Keep Mine: your text stays; the next save overwrites theirs.
     func keepMine() {
+        generation += 1
         if let d = disk { saved = d }
         disk = nil
     }
@@ -154,6 +173,7 @@ import Foundation
     /// Take Agent's: your unsaved edits go; their text loads.
     func takeTheirs() {
         guard let d = disk else { return }
+        generation += 1
         marked = Self.changedLines(from: text, to: d)
         text = d; saved = d; disk = nil
     }

@@ -473,7 +473,12 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let title = title.map(|t| t.replace('\0', "")).filter(|t| !t.trim().is_empty()).or_else(|| prompt.as_deref().map(title_from));
             let id = daemon.borrow_mut().store.new_session(folder, agent, title).id;
             daemon.borrow_mut().store.update(&id, |s| s.chat = chat);
-            launch(daemon, &id, false, prompt.as_deref(), cols, rows, Some((conn, out, attached)))
+            let started = launch(daemon, &id, false, prompt.as_deref(), cols, rows, Some((conn, out, attached)));
+            // It never ran: New Agent shows why, and no dead session is left behind for each try.
+            if started.is_err() {
+                delete_session(daemon, &id);
+            }
+            started
         }
         ClientMsg::ResumeSession { id, cols, rows } => {
             let session = daemon.borrow().store.session(&id).cloned().ok_or(format!("no session {id}"))?;

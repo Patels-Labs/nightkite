@@ -131,9 +131,6 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
-					92B1BC83B42A8E6DA14FE2C3 = {
-						ProvisioningStyle = Automatic;
-					};
 				};
 			};
 			buildConfigurationList = 8469BC710BBCEBFD6D40602E /* Build configuration list for PBXProject "Loom" */;
@@ -233,6 +230,8 @@
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "Loom LoomPreview LoomDev";
 				ASSETCATALOG_COMPILER_APPICON_NAME = LoomDev;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				CODE_SIGN_IDENTITY = 98024265A03F0E201440681A95F9D10313D06EEE;
+				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;

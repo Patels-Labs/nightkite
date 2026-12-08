@@ -49,18 +49,20 @@ struct FileView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                // The tiles stand at once; the text fades in when its read lands, so nothing jumps into place.
                 switch Self.kind(path) {
                 case .code: tile { editor }
                 case .markdown: markdown
-                case .notebook: NotebookView(doc: doc)
+                case .notebook: if doc.loaded { NotebookView(doc: doc).transition(.opacity) } else { Color.clear }
                 }
             }
         }
+        .animation(Motion.quick.animation, value: doc.loaded)
         .padding(EdgeInsets(top: 88, leading: Space.s8, bottom: Space.s8, trailing: Space.s8))
         .overlay(alignment: .top) {
             if doc.disk != nil { banner.padding(EdgeInsets(top: 88 + Space.s8, leading: Space.s16, bottom: 0, trailing: Space.s16)) }
         }
-        .overlay(alignment: .bottom) { if doc.problem == nil, Self.kind(path) != .notebook || doc.dirty { pill } }
+        .overlay(alignment: .bottom) { if doc.loaded, doc.problem == nil, Self.kind(path) != .notebook || doc.dirty { pill } }
         .animation(Motion.snap.animation, value: doc.disk != nil)
         .background {
             Button("Save") { save() }.keyboardShortcut("s").opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
@@ -76,7 +78,8 @@ struct FileView: View {
     }
 
     private var editor: some View {
-        CodeEditor(text: text, marked: doc.marked, label: (path as NSString).lastPathComponent) { l, c in cursor = (l, c) }
+        CodeEditor(text: text, marked: doc.marked, editable: doc.loaded, label: (path as NSString).lastPathComponent) { l, c in cursor = (l, c) }
+            .opacity(doc.loaded ? 1 : 0)
     }
 
     @ViewBuilder private var markdown: some View {
@@ -87,6 +90,7 @@ struct FileView: View {
                 tile {
                     ScrollView {
                         MarkdownView(text: doc.text).loomText(.body).padding(EdgeInsets(top: 20, leading: 24, bottom: 20, trailing: 24))
+                            .opacity(doc.loaded ? 1 : 0)
                     }
                     .scrollIndicators(.never)
                 }
