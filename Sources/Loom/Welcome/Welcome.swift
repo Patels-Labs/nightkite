@@ -544,7 +544,7 @@ private struct LookStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s12) {
-            StepHead(title: "Make it yours", line: "Loom follows your Mac’s accent colour. Change these any time in Settings.")
+            StepHead(title: "Make it yours", line: "Pick a theme, an accent colour and an icon. Change these any time in Settings.")
             SettingsGroup {
                 SettingsRow(label: "Theme") {
                     Picker("Theme", selection: $theme) {
@@ -552,6 +552,7 @@ private struct LookStep: View {
                     }
                     .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
                 }
+                SettingsRow(label: "Accent colour") { AccentPicker() }
                 SettingsRow(label: "App icon") {
                     IconPicker(selection: Binding(get: { AppIcon(rawValue: icon) ?? .bundled }, set: { icon = $0.rawValue }))
                 }

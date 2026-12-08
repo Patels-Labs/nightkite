@@ -156,7 +156,7 @@ final class Gutter: NSRulerView {
         guard let tv = textView, let tlm = tv.textLayoutManager, let content = tlm.textContentManager else { return }
         let visible = tv.visibleRect
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor]
-        let bar = NSColor.controlAccentColor
+        let bar = Ink.ink.nsColor()
         let top = tlm.textLayoutFragment(for: CGPoint(x: 0, y: visible.minY))?.rangeInElement.location ?? tlm.documentRange.location
         var lastLine = -1
         tlm.enumerateTextLayoutFragments(from: top, options: [.ensuresLayout]) { frag in

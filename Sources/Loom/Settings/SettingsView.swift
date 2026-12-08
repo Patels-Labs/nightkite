@@ -52,6 +52,7 @@ struct SettingsView: View {
                 content(p)
             }
         }
+        .tint(Ink.ink.color)  // native controls in the picked accent
         // Opened to a page from elsewhere (the core-restarted note's Details).
         .onChange(of: workspace.settingsPage, initial: true) {
             guard let want = workspace.settingsPage else { return }
@@ -119,6 +120,7 @@ private struct GeneralPage: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
             }
+            SettingsRow(label: "Accent colour") { AccentPicker() }
             SettingsRow(label: "App icon", detail: "The Dock shows it while Loom is open") {
                 IconPicker(selection: Binding(get: { AppIcon(rawValue: icon) ?? .bundled }, set: { icon = $0.rawValue }))
             }
@@ -184,11 +186,10 @@ enum Appearance: String, CaseIterable {
         case .dark: NSAppearance(named: .darkAqua)
         case .auto: nil
         }
-        AppIcon.apply()  // the Dock's icon follows the theme too
     }
 }
 
-/// The app icons Loom ships. The Dock shows the chosen one while Loom runs, light or dark as the app is; Finder
+/// The app icons Loom ships, the same in light and dark. The Dock shows the chosen one while Loom runs; Finder
 /// keeps the bundle's own, since changing that would mean writing into the signed app.
 enum AppIcon: String, CaseIterable {
     case loom = "Loom", preview = "LoomPreview", dev = "LoomDev"
@@ -205,11 +206,10 @@ enum AppIcon: String, CaseIterable {
     /// The icon this build was made with.
     static var bundled: AppIcon { AppIcon(rawValue: Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") as? String ?? "") ?? .loom }
 
-    /// The icon as macOS draws it in `dark` or light, decoded once and kept, so switching never waits on a decode.
-    /// The build renders each from its `.icon` (IconPreviews/); here it's set on the Dock's grid: 824 of 1024,
-    /// with the Dock's soft shadow.
-    @MainActor func image(dark: Bool) -> NSImage? {
-        let key = "\(rawValue)-\(dark ? "Dark" : "Default")"
+    /// The icon as macOS draws it, decoded once and kept, so switching never waits on a decode. The build renders
+    /// each from its `.icon` (IconPreviews/); here it's set on the Dock's grid: 824 of 1024, with the Dock's soft shadow.
+    @MainActor var image: NSImage? {
+        let key = rawValue
         if let cached = Self.cache[key] { return cached }
         guard let url = Bundle.main.url(forResource: key, withExtension: "png", subdirectory: "IconPreviews"),
               let art = NSImage(contentsOf: url) else { return Bundle.main.image(forResource: rawValue) }
@@ -235,21 +235,15 @@ enum AppIcon: String, CaseIterable {
 
     @MainActor static var chosen: AppIcon { AppIcon(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? bundled }
 
-    /// Sets the Dock's icon. The bundle's own icon under Auto is left to macOS (it follows the Mac's appearance and
-    /// icon style); otherwise the chosen icon, in the app's appearance.
+    /// Sets the Dock's icon: the bundle's own is left to macOS (it keeps the Mac's icon style), another is drawn.
     @MainActor static func apply() {
-        if chosen == bundled && NSApp.appearance == nil {
-            NSApp.applicationIconImage = nil
-        } else {
-            NSApp.applicationIconImage = chosen.image(dark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
-        }
+        NSApp.applicationIconImage = chosen == bundled ? nil : chosen.image
     }
 }
 
-/// The icons as tiles, one ring moving to the chosen one; each drawn light or dark as the window is.
+/// The icons as tiles, one ring moving to the chosen one.
 struct IconPicker: View {
     @Binding var selection: AppIcon
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: Space.s12) {
@@ -258,7 +252,7 @@ struct IconPicker: View {
                 Button { selection = icon } label: {
                     VStack(spacing: Space.s4) {
                         Group {
-                            if let image = icon.image(dark: scheme == .dark) { Image(nsImage: image).resizable() } else { Color.secondary.opacity(0.2) }
+                            if let image = icon.image { Image(nsImage: image).resizable() } else { Color.secondary.opacity(0.2) }
                         }
                         .frame(width: 44, height: 44)
                         .padding(3)

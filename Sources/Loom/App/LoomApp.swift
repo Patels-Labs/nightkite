@@ -1,4 +1,5 @@
 import AppKit
+import LoomKit
 import SwiftUI
 
 @main
@@ -13,7 +14,7 @@ struct LoomApp: App {
             if Bench.latencyRequested {
                 TerminalPane(session: nil).frame(minWidth: 480, minHeight: 280)
             } else {
-                MainWindow()
+                MainWindow().tint(Ink.ink.color)  // native controls in the picked accent
             }
         }
         .windowStyle(.hiddenTitleBar)
@@ -72,12 +73,9 @@ private struct SettingsCommand: View {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var appearance: NSKeyValueObservation?
-
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Appearance.apply()  // and the Dock's icon
-        // A chosen icon is drawn light or dark as the app is; under Auto that changes with the Mac.
-        appearance = NSApp.observe(\.effectiveAppearance) { _, _ in DispatchQueue.main.async { AppIcon.apply() } }
+        Appearance.apply()
+        AppIcon.apply()
         Notifier.shared.start()
         // Closing the main window quits, even with Settings open: sessions live on in loomd.
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
