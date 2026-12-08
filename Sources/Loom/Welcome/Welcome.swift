@@ -438,40 +438,33 @@ private struct BringStep: View {
 
 // MARK: - Keys
 
-/// A preset as a tile per editor; under it, the commands that preset puts on other keys, the keycaps dropping in.
+/// A preset as a tile per editor, one ring moving between them; under it, the keys those commands get, the
+/// changed ones dropping in.
 private struct KeysStep: View {
     /// Unset until you choose: no tile is picked for you, and the keys shown are Loom's own.
-    @AppStorage(Keymap.key) private var keymapName: String?
+    @State private var shortcuts = Shortcuts.shared
 
     var body: some View {
-        let keymap = keymapName.flatMap(Keymap.init(rawValue:)) ?? .loom
         VStack(alignment: .leading, spacing: Space.s12) {
             StepHead(title: "Keys you know", line: "Coming from another editor? Loom can use its keys for the commands they share. Change it any time in Settings ▸ Shortcuts.")
             HStack(spacing: Space.s8) {
-                ForEach(Keymap.allCases) { k in tile(k, on: k.rawValue == keymapName) }
+                ForEach(Keymap.allCases) { k in tile(k, on: k == shortcuts.preset) }
             }
+            .selectionRing(shortcuts.preset, cornerRadius: Radius.md)
             .arrive(2)
             SettingsGroup {
                 ForEach([Keymap.Command.palette, .review, .search, .newAgent], id: \.self) { c in
-                    let caps = keymap.keys(c).caps
-                    SettingsRow(label: c.title) {
-                        HStack(spacing: Space.s4) {
-                            ForEach(Array(caps.enumerated()), id: \.offset) { _, cap in
-                                Keycap(cap).transition(.scale(scale: Scale.appear).combined(with: .opacity))
-                            }
-                        }
-                        .id(caps)
-                    }
-                    .accessibilityLabel("\(c.title): \(caps.joined(separator: " "))")
+                    let caps = shortcuts.keys(c).caps
+                    SettingsRow(label: c.title) { KeycapRow(caps) }
+                        .accessibilityLabel("\(c.title): \(caps.joined(separator: " "))")
                 }
             }
-            .animation(Motion.bouncy.animation, value: keymapName)
             .arrive(3)
         }
     }
 
     private func tile(_ k: Keymap, on: Bool) -> some View {
-        Button { keymapName = k.rawValue } label: {
+        Button { shortcuts.preset = k } label: {
             VStack(spacing: Space.s8) {
                 Group {
                     if let url = k.bundleID.flatMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }) {
@@ -489,11 +482,8 @@ private struct KeysStep: View {
             .padding(.vertical, Space.s12)
             .background(on ? Ink.paper.color.opacity(0.18) : Color.primary.opacity(0.05),
                         in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                    .strokeBorder(on ? Ink.ink.color : .clear, lineWidth: 1.5)
-            }
             .contentShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+            .selectionRingItem(k)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Keys like \(k.rawValue)")
@@ -580,21 +570,36 @@ private struct StartStep: View {
     let daemon: Daemon
 
     var body: some View {
+        let shown = Array(daemon.folders.prefix(4))
         VStack(alignment: .leading, spacing: Space.s12) {
             StepHead(title: "Pick a folder", line: "Agents work in folders. Open one to start; add more from the sidebar whenever you like.")
-            if daemon.folders.isEmpty {
-                Button("Open Folder…") { Workspace.shared.openFolder() }.buttonStyle(ProminentButtonStyle()).arrive(2)
-            } else {
-                SettingsGroup(title: "Open in Loom") {
-                    ForEach(daemon.folders.prefix(4)) { f in
-                        SettingsRow(label: f.name, detail: Daemon.tilde(f.path)) {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.ink.color)
+            ZStack(alignment: .topLeading) {
+                if shown.isEmpty {
+                    Button("Open Folder…") { Workspace.shared.openFolder() }.buttonStyle(ProminentButtonStyle())
+                        .transition(.asymmetric(
+                            insertion: .scale(scale: Scale.appear, anchor: .leading).combined(with: .opacity)
+                                .animation(Motion.bouncy.animation.delay(0.12)),  // once the list has gone
+                            removal: .opacity.animation(Motion.quick.animation)))
+                } else {
+                    VStack(alignment: .leading, spacing: Space.s12) {
+                        SettingsGroup(title: "Open in Loom") {
+                            ForEach(shown) { f in
+                                SettingsRow(label: f.name, detail: Daemon.tilde(f.path)) {
+                                    Button("Remove") { Workspace.shared.removeFolder(f) }
+                                        .buttonStyle(QuietCapsuleButtonStyle.small)
+                                        .accessibilityLabel("Remove \(f.name) from Loom")
+                                }
+                                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: -8)), removal: .opacity))
+                            }
                         }
+                        Button("Open Another Folder…") { Workspace.shared.openFolder() }.buttonStyle(QuietCapsuleButtonStyle())
                     }
+                    .transition(.opacity.animation(Motion.quick.animation))
                 }
-                .arrive(2)
-                Button("Open Another Folder…") { Workspace.shared.openFolder() }.buttonStyle(QuietCapsuleButtonStyle()).arrive(3)
             }
+            .arrive(2)
         }
+        // The whole step, so it re-centres with the list instead of jumping.
+        .animation(Motion.smooth.animation, value: shown.map(\.id))
     }
 }

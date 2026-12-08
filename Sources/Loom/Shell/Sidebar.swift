@@ -27,8 +27,7 @@ struct Sidebar: View {
                 .background(Color.primary.opacity(0.1), in: Capsule())
                 Button { workspace.openFolder() } label: { Image(systemName: "folder.badge.plus") }
                     .buttonStyle(GlyphButtonStyle())
-                    .help("Open Folder… ⌘O")
-                    .keyboardShortcut("o")
+                    .help("Open Folder… \(Shortcuts.shared.keys(.openFolder).caps.joined())")
                     .accessibilityLabel("Open Folder")
             }
             .padding(.top, 52)  // the traffic lights sit above
@@ -65,7 +64,7 @@ struct Sidebar: View {
                             .contextMenu {
                                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder.path)]) }
                                 Divider()
-                                Button("Remove Folder…") { remove(folder) }
+                                Button("Remove Folder…") { workspace.removeFolder(folder) }
                             }
                         ForEach(sessions(in: folder)) { s in
                             SessionRow(session: s, selected: s.id == workspace.selected, ns: ns) {
@@ -125,19 +124,6 @@ struct Sidebar: View {
 
     private func sessions(in folder: Folder) -> [Session] {
         daemon.sessions.filter { $0.folder == folder.id && !$0.archived }.sorted { $0.active > $1.active }
-    }
-
-    /// Takes the folder out of Loom: its sessions end and go, its files stay where they are.
-    private func remove(_ folder: Folder) {
-        let n = daemon.sessions.count { $0.folder == folder.id }
-        let a = NSAlert()
-        a.messageText = "Remove “\(folder.name)” from Loom?"
-        a.informativeText = (n == 0 ? "" : "Its \(n == 1 ? "session ends and is" : "\(n) sessions end and are") deleted. ") + "The folder and its files stay on disk."
-        a.addButton(withTitle: "Remove")
-        a.addButton(withTitle: "Cancel")
-        a.buttons.first?.hasDestructiveAction = true
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        Task { await daemon.request(.removeFolder(id: folder.id)) }
     }
 
     @ViewBuilder private func menu(for s: Session) -> some View {

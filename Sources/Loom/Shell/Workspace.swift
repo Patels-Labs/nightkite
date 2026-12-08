@@ -180,6 +180,22 @@ final class Workspace {
         }
     }
 
+    /// Takes the folder out of Loom: its sessions end and go (asked first, if it has any), its files stay where they are.
+    func removeFolder(_ folder: Folder) {
+        let daemon = Daemon.shared
+        let n = daemon.sessions.count { $0.folder == folder.id }
+        if n > 0 {
+            let a = NSAlert()
+            a.messageText = "Remove “\(folder.name)” from Loom?"
+            a.informativeText = "Its \(n == 1 ? "session ends and is" : "\(n) sessions end and are") deleted. The folder and its files stay on disk."
+            a.addButton(withTitle: "Remove")
+            a.addButton(withTitle: "Cancel")
+            a.buttons.first?.hasDestructiveAction = true
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+        }
+        Task { await daemon.request(.removeFolder(id: folder.id)) }
+    }
+
     /// The folder New Agent starts in, when something (Open Folder) chose it.
     var newAgentFolder: UInt32?
 
