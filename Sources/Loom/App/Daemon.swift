@@ -58,9 +58,9 @@ final class Daemon {
     private(set) var files: [UInt32: FolderFiles] = [:]
     @ObservationIgnored private var watched: [UInt32: Int] = [:]
 
-    struct FolderFiles: Equatable {
+    struct FolderFiles {
         var branch: String?
-        var entries: [FileEntry]
+        var tree: FileTree  // built once per listing, not per redraw
         var truncated: Bool
     }
 
@@ -197,8 +197,9 @@ final class Daemon {
         case let .folderRemoved(id):
             folders.removeAll { $0.id == id }
             files[id] = nil
+            watched[id] = nil
         case let .files(folder, branch, entries, truncated):
-            if watched[folder] != nil { files[folder] = FolderFiles(branch: branch, entries: entries, truncated: truncated) }
+            if watched[folder] != nil { files[folder] = FolderFiles(branch: branch, tree: FileTree(entries), truncated: truncated) }
         case let .sessionChanged(s):
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }
         case let .sessionRemoved(id):

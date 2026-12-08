@@ -38,7 +38,7 @@ struct FilesPanel: View {
                 .frame(height: Height.h28)
 
             if let listing {
-                let tree = FileTree(listing.entries)
+                let tree = listing.tree
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(tree.rows(expanded: expanded[folder.id] ?? []), id: \.entry.path) { row in
@@ -53,7 +53,7 @@ struct FilesPanel: View {
                 }
                 .scrollIndicators(.never)
                 .onAppear { expandChanges(tree) }
-                .onChange(of: listing.entries.count) { expandChanges(tree) }
+                .onChange(of: listing.tree.entries.count) { expandChanges(tree) }
             } else {
                 Spacer()
             }
@@ -71,9 +71,9 @@ struct FilesPanel: View {
 
     private func note(_ listing: Daemon.FolderFiles?) -> String {
         guard let listing else { return "Reading…" }
-        if listing.truncated { return "Showing the first \(listing.entries.count.formatted()) files" }
+        if listing.truncated { return "Showing the first \(listing.tree.entries.count.formatted()) files" }
         guard listing.branch != nil else { return "Not a git repository" }
-        let changed = listing.entries.count { $0.status != nil }
+        let changed = listing.tree.entries.count { $0.status != nil }
         return changed == 0 ? "No changes" : changed == 1 ? "1 file changed" : "\(changed) files changed"
     }
 

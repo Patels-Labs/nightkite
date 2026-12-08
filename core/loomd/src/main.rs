@@ -243,8 +243,9 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let mut d = daemon.borrow_mut();
             if !d.watches.contains_key(&folder) {
                 let tx = d.changed.clone();
+                let (root, ignored) = (path.clone(), files::gitignore(&path));
                 let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
-                    if e.is_ok() {
+                    if e.is_ok_and(|e| files::matters(&root, &ignored, &e.paths)) {
                         let _ = tx.send(folder);
                     }
                 })
@@ -513,7 +514,8 @@ async fn relist_changed(mut changes: mpsc::UnboundedReceiver<u32>, daemon: Share
     while let Some(first) = changes.recv().await {
         tokio::time::sleep(std::time::Duration::from_millis(150)).await;
         let mut folders = HashSet::from([first]);
-        while let Ok(f) = changes.try_recv() {
+        for _ in 0..10_000 {
+            let Ok(f) = changes.try_recv() else { break };
             folders.insert(f);
         }
         for folder in folders {
@@ -522,8 +524,11 @@ async fn relist_changed(mut changes: mpsc::UnboundedReceiver<u32>, daemon: Share
             let frame = reply(None, DaemonMsg::Files { folder, branch: l.branch, files: l.files, truncated: l.truncated });
             let outs: Vec<Out> = daemon.borrow().watches.get(&folder).map(|w| w.conns.values().cloned().collect()).unwrap_or_default();
             for out in outs {
-                // A watcher that can't keep up gets the next listing instead.
-                let _ = out.try_send(frame.clone());
+                // Queued behind the connection's screens; never dropped, or the panel would stay stale.
+                let frame = frame.clone();
+                tokio::task::spawn_local(async move {
+                    let _ = out.send(frame).await;
+                });
             }
         }
     }
