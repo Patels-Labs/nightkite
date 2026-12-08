@@ -4,6 +4,8 @@ import SwiftUI
 @main
 struct LoomApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+    @AppStorage(Keymap.key) private var keymapName = Keymap.loom.rawValue
+    private var keymap: Keymap { Keymap(rawValue: keymapName) ?? .loom }
     init() { SelfTest.runIfRequested() }
 
     var body: some Scene {
@@ -19,13 +21,13 @@ struct LoomApp: App {
         .commands {
             CommandMenu("Agents") {
                 Button("Next Agent That Needs You") { Workspace.inMain { Workspace.shared.nextNeedingYou(in: Daemon.shared.sessions) } }
-                    .keyboardShortcut("j")
+                    .keyboardShortcut(.nextNeedingYou, in: keymap)
                 Button("Command Palette…") { Workspace.inMain { Workspace.shared.paletteShown.toggle() } }
-                    .keyboardShortcut("k")
+                    .keyboardShortcut(.palette, in: keymap)
                 Button("Search All Sessions") { Workspace.inMain { Workspace.shared.open(Workspace.search) } }
-                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                    .keyboardShortcut(.search, in: keymap)
                 Button("Review Changes") { Workspace.inMain { Workspace.shared.open(Workspace.review) } }
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .keyboardShortcut(.review, in: keymap)
                 Divider()
                 Button("All Agents in the Folder") { Workspace.inMain { Workspace.shared.selectTab(1) } }.keyboardShortcut("1")
                 ForEach(2...9, id: \.self) { n in
@@ -47,7 +49,7 @@ struct LoomApp: App {
                         if Daemon.shared.folders.isEmpty { Workspace.shared.openFolder() } else { Workspace.shared.newAgentShown.toggle() }
                     }
                 }
-                .keyboardShortcut("n")
+                .keyboardShortcut(.newAgent, in: keymap)
             }
             // ⌘W closes the tab in front, not the window (closing the window quits).
             CommandGroup(replacing: .saveItem) {
@@ -55,7 +57,7 @@ struct LoomApp: App {
                     guard NSApp.keyWindow?.identifier?.rawValue.hasPrefix("main") == true else { NSApp.keyWindow?.performClose(nil); return }
                     if let s = Workspace.shared.selected, s != Workspace.overview, !Welcome.shared.shown { Workspace.shared.close(s) }
                 }
-                .keyboardShortcut("w")
+                .keyboardShortcut(.closeTab, in: keymap)
             }
         }
     }

@@ -337,23 +337,42 @@ struct AgentsPage: View {
 // MARK: - Shortcuts
 
 private struct ShortcutsPage: View {
+    @AppStorage(Keymap.key) private var keymapName = Keymap.loom.rawValue
+
     var body: some View {
+        let keymap = Keymap(rawValue: keymapName) ?? .loom
+        SettingsGroup(foot: "A preset moves the commands another editor has its own keys for (quick open, source control) onto those keys. The rest are Loom’s own.") {
+            SettingsRow(label: "Keys like") {
+                Picker("Keys like", selection: $keymapName) {
+                    ForEach(Keymap.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                }
+                .labelsHidden().controlSize(.small).fixedSize()
+            }
+        }
         SettingsGroup(title: "Agents") {
-            keys("New agent", "⌘", "N")
-            keys("Next agent that needs you", "⌘", "J")
-            keys("Command palette", "⌘", "K")
-            keys("Search all sessions", "⇧", "⌘", "F")
-            keys("Review changes", "⇧", "⌘", "R")
+            command(.newAgent, keymap)
+            command(.nextNeedingYou, keymap)
+            command(.palette, keymap)
+            command(.search, keymap)
+            command(.review, keymap)
             keys("All agents in the folder", "⌘", "1")
             keys("Tabs", "⌘", "2–9")
             keys("Send a message", "↩")
             keys("Allow what an agent asks, or start one", "⌘", "↩")
         }
         SettingsGroup(title: "Window") {
-            keys("Close tab", "⌘", "W")
-            keys("Open folder", "⌘", "O")
+            command(.closeTab, keymap)
+            command(.openFolder, keymap)
             keys("Settings", "⌘", ",")
         }
+    }
+
+    private func command(_ c: Keymap.Command, _ keymap: Keymap) -> some View {
+        let caps = keymap.keys(c).caps
+        return SettingsRow(label: c.title) {
+            HStack(spacing: Space.s4) { ForEach(caps, id: \.self) { Keycap($0) } }
+        }
+        .accessibilityLabel("\(c.title): \(caps.joined(separator: " "))")
     }
 
     private func keys(_ label: String, _ caps: String...) -> some View {
