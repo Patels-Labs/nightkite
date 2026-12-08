@@ -91,7 +91,6 @@ private struct Tile: View {
         .animation(Motion.smooth.animation, value: session.state)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(session.title), \(session.summary)")
-        .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Open", open)
     }
 }

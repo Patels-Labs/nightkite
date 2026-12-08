@@ -256,13 +256,13 @@ final class Daemon {
         }
     }
 
-    /// The daemon went away. Terminals may still be alive in a restarted daemon, so views reattach rather than close.
     /// A glance is kept only while a session still runs that terminal (the overview never attaches, so it misses `exited`).
     private func prunePeeks() {
         let live = Set(sessions.compactMap(\.terminal))
         peeks = peeks.filter { live.contains($0.key) }
     }
 
+    /// The daemon went away. Terminals may still be alive in a restarted daemon, so views reattach rather than close.
     private func closed() {
         peeks = [:]
         conn = nil
