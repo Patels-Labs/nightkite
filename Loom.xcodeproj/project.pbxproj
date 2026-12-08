@@ -10,6 +10,7 @@
 		03F5AA3F44277B035954E3FD /* Shuttle in Frameworks */ = {isa = PBXBuildFile; productRef = DDCC8F3FFBFD389C1861BCFF /* Shuttle */; };
 		04F2D914794210C3335618AB /* LoomPreview.icon in Resources */ = {isa = PBXBuildFile; fileRef = 316DDDB1619EA07D0F0F6CD2 /* LoomPreview.icon */; };
 		1E0B96E563590F9EB3DBE7A3 /* LoomDev.icon in Resources */ = {isa = PBXBuildFile; fileRef = 28DF6A85D3AF68A8A9FE57E5 /* LoomDev.icon */; };
+		5C000C0DACB750E7BBA689E8 /* LoomKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0BF8AE07AB992260647EB602 /* LoomKit */; };
 		696D04E0B08E9A0654FB7DFC /* Loom.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8D64C407232F3B69518D3AE8 /* Loom.icon */; };
 /* End PBXBuildFile section */
 
@@ -17,6 +18,7 @@
 		28DF6A85D3AF68A8A9FE57E5 /* LoomDev.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = LoomDev.icon; sourceTree = "<group>"; };
 		316DDDB1619EA07D0F0F6CD2 /* LoomPreview.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = LoomPreview.icon; sourceTree = "<group>"; };
 		8D64C407232F3B69518D3AE8 /* Loom.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Loom.icon; sourceTree = "<group>"; };
+		CD443DBAD9200BE0F7A94E7A /* LoomKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LoomKit; path = Packages/LoomKit; sourceTree = SOURCE_ROOT; };
 		CFB0FB42BDCFD78AC68A01BF /* Loom.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Loom.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E50F42D131A19DB70DC4E009 /* Shuttle */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Shuttle; path = Packages/Shuttle; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
@@ -24,11 +26,6 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		E0A6E161DAFBE37064D702A2 /* Loom */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			explicitFileTypes = {
-			};
-			explicitFolders = (
-			);
-			name = Loom;
 			path = Loom;
 			sourceTree = "<group>";
 		};
@@ -40,6 +37,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				03F5AA3F44277B035954E3FD /* Shuttle in Frameworks */,
+				5C000C0DACB750E7BBA689E8 /* LoomKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -49,6 +47,7 @@
 		1B2B68E2C82064F34C4B784C /* Packages */ = {
 			isa = PBXGroup;
 			children = (
+				CD443DBAD9200BE0F7A94E7A /* LoomKit */,
 				E50F42D131A19DB70DC4E009 /* Shuttle */,
 			);
 			path = Packages;
@@ -112,6 +111,7 @@
 			name = Loom;
 			packageProductDependencies = (
 				DDCC8F3FFBFD389C1861BCFF /* Shuttle */,
+				0BF8AE07AB992260647EB602 /* LoomKit */,
 			);
 			productName = Loom;
 			productReference = CFB0FB42BDCFD78AC68A01BF /* Loom.app */;
@@ -141,6 +141,7 @@
 			mainGroup = B380268C9C7FBB9A4D2886D6;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				7498584FE4BD95C788180146 /* XCLocalSwiftPackageReference "Packages/LoomKit" */,
 				6AEC8002A77BE2E1C0AA289B /* XCLocalSwiftPackageReference "Packages/Shuttle" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -398,9 +399,17 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/Shuttle;
 		};
+		7498584FE4BD95C788180146 /* XCLocalSwiftPackageReference "Packages/LoomKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/LoomKit;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		0BF8AE07AB992260647EB602 /* LoomKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LoomKit;
+		};
 		DDCC8F3FFBFD389C1861BCFF /* Shuttle */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Shuttle;

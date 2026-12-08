@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 3
+    public static let protocolVersion: UInt32 = 4
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -80,7 +80,7 @@ public enum ClientMsg: Sendable, Equatable {
     case subscribe
     case addFolder(path: String)
     case removeFolder(id: UInt32)
-    case newSession(folder: UInt32, agent: Agent, title: String? = nil, cols: UInt16, rows: UInt16)
+    case newSession(folder: UInt32, agent: Agent, title: String? = nil, prompt: String? = nil, cols: UInt16, rows: UInt16)
     case resumeSession(id: String, cols: UInt16, rows: UInt16)
     case updateSession(id: String, title: String? = nil, archived: Bool? = nil)
     case endSession(id: String)
@@ -99,8 +99,8 @@ public enum ClientMsg: Sendable, Equatable {
         case .subscribe: ["type": "subscribe"]
         case let .addFolder(path): ["type": "addFolder", "path": path]
         case let .removeFolder(id): ["type": "removeFolder", "id": id]
-        case let .newSession(folder, agent, title, cols, rows):
-            ["type": "newSession", "folder": folder, "agent": agent.rawValue, "title": title as Any? ?? null, "cols": cols, "rows": rows]
+        case let .newSession(folder, agent, title, prompt, cols, rows):
+            ["type": "newSession", "folder": folder, "agent": agent.rawValue, "title": title as Any? ?? null, "prompt": prompt as Any? ?? null, "cols": cols, "rows": rows]
         case let .resumeSession(id, cols, rows): ["type": "resumeSession", "id": id, "cols": cols, "rows": rows]
         case let .updateSession(id, title, archived):
             ["type": "updateSession", "id": id, "title": title as Any? ?? null, "archived": archived as Any? ?? null]
