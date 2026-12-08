@@ -207,7 +207,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\nI=\"$DEVELOPER_DIR/../Applications/Icon Composer.app/Contents/Executables/ictool\"\nO=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/IconPreviews\"\nmkdir -p \"$O\"\nfor n in Loom LoomPreview LoomDev; do\n  for r in Default Dark; do\n    \"$I\" \"$PROJECT_DIR/Resources/$n.icon\" --export-image --output-file \"$O/$n-$r.png\" --platform macOS --rendition $r --width 256 --height 256 --scale 2 > /dev/null\n  done\ndone\n";
+			shellScript = "set -e\nI=\"$DEVELOPER_DIR/../Applications/Icon Composer.app/Contents/Executables/ictool\"\nO=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/IconPreviews\"\nrm -rf \"$O\"; mkdir -p \"$O\"   # nothing left from an older build ships\nfor n in Loom LoomPreview LoomDev; do\n  \"$I\" \"$PROJECT_DIR/Resources/$n.icon\" --export-image --output-file \"$O/$n.png\" --platform macOS --rendition Default --width 256 --height 256 --scale 2 > /dev/null\ndone\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

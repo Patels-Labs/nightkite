@@ -251,7 +251,7 @@ struct Palette {
             }
             fg = rgb(.labelColor.withAlphaComponent(1))
             bg = rgb(Surface.contentNS)  // the terminal sits on surface.content
-            cursor = rgb(.controlAccentColor)  // ink
+            cursor = rgb(Ink.ink.nsColor())
             let hues: [NSColor] = [.systemRed, .systemGreen, .systemYellow, .systemBlue, .systemPurple, .systemCyan]
             let normal = [NSColor(white: 0.11, alpha: 1)] + hues + [NSColor(white: 0.78, alpha: 1)]
             let bright = [NSColor(white: 0.56, alpha: 1)] + hues.map { $0.blended(withFraction: 0.25, of: .white)! } + [.white]

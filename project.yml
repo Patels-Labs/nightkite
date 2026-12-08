@@ -36,19 +36,17 @@ targets:
       - package: Shuttle
       - package: LoomKit
     preBuildScripts:
-      # Each icon in both appearances, for Settings' icon picker and the Dock (the compiled catalog's flat image
-      # is light only). ictool comes with Xcode's Icon Composer.
+      # Each icon as a picture, for the icon picker and the Dock: drawn once from the .icon, so switching never
+      # waits on the catalog. ictool comes with Xcode's Icon Composer.
       - name: Render icon previews
-        basedOnDependencyAnalysis: false   # every build (six ictool runs, ~2 s), so an edited .icon always shows
+        basedOnDependencyAnalysis: false   # every build (three ictool runs, ~1 s), so an edited .icon always shows
         script: |
           set -e
           I="$DEVELOPER_DIR/../Applications/Icon Composer.app/Contents/Executables/ictool"
           O="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/IconPreviews"
-          mkdir -p "$O"
+          rm -rf "$O"; mkdir -p "$O"   # nothing left from an older build ships
           for n in Loom LoomPreview LoomDev; do
-            for r in Default Dark; do
-              "$I" "$PROJECT_DIR/Resources/$n.icon" --export-image --output-file "$O/$n-$r.png" --platform macOS --rendition $r --width 256 --height 256 --scale 2 > /dev/null
-            done
+            "$I" "$PROJECT_DIR/Resources/$n.icon" --export-image --output-file "$O/$n.png" --platform macOS --rendition Default --width 256 --height 256 --scale 2 > /dev/null
           done
     postCompileScripts:
       # The daemon ships inside the app. cargo is incremental, so this is ~free when Rust hasn't changed.
