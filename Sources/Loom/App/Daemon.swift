@@ -87,6 +87,34 @@ final class Daemon {
         conn?.send(.search(query: key.query, archived: key.archived))
     }
 
+    /// A file in a folder, whose diff Review shows.
+    struct DiffKey: Equatable {
+        var folder: UInt32
+        var path: String
+    }
+
+    /// The diff Review shows, for `key`; asked for again whenever that folder's files change.
+    private(set) var shownDiff: (key: DiffKey, lines: [String], truncated: Bool)?
+    @ObservationIgnored private var diffing: DiffKey?
+    /// One request at a time, so answers can't arrive out of order; a change meanwhile asks again after it.
+    @ObservationIgnored private var diffAsked = false
+    @ObservationIgnored private var diffAgain = false
+
+    /// Shows `key`'s diff in `shownDiff` and keeps it current; nil stops.
+    func showDiff(_ key: DiffKey?) {
+        guard key != diffing else { return }
+        diffing = key
+        shownDiff = nil
+        askDiff()
+    }
+
+    private func askDiff() {
+        guard let d = diffing else { return }
+        if diffAsked { diffAgain = true; return }
+        diffAsked = true
+        conn?.send(.diff(folder: d.folder, path: d.path))
+    }
+
     struct FolderFiles {
         var branch: String?
         var tree: FileTree  // built once per listing, not per redraw
@@ -185,6 +213,9 @@ final class Daemon {
                 conn = c
                 connected = true
                 pid = c.daemonPID
+                diffAsked = false  // a request on the old connection won't be answered
+                diffAgain = false
+                if diffing != nil { Task { askDiff() } }
                 connection += 1
                 let screens = screens
                 c.start(onFrame: { f in
@@ -248,6 +279,13 @@ final class Daemon {
             watched[id] = nil
         case let .files(folder, branch, entries, truncated):
             if watched[folder] != nil { files[folder] = FolderFiles(branch: branch, tree: FileTree(entries), truncated: truncated) }
+            if diffing?.folder == folder { askDiff() }
+        case let .diffed(folder, path, lines, truncated):
+            let key = DiffKey(folder: folder, path: path)
+            diffAsked = false
+            if key == diffing { shownDiff = (key, lines, truncated) }
+            // A newer change, or the file chosen since: ask (again) now that nothing is in flight.
+            if diffAgain || (diffing != nil && key != diffing) { diffAgain = false; askDiff() }
         case let .sessionChanged(s):
             let old = sessions.first { $0.id == s.id }?.state
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }

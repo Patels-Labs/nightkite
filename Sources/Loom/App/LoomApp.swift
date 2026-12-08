@@ -24,6 +24,8 @@ struct LoomApp: App {
                     .keyboardShortcut("k")
                 Button("Search All Sessions") { Workspace.inMain { Workspace.shared.open(Workspace.search) } }
                     .keyboardShortcut("f", modifiers: [.command, .shift])
+                Button("Review Changes") { Workspace.inMain { Workspace.shared.open(Workspace.review) } }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
                 Divider()
                 Button("All Agents in the Folder") { Workspace.inMain { Workspace.shared.selectTab(1) } }.keyboardShortcut("1")
                 ForEach(2...9, id: \.self) { n in

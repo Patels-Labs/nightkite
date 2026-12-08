@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 10; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 11; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -151,6 +151,8 @@ pub enum ClientMsg {
     /// Replies `Files` now, then sends `Files` again whenever the folder changes on disk, until `UnwatchFiles`.
     WatchFiles { folder: u32 },
     UnwatchFiles { folder: u32 },
+    /// What changed in a file since the last commit, as `git diff` shows it. Replies `Diffed`.
+    Diff { folder: u32, path: String },
     /// An agent's hook event (Claude Code's JSON, as its hook received it), from `loomd hook`. Replies `Done`.
     Hook { session: String, event: serde_json::Value },
     /// Follow a chat session's conversation: `Chat` with every item now (`reset`), then as items change.
@@ -188,6 +190,9 @@ pub enum DaemonMsg {
         /// The folder has more than the list holds.
         truncated: bool,
     },
+    /// A file's changes: unified-diff lines from the first hunk header on (`@@ …`, then ` `, `+`, `-` lines), or
+    /// one line saying why there's nothing to show (binary). `truncated`: there was more.
+    Diffed { folder: u32, path: String, lines: Vec<String>, truncated: bool },
     /// A chat's items: all of them when `reset` (possibly over several messages, the first with `reset`),
     /// else the ones that changed or are new. Items are ordered by `id`.
     Chat { session: String, items: Vec<ChatItem>, reset: bool },
@@ -280,6 +285,9 @@ pub struct FileEntry {
     pub dir: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
+    /// The sessions whose agent edited it since it was last committed, first to last. Empty: changed outside an agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by: Vec<String>,
 }
 
 /// What runs in a session.

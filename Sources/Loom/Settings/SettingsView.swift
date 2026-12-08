@@ -414,6 +414,7 @@ private struct ShortcutsPage: View {
             keys("Next agent that needs you", "⌘", "J")
             keys("Command palette", "⌘", "K")
             keys("Search all sessions", "⇧", "⌘", "F")
+            keys("Review changes", "⇧", "⌘", "R")
             keys("All agents in the folder", "⌘", "1")
             keys("Tabs", "⌘", "2–9")
             keys("Send, or allow what an agent asks", "⌘", "↩")

@@ -11,7 +11,9 @@ final class Workspace {
     /// Tabs that aren't sessions: every session that mentions `query`, and the archive. They sit in `tabs` like sessions.
     static let search = "search"
     static let archive = "archive"
-    static let views: Set<String> = [overview, search, archive]
+    /// The folder's changes, by the agent that made them.
+    static let review = "review"
+    static let views: Set<String> = [overview, search, archive, review]
 
     private(set) var tabs: [String] = []
     var selected: String? { didSet { save() } }
@@ -32,6 +34,8 @@ final class Workspace {
     }
     /// The folder the overview shows: that of the last session in front.
     var folder: UInt32? { didSet { if folder != oldValue { save() } } }
+    /// Review's notes on changed lines, not yet sent to the agent that changed them.
+    var notes: [ReviewNote] = []
     /// What you've typed to each chat and not sent yet, so it survives switching sessions and views.
     var drafts: [String: String] = [:]
     /// What the sidebar's search field holds; the search tab looks for it.
