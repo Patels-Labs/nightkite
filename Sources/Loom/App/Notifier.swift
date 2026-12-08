@@ -13,6 +13,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// A session's state changed from `old`.
     func changed(_ s: Session, from old: SessionState?) {
+        if old == .needsYou, s.state != .needsYou {
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [s.id])  // answered
+        }
         guard s.state == .needsYou, old != .needsYou, !(NSApp.isActive && Workspace.shared.selected == s.id) else { return }
         let content = UNMutableNotificationContent()
         content.title = s.title

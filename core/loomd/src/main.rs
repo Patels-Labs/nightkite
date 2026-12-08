@@ -69,8 +69,16 @@ fn main() -> ExitCode {
     }
     // Started from inside a Claude Code session (a terminal in one, say), we'd hand its markers to every agent,
     // and Claude would think it's a child session: no transcript, so no resume.
+    const KEEP: [&str; 9] = [
+        "USE_BEDROCK", "USE_VERTEX", "USE_FOUNDRY", "SKIP_BEDROCK_AUTH", "SKIP_VERTEX_AUTH", "OAUTH_TOKEN", "MAX_OUTPUT_TOKENS",
+        "DISABLE_NONESSENTIAL_TRAFFIC", "API_KEY_HELPER_TTL_MS",
+    ]; // the user's own configuration
     for (k, _) in std::env::vars_os() {
-        if k.to_string_lossy().starts_with("CLAUDE_CODE_") || k == "CLAUDECODE" {
+        let k = k.to_string_lossy().into_owned();
+        let host = k.strip_prefix("CLAUDE_CODE_").is_some_and(|rest| !KEEP.contains(&rest))
+            || k.starts_with("CLAUDE_AGENT_SDK_")
+            || matches!(k.as_str(), "CLAUDECODE" | "CLAUDE_PID" | "CLAUDE_EFFORT");
+        if host {
             unsafe { std::env::remove_var(&k) }; // single-threaded here, before the runtime starts
         }
     }
@@ -252,8 +260,11 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         ClientMsg::Hook { session, event } => {
             if let Some((state, detail)) = hooks::state(&event) {
                 let changed = daemon.borrow_mut().store.update(&session, |s| {
-                    // Only a running session moves; a late hook can't revive an ended one.
-                    if s.terminal.is_some() {
+                    // Only a running session moves; a late hook can't revive an ended one. While it waits on you, a
+                    // parallel tool starting doesn't hide the question; finishing, stopping or a new prompt do.
+                    // ponytail: a late permission Notification after the answer can leave it waiting until the next event.
+                    let starts_tool = event.get("hook_event_name").and_then(|e| e.as_str()) == Some("PreToolUse");
+                    if s.terminal.is_some() && !(s.state == SessionState::NeedsYou && starts_tool) {
                         s.state = state;
                         s.detail = detail;
                     }
@@ -351,8 +362,12 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                     if let Some(a) = archived {
                         s.archived = a;
                     }
-                })
-                .ok_or(format!("no session {id}"))?;
+                });
+            let Some(session) = session else {
+                // Nothing changed: answer with it as it is.
+                let s = daemon.borrow().store.session(&id).cloned();
+                return s.map(|session| DaemonMsg::SessionChanged { session }).ok_or(format!("no session {id}"));
+            };
             broadcast(daemon, DaemonMsg::SessionChanged { session: session.clone() });
             Ok(DaemonMsg::SessionChanged { session })
         }
@@ -458,6 +473,23 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         })
         .ok_or("session vanished")?;
     broadcast(daemon, DaemonMsg::SessionChanged { session: session.clone() });
+    if session.state == SessionState::Starting {
+        // No hook yet after a while: Claude is asking something in the terminal (trusting the folder, signing in)
+        // or hooks are off. Either way it's waiting on you.
+        let (d, id, t) = (daemon.clone(), session.id.clone(), session.terminal);
+        tokio::task::spawn_local(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            let changed = d.borrow_mut().store.update(&id, |s| {
+                if s.state == SessionState::Starting && s.terminal == t {
+                    s.state = SessionState::NeedsYou;
+                    s.detail = "Waiting in the terminal".into();
+                }
+            });
+            if let Some(session) = changed {
+                broadcast(&d, DaemonMsg::SessionChanged { session });
+            }
+        });
+    }
     let t = started.map_err(|e| format!("could not start {}: {e}", session.title))?;
     attach(daemon, t, conn, out, attached);
     Ok(DaemonMsg::SessionChanged { session })

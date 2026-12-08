@@ -12,7 +12,9 @@ use loom_proto::{ClientMsg, Request, SessionState, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 
 /// The events Loom listens to.
-const EVENTS: [&str; 7] = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "PermissionRequest", "Stop"];
+const EVENTS: [&str; 9] = [
+    "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied", "Notification", "PermissionRequest", "Stop",
+];
 
 /// Settings JSON for one Claude session: every event runs `<loomd> hook`.
 pub fn settings(loomd: &Path) -> String {
@@ -33,8 +35,12 @@ fn forward() -> Option<()> {
     let socket = std::env::var("LOOM_SOCKET").ok()?;
     let session = std::env::var("LOOM_SESSION").ok()?;
     let mut input = String::new();
-    std::io::stdin().take(1 << 20).read_to_string(&mut input).ok()?;
-    let event: Value = serde_json::from_str(&input).ok()?;
+    std::io::stdin().take(64 << 20).read_to_string(&mut input).ok()?;
+    let mut event: Value = serde_json::from_str(&input).ok()?;
+    // The daemon needs what happened, not the tool's output (which can be megabytes).
+    if let Some(o) = event.as_object_mut() {
+        o.remove("tool_response");
+    }
     let mut s = UnixStream::connect(socket).ok()?;
     s.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
@@ -61,18 +67,28 @@ pub fn state(event: &Value) -> Option<(SessionState, String)> {
     let s = |k: &str| event.get(k).and_then(Value::as_str).unwrap_or("");
     match s("hook_event_name") {
         "SessionStart" | "Stop" => Some((SessionState::Idle, String::new())),
-        "UserPromptSubmit" | "PostToolUse" => Some((SessionState::Working, "Thinking".into())),
+        "UserPromptSubmit" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => Some((SessionState::Working, "Thinking".into())),
         "PreToolUse" => Some((SessionState::Working, doing(s("tool_name"), event.get("tool_input")))),
-        "PermissionRequest" => Some((SessionState::NeedsYou, format!("Wants to {}", doing(s("tool_name"), event.get("tool_input")).to_lowercase()))),
-        // Claude also notifies when it has been idle a while; that's not a question.
-        "Notification" if s("notification_type") == "idle_prompt" => None,
-        "Notification" => Some((SessionState::NeedsYou, s("message").to_string())),
+        "PermissionRequest" => Some((SessionState::NeedsYou, asks(s("tool_name"), event.get("tool_input")))),
+        // Only questions need you; idle reminders, sign-in notices and the like don't.
+        "Notification" if matches!(s("notification_type"), "permission_prompt" | "elicitation_dialog") => Some((SessionState::NeedsYou, s("message").to_string())),
         _ => None,
     }
 }
 
+/// What a permission prompt asks, with the command or file as written (never re-cased).
+pub fn asks(tool: &str, input: Option<&Value>) -> String {
+    let arg = |k: &str| input.and_then(|i| i.get(k)).and_then(Value::as_str).unwrap_or("");
+    match tool {
+        "Bash" => format!("Wants to run {}", arg("command").lines().next().unwrap_or("").trim()),
+        "Edit" | "MultiEdit" => format!("Wants to edit {}", arg("file_path")),
+        "Write" => format!("Wants to write {}", arg("file_path")),
+        t => format!("Wants to use {t}"),
+    }
+}
+
 /// "Running cargo test", "Editing main.rs": a tool call in a few words.
-fn doing(tool: &str, input: Option<&Value>) -> String {
+pub fn doing(tool: &str, input: Option<&Value>) -> String {
     let arg = |k: &str| input.and_then(|i| i.get(k)).and_then(Value::as_str).unwrap_or("");
     let file = |k: &str| Path::new(arg(k)).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let short = |t: &str| {
@@ -109,6 +125,12 @@ mod tests {
             Some((SessionState::NeedsYou, "Claude needs your permission to use Bash".into()))
         );
         assert_eq!(st(json!({"hook_event_name": "Notification", "notification_type": "idle_prompt", "message": "waiting"})), None);
+        assert_eq!(st(json!({"hook_event_name": "Notification", "message": "untyped"})), None);
+        assert_eq!(
+            st(json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "rm -rf ~/Docs"}})),
+            Some((SessionState::NeedsYou, "Wants to run rm -rf ~/Docs".into()))
+        );
+        assert_eq!(st(json!({"hook_event_name": "PostToolUseFailure"})).unwrap().0, SessionState::Working);
         assert_eq!(st(json!({"hook_event_name": "Stop"})), Some((SessionState::Idle, String::new())));
         assert_eq!(st(json!({"hook_event_name": "SubagentStop"})), None);
     }
