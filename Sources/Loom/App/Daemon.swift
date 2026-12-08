@@ -42,6 +42,12 @@ final class Daemon {
         .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
         ?? FileManager.default.homeDirectoryForCurrentUser
 
+    /// A path with Loom's home (above) as `~`.
+    nonisolated static func tilde(_ path: String) -> String {
+        let h = home.path
+        return path == h ? "~" : path.hasPrefix(h + "/") ? "~" + path.dropFirst(h.count) : path
+    }
+
     /// Where this build's daemon lives. Debug and the bench get their own, so they never touch your real sessions.
     nonisolated static let socket: String = {
         let support = home.appending(path: "Library/Application Support/Loom")

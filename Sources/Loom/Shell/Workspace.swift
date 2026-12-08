@@ -162,7 +162,7 @@ final class Workspace {
         save()
     }
 
-    /// Asks for a folder, opens it, then offers to start an agent in it.
+    /// Asks for a folder, opens it, then offers to start an agent in it (once the welcome has gone).
     func openFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -171,8 +171,9 @@ final class Workspace {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
             if case let .folderChanged(f) = await Daemon.shared.request(.addFolder(path: url.path)) {
-                newAgentFolder = f.id
                 folder = f.id
+                guard !Welcome.shared.shown else { return }  // the welcome lists it; agents can wait for the app
+                newAgentFolder = f.id
                 try? await Task.sleep(for: .milliseconds(100))  // the toolbar (the popover's anchor) appears with the first folder
                 newAgentShown = true
             }

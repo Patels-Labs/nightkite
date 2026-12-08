@@ -63,9 +63,8 @@ import SwiftUI
     }
 
     /// Looks once, off the main thread. What's listed is each editor's newest six, a folder only under the first
-    /// editor that has it; the newest three listed are picked, leaving out folders macOS would ask about
-    /// (Desktop, Documents, Downloads, cloud drives, other volumes) and ones already open.
-    func look(open: [String]) {
+    /// editor that has it. Nothing is picked for you: what comes into Loom is yours to choose.
+    func look() {
         guard sources == nil, !looking else { return }
         looking = true
         Task {
@@ -77,14 +76,6 @@ import SwiftUI
                 return shown.isEmpty ? nil : EditorProjects(id: s.id, bundleID: s.bundleID, folders: Array(shown))
             }
             looking = false
-            // Keys like the editor you came from, when there's just one kind, unless you've already chosen.
-            let kinds = Set(found.compactMap { Keymap(editor: $0.id) })
-            if UserDefaults.standard.string(forKey: Keymap.key) == nil, kinds.count == 1, let km = kinds.first {
-                UserDefaults.standard.set(km.rawValue, forKey: Keymap.key)
-            }
-            if picked.isEmpty {
-                picked = Array((sources ?? []).flatMap(\.folders).filter { !Importers.asks($0) && !open.contains($0) }.prefix(3))
-            }
         }
     }
     private var looking = false
@@ -412,7 +403,7 @@ private struct BringStep: View {
                 .arrive(2)
             }
         }
-        .onAppear { welcome.look(open: daemon.folders.map(\.path)) }
+        .onAppear { welcome.look() }
     }
 
     private func group(_ source: EditorProjects, _ folders: [String]) -> some View {
@@ -427,7 +418,7 @@ private struct BringStep: View {
             VStack(spacing: 0) {
                 ForEach(folders, id: \.self) { path in
                     let open = daemon.folders.contains { $0.path == path }
-                    SettingsRow(label: (path as NSString).lastPathComponent, detail: (path as NSString).abbreviatingWithTildeInPath) {
+                    SettingsRow(label: (path as NSString).lastPathComponent, detail: Daemon.tilde(path)) {
                         if open {
                             Text("Open").foregroundStyle(.secondary)
                         } else {
@@ -449,14 +440,15 @@ private struct BringStep: View {
 
 /// A preset as a tile per editor; under it, the commands that preset puts on other keys, the keycaps dropping in.
 private struct KeysStep: View {
-    @AppStorage(Keymap.key) private var keymapName = Keymap.loom.rawValue
+    /// Unset until you choose: no tile is picked for you, and the keys shown are Loom's own.
+    @AppStorage(Keymap.key) private var keymapName: String?
 
     var body: some View {
-        let keymap = Keymap(rawValue: keymapName) ?? .loom
+        let keymap = keymapName.flatMap(Keymap.init(rawValue:)) ?? .loom
         VStack(alignment: .leading, spacing: Space.s12) {
             StepHead(title: "Keys you know", line: "Coming from another editor? Loom can use its keys for the commands they share. Change it any time in Settings ▸ Shortcuts.")
             HStack(spacing: Space.s8) {
-                ForEach(Keymap.allCases) { k in tile(k, on: k == keymap) }
+                ForEach(Keymap.allCases) { k in tile(k, on: k.rawValue == keymapName) }
             }
             .arrive(2)
             SettingsGroup {
@@ -595,7 +587,7 @@ private struct StartStep: View {
             } else {
                 SettingsGroup(title: "Open in Loom") {
                     ForEach(daemon.folders.prefix(4)) { f in
-                        SettingsRow(label: f.name, detail: (f.path as NSString).abbreviatingWithTildeInPath) {
+                        SettingsRow(label: f.name, detail: Daemon.tilde(f.path)) {
                             Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.ink.color)
                         }
                     }
