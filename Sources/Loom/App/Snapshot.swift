@@ -8,6 +8,8 @@ enum Snapshot {
     static var path: String? { argument("--snapshot") }
     /// `--snapshot-settings General|Agents|Shortcuts|About[/Acknowledgements|/Made for Loom]`: snapshot Settings instead.
     static var settings: String? { argument("--snapshot-settings") }
+    /// `--snapshot-palette <query>`: with the command palette open on that query.
+    static var palette: String? { argument("--snapshot-palette") }
 
     @MainActor static func runIfRequested() {
         guard let path else { return }

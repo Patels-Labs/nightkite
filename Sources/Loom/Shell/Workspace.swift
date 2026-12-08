@@ -16,6 +16,9 @@ final class Workspace {
     private(set) var tabs: [String] = []
     var selected: String? { didSet { save() } }
     var newAgentShown = false
+    /// What New Agent's prompt starts with, when something (the palette) chose it.
+    var newAgentPrompt: String?
+    var paletteShown = false
     /// The folder the overview shows: that of the last session in front.
     var folder: UInt32? { didSet { if folder != oldValue { save() } } }
     /// What you've typed to each chat and not sent yet, so it survives switching sessions and views.
@@ -49,6 +52,11 @@ final class Workspace {
         tabs.remove(at: i)
         if selected == id { selected = tabs.isEmpty ? Self.overview : tabs[min(i, tabs.count - 1)] }
         save()
+    }
+
+    /// ⌘1 is the overview, ⌘2… the tabs after it.
+    func selectTab(_ n: Int) {
+        if n == 1 { selected = Self.overview } else if tabs.indices.contains(n - 2) { selected = tabs[n - 2] }
     }
 
     /// ⌘J: the next session that needs you, oldest question first, cycling past the one in front.
