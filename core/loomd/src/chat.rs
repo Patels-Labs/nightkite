@@ -1,0 +1,397 @@
+//! Chat sessions: Claude Code in print mode, speaking JSON lines on its stdin and stdout
+//! (`--input-format stream-json --output-format stream-json`). Its events become a short list of items the daemon
+//! keeps, so a client that attaches mid-turn sees the turn so far and any question still waiting.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+use loom_proto::{ChatItem, ChatKind, DaemonMsg, Reply, SessionState};
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+
+use crate::hooks;
+use crate::terminal::Out;
+
+/// Caps that keep any one item well inside a frame.
+const MAX_TEXT: usize = 200_000;
+const MAX_LINE: usize = 300;
+const MAX_DIFF_LINES: usize = 40;
+
+/// A chat's conversation and who's following it. Outlives its process (not the daemon), so switching views or
+/// resuming keeps what was said.
+#[derive(Default)]
+pub struct Chat {
+    pub items: Vec<ChatItem>,
+    next: u32,
+    /// Each follower's frames go through its own queue, so they arrive in order and none is dropped.
+    conns: HashMap<u64, mpsc::UnboundedSender<Vec<u8>>>,
+    /// Items changed since the last flush.
+    changed: BTreeSet<u32>,
+    pub flush_pending: bool,
+    /// The text block streaming in now.
+    streaming: Option<u32>,
+    /// Claude's tool_use id → the item showing it.
+    tools: HashMap<String, u32>,
+    /// Open permission requests: request id → (item, the tool's input, which an allow hands back).
+    asks: HashMap<String, (u32, Value)>,
+}
+
+impl Chat {
+    fn push(&mut self, kind: ChatKind) -> u32 {
+        self.next += 1;
+        self.items.push(ChatItem { id: self.next, kind });
+        self.changed.insert(self.next);
+        self.next
+    }
+
+    fn item(&mut self, id: u32) -> Option<&mut ChatKind> {
+        self.changed.insert(id);
+        // Ids are increasing, so the item is found by binary search.
+        let i = self.items.binary_search_by_key(&id, |it| it.id).ok()?;
+        Some(&mut self.items[i].kind)
+    }
+
+    pub fn user(&mut self, text: &str) {
+        self.streaming = None;
+        self.push(ChatKind::User { text: cap(text, MAX_TEXT) });
+    }
+
+    pub fn note(&mut self, text: String) {
+        self.streaming = None;
+        self.push(ChatKind::Meta { text });
+    }
+
+    /// Takes one line of Claude's output. Returns the session's new state, when it has one.
+    pub fn apply(&mut self, v: &Value) -> Option<(SessionState, String)> {
+        let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        // ponytail: a sub-agent's own messages are skipped; its Task call shows as one tool.
+        // (Never a permission request: a sub-agent's must still be answered.)
+        if v["type"] != "control_request" && v.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+            return None;
+        }
+        match v.get("type").and_then(Value::as_str)? {
+            "stream_event" => {
+                let e = &v["event"];
+                match e.get("type").and_then(Value::as_str)? {
+                    "content_block_start" if e["content_block"]["type"] == "text" => {
+                        self.streaming = Some(self.push(ChatKind::Text { text: String::new() }));
+                    }
+                    "content_block_delta" if e["delta"]["type"] == "text_delta" => {
+                        let id = self.streaming?;
+                        if let Some(ChatKind::Text { text }) = self.item(id)
+                            && text.len() < MAX_TEXT
+                        {
+                            text.push_str(&cap(e["delta"]["text"].as_str().unwrap_or(""), MAX_TEXT));
+                        }
+                    }
+                    _ => {}
+                }
+                None
+            }
+            // One block per message: the whole of what just streamed, or a tool call.
+            "assistant" => {
+                let mut state = None;
+                for block in v["message"]["content"].as_array()? {
+                    match block.get("type").and_then(Value::as_str) {
+                        Some("text") => {
+                            let full = cap(block["text"].as_str().unwrap_or(""), MAX_TEXT);
+                            match self.streaming.take() {
+                                Some(id) => {
+                                    if let Some(ChatKind::Text { text }) = self.item(id) {
+                                        *text = full;
+                                    }
+                                }
+                                None => {
+                                    self.push(ChatKind::Text { text: full });
+                                }
+                            }
+                        }
+                        Some("tool_use") => {
+                            self.streaming = None;
+                            let (tool, input) = (s(block, "name"), &block["input"]);
+                            let id = self.push(ChatKind::Tool { tool: tool.clone(), arg: arg(&tool, input), result: None, failed: false, diff: diff(&tool, input) });
+                            self.tools.insert(s(block, "id"), id);
+                            state = Some((SessionState::Working, hooks::doing(&tool, Some(input))));
+                        }
+                        _ => {}
+                    }
+                }
+                state
+            }
+            "user" => {
+                for block in v["message"]["content"].as_array()? {
+                    if block["type"] != "tool_result" {
+                        continue;
+                    }
+                    let Some(&id) = self.tools.get(block["tool_use_id"].as_str().unwrap_or("")) else { continue };
+                    let failed = block["is_error"].as_bool().unwrap_or(false);
+                    if let Some(ChatKind::Tool { result, failed: f, .. }) = self.item(id) {
+                        *result = Some(outcome(&block["content"]));
+                        *f = failed;
+                    }
+                }
+                Some((SessionState::Working, "Thinking".into()))
+            }
+            "control_request" if v["request"]["subtype"] == "can_use_tool" => {
+                self.streaming = None;
+                let r = &v["request"];
+                let (tool, input) = (s(r, "tool_name"), r["input"].clone());
+                let title = match tool.as_str() {
+                    "Bash" => "Allow Claude to run this command?".to_string(),
+                    "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => "Allow Claude to edit this file?".to_string(),
+                    t => format!("Allow Claude to use {t}?"),
+                };
+                let item = self.push(ChatKind::Ask { request: s(v, "request_id"), tool: tool.clone(), title, arg: arg(&tool, &input), allowed: None });
+                self.asks.insert(s(v, "request_id"), (item, input.clone()));
+                Some((SessionState::NeedsYou, hooks::asks(&tool, Some(&input))))
+            }
+            "result" => {
+                self.drop_asks(); // the turn is over (or was stopped): nothing left can be answered
+                let secs = v["duration_ms"].as_u64().unwrap_or(0) / 1000;
+                let took = if secs >= 60 { format!("{}m {:02}s", secs / 60, secs % 60) } else { format!("{secs}s") };
+                if v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success" {
+                    let why = v["result"].as_str().filter(|r| !r.is_empty()).map(|r| cap(r, MAX_LINE)).unwrap_or_else(|| s(v, "subtype").replace('_', " "));
+                    self.push(ChatKind::Meta { text: format!("Stopped after {took}: {why}") });
+                } else {
+                    self.push(ChatKind::Meta { text: format!("Worked for {took}") });
+                }
+                Some((SessionState::Idle, String::new()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Answers a permission request: the line to send Claude, or None if there's no such request (any more).
+    pub fn answer(&mut self, request: &str, allow: bool) -> Option<String> {
+        let (item, input) = self.asks.remove(request)?;
+        if let Some(ChatKind::Ask { allowed, .. }) = self.item(item) {
+            *allowed = Some(allow);
+        }
+        let response = if allow { json!({ "behavior": "allow", "updatedInput": input }) } else { json!({ "behavior": "deny", "message": "The user denied this." }) };
+        Some(json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request, "response": response } }).to_string())
+    }
+
+    /// Whether a question is still waiting for an answer.
+    pub fn asking(&self) -> bool {
+        !self.asks.is_empty()
+    }
+
+    /// Questions that can no longer be answered (the turn or the process ended): mark them so.
+    pub fn drop_asks(&mut self) {
+        for (_, (item, _)) in std::mem::take(&mut self.asks) {
+            if let Some(ChatKind::Ask { allowed, .. }) = self.item(item) {
+                *allowed = Some(false);
+            }
+        }
+        self.streaming = None;
+    }
+
+    pub fn follow(&mut self, session: &str, conn: u64, out: Out) {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        // ponytail: a follower that stops reading lets its queue grow; it's coalesced (one frame per flush), so slowly.
+        tokio::task::spawn_local(async move {
+            while let Some(f) = rx.recv().await {
+                if out.send(f).await.is_err() {
+                    break;
+                }
+            }
+        });
+        for f in frames(session, &self.items, true) {
+            let _ = tx.send(f);
+        }
+        self.conns.insert(conn, tx);
+    }
+
+    pub fn unfollow(&mut self, conn: u64) {
+        self.conns.remove(&conn);
+    }
+
+    /// Sends what changed since the last flush to every follower.
+    pub fn flush(&mut self, session: &str) {
+        self.flush_pending = false;
+        let changed: Vec<ChatItem> = std::mem::take(&mut self.changed).into_iter().filter_map(|id| self.items.iter().rev().find(|it| it.id == id).cloned()).collect();
+        if changed.is_empty() {
+            return;
+        }
+        let fs = frames(session, &changed, false);
+        self.conns.retain(|_, tx| fs.iter().all(|f| tx.send(f.clone()).is_ok()));
+    }
+
+    pub fn dirty(&self) -> bool {
+        !self.changed.is_empty()
+    }
+}
+
+/// Items as `Chat` messages of at most ~512 KB each. A reset with no items is still one message.
+fn frames(session: &str, items: &[ChatItem], reset: bool) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut batch: Vec<ChatItem> = Vec::new();
+    let mut size = 0;
+    let send = |batch: Vec<ChatItem>, first: bool| loom_proto::control(&Reply { req: None, msg: DaemonMsg::Chat { session: session.into(), items: batch, reset: reset && first } });
+    for it in items {
+        let n = serde_json::to_vec(it).map(|v| v.len()).unwrap_or(0);
+        if size + n > 512 * 1024 && !batch.is_empty() {
+            out.push(send(std::mem::take(&mut batch), out.is_empty()));
+            size = 0;
+        }
+        size += n;
+        batch.push(it.clone());
+    }
+    if !batch.is_empty() || out.is_empty() {
+        out.push(send(batch, out.is_empty()));
+    }
+    out
+}
+
+/// What a tool call is about: its command, file or pattern.
+fn arg(tool: &str, input: &Value) -> String {
+    let get = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
+    let a = match tool {
+        "Bash" => get("command"),
+        "Read" | "Edit" | "MultiEdit" | "Write" => get("file_path"),
+        "NotebookEdit" => get("notebook_path"),
+        "Grep" | "Glob" => get("pattern"),
+        "WebFetch" => get("url"),
+        "WebSearch" => get("query"),
+        "Task" | "Agent" => get("description"),
+        _ => "",
+    };
+    cap(a.lines().next().unwrap_or(""), MAX_LINE)
+}
+
+/// An edit's lines out and in, each prefixed "-" or "+".
+fn diff(tool: &str, input: &Value) -> Vec<String> {
+    let get = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
+    let (old, new) = match tool {
+        "Edit" => (get("old_string"), get("new_string")),
+        "Write" => ("", get("content")),
+        _ => return vec![],
+    };
+    old.lines().map(|l| format!("-{l}")).chain(new.lines().map(|l| format!("+{l}"))).take(MAX_DIFF_LINES).map(|l| cap(&l, MAX_LINE)).collect()
+}
+
+/// A tool's result in a line: its first line, or how many lines it has.
+fn outcome(content: &Value) -> String {
+    let text = match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    };
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    match lines.len() {
+        0 => String::new(),
+        1 => cap(lines[0].trim(), 120),
+        n => format!("{n} lines"),
+    }
+}
+
+/// At most `max` bytes, without control characters (other than newline and tab), which JSON would escape to six
+/// bytes each: so a capped string stays small on the wire too.
+fn cap(s: &str, max: usize) -> String {
+    let s: String = s.chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').collect();
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &s[..end])
+}
+
+/// Whether Claude has saved this conversation (so `--resume` can find it): a never-used session has none.
+pub fn has_transcript(cwd: &str, session: &str) -> bool {
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".claude"));
+    let dir: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    config.join("projects").join(dir).join(format!("{session}.jsonl")).exists()
+}
+
+/// The command line for a chat session, through `$LOOM_CLAUDE` when set (else `claude` on the user's PATH).
+pub fn command(session: &str, resume: bool) -> String {
+    let id = if resume { format!("--resume {session}") } else { format!("--session-id {session}") };
+    format!(
+        "exec \"${{LOOM_CLAUDE:-claude}}\" -p --input-format stream-json --output-format stream-json --verbose \
+         --include-partial-messages --permission-prompts host --permission-prompt-tool stdio {id}"
+    )
+}
+
+/// The first line every chat process gets.
+pub fn initialize() -> String {
+    json!({ "type": "control_request", "request_id": "loom-init", "request": { "subtype": "initialize", "hooks": null } }).to_string()
+}
+
+pub fn user_line(text: &str) -> String {
+    json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" }).to_string()
+}
+
+/// ponytail: shaped like the SDK's interrupt but not yet tried against a real Claude.
+pub fn interrupt_line(id: &str) -> String {
+    json!({ "type": "control_request", "request_id": id, "request": { "subtype": "interrupt" } }).to_string()
+}
+
+/// Whether the user has trusted this folder (or one above it) in Claude Code. Print mode skips Claude's trust
+/// question, so chat runs only where it has been answered; elsewhere a session opens in the terminal, which asks.
+pub fn trusted(folder: &Path) -> bool {
+    let config = match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) => Path::new(&dir).join(".claude.json"),
+        None => Path::new(&std::env::var_os("HOME").unwrap_or_default()).join(".claude.json"),
+    };
+    let Ok(v) = std::fs::read(&config).map_err(drop).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(drop)) else { return false };
+    folder.ancestors().any(|p| v["projects"][p.to_string_lossy().as_ref()]["hasTrustDialogAccepted"] == true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(c: &Chat) -> Vec<ChatKind> {
+        c.items.iter().map(|i| i.kind.clone()).collect()
+    }
+
+    #[test]
+    fn a_turn_becomes_items() {
+        let mut c = Chat::default();
+        c.user("write a file");
+        let ev = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        c.apply(&ev(r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text","text":""}}}"#));
+        c.apply(&ev(r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Wri"}}}"#));
+        assert_eq!(kinds(&c)[1], ChatKind::Text { text: "Wri".into() });
+        c.apply(&ev(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Writing it."}]}}"#));
+        let st = c.apply(&ev(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"/a/b.txt","content":"hi\nthere"}}]}}"#));
+        assert_eq!(st, Some((SessionState::Working, "Editing b.txt".into())));
+        let st = c.apply(&ev(r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/a/b.txt","content":"hi\nthere"}}}"#));
+        assert_eq!(st, Some((SessionState::NeedsYou, "Wants to write /a/b.txt".into())));
+        let line: Value = serde_json::from_str(&c.answer("r1", true).unwrap()).unwrap();
+        assert_eq!(line["response"]["response"]["updatedInput"]["content"], "hi\nthere");
+        assert_eq!(c.answer("r1", true), None, "answered once");
+        c.apply(&ev(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"File created","is_error":false}]}}"#));
+        let st = c.apply(&ev(r#"{"type":"result","subtype":"success","is_error":false,"duration_ms":72500}"#));
+        assert_eq!(st, Some((SessionState::Idle, String::new())));
+        assert_eq!(
+            kinds(&c),
+            vec![
+                ChatKind::User { text: "write a file".into() },
+                ChatKind::Text { text: "Writing it.".into() },
+                ChatKind::Tool { tool: "Write".into(), arg: "/a/b.txt".into(), result: Some("File created".into()), failed: false, diff: vec!["+hi".into(), "+there".into()] },
+                ChatKind::Ask { request: "r1".into(), tool: "Write".into(), title: "Allow Claude to edit this file?".into(), arg: "/a/b.txt".into(), allowed: Some(true) },
+                ChatKind::Meta { text: "Worked for 1m 12s".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn big_snapshots_split_and_text_is_capped() {
+        let mut c = Chat::default();
+        for _ in 0..8 {
+            c.user(&"x".repeat(300_000));
+        }
+        assert!(c.items.iter().all(|i| matches!(&i.kind, ChatKind::User { text } if text.len() <= MAX_TEXT + 3)));
+        let fs = frames("s", &c.items, true);
+        assert!(fs.len() > 1 && fs.iter().all(|f| f.len() < loom_proto::MAX_FRAME));
+        assert_eq!(frames("s", &[], true).len(), 1, "an empty chat still resets");
+        assert_eq!(cap("héllo", 2), "h…");
+        assert_eq!(cap("a\u{0}b\nc", 10), "ab\nc");
+        let sub = serde_json::json!({"type":"assistant","parent_tool_use_id":"t9","message":{"content":[{"type":"text","text":"inner"}]}});
+        assert_eq!(c.apply(&sub), None);
+    }
+}

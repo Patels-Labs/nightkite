@@ -86,7 +86,7 @@ impl Store {
             .into()
         });
         let now = now();
-        let s = Session { id: uuid(), folder, agent, title, state: SessionState::Starting, detail: String::new(), terminal: None, created: now, active: now, archived: false };
+        let s = Session { id: uuid(), folder, agent, title, state: SessionState::Starting, detail: String::new(), terminal: None, created: now, active: now, archived: false, chat: false };
         self.sessions.push(s.clone());
         s
     }

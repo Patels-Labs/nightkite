@@ -36,11 +36,9 @@ fn forward() -> Option<()> {
     let session = std::env::var("LOOM_SESSION").ok()?;
     let mut input = String::new();
     std::io::stdin().take(64 << 20).read_to_string(&mut input).ok()?;
-    let mut event: Value = serde_json::from_str(&input).ok()?;
-    // The daemon needs what happened, not the tool's output (which can be megabytes).
-    if let Some(o) = event.as_object_mut() {
-        o.remove("tool_response");
-    }
+    let full: Value = serde_json::from_str(&input).ok()?;
+    // Only what `state` reads, so a big tool input or output (a whole file) can't outgrow a frame.
+    let event = trim(&full);
     let mut s = UnixStream::connect(socket).ok()?;
     s.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
@@ -60,6 +58,22 @@ fn forward() -> Option<()> {
         }
     }
     Some(())
+}
+
+/// The parts of an event the daemon uses, with long strings cut.
+pub fn trim(event: &Value) -> Value {
+    let short = |v: &Value| match v.as_str() {
+        Some(s) => Value::String(s.chars().take(500).collect()),
+        None => Value::Null,
+    };
+    let mut out = serde_json::Map::new();
+    for k in ["hook_event_name", "tool_name", "notification_type", "message"] {
+        out.insert(k.into(), short(&event[k]));
+    }
+    let input: serde_json::Map<String, Value> =
+        ["command", "file_path", "notebook_path", "pattern", "description"].iter().map(|k| (k.to_string(), short(&event["tool_input"][*k]))).collect();
+    out.insert("tool_input".into(), Value::Object(input));
+    Value::Object(out)
 }
 
 /// What a hook event says about the session: its new state and what it's doing. None: no change.
@@ -133,6 +147,9 @@ mod tests {
         assert_eq!(st(json!({"hook_event_name": "PostToolUseFailure"})).unwrap().0, SessionState::Working);
         assert_eq!(st(json!({"hook_event_name": "Stop"})), Some((SessionState::Idle, String::new())));
         assert_eq!(st(json!({"hook_event_name": "SubagentStop"})), None);
+        let big = json!({"hook_event_name": "PermissionRequest", "tool_name": "Write", "tool_input": {"file_path": "/a/b", "content": "x".repeat(2 << 20)}});
+        assert!(trim(&big).to_string().len() < 2000);
+        assert_eq!(st(trim(&big)), Some((SessionState::NeedsYou, "Wants to write /a/b".into())));
     }
 
     #[test]

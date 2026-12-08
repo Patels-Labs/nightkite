@@ -19,9 +19,12 @@ struct Daemon {
 
 impl Daemon {
     fn start() -> Daemon {
+        Daemon::start_with(&[])
+    }
+    fn start_with(env: &[(&str, &std::path::Path)]) -> Daemon {
         let dir = std::env::temp_dir().join(format!("loomd-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let socket = dir.join("loomd.sock");
-        let child = Command::new(env!("CARGO_BIN_EXE_loomd")).arg("--socket").arg(&socket).stderr(Stdio::null()).spawn().unwrap();
+        let child = Command::new(env!("CARGO_BIN_EXE_loomd")).arg("--socket").arg(&socket).envs(env.iter().copied()).stderr(Stdio::null()).spawn().unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while UnixStream::connect(&socket).is_err() {
             assert!(Instant::now() < deadline, "daemon never listened");
@@ -266,7 +269,7 @@ impl Client {
 
 fn folder_and_shell(c: &mut Client, dir: &std::path::Path) -> (u32, Session) {
     let DaemonMsg::FolderChanged { folder } = c.request(1, ClientMsg::AddFolder { path: dir.to_string_lossy().into() }) else { panic!("no folder") };
-    let DaemonMsg::SessionChanged { session } = c.request(2, ClientMsg::NewSession { folder: folder.id, agent: Agent::Shell, title: None, prompt: None, cols: 80, rows: 24 }) else { panic!("no session") };
+    let DaemonMsg::SessionChanged { session } = c.request(2, ClientMsg::NewSession { folder: folder.id, agent: Agent::Shell, title: None, prompt: None, chat: false, cols: 80, rows: 24 }) else { panic!("no session") };
     (folder.id, session)
 }
 
@@ -320,7 +323,7 @@ fn sessions_survive_a_daemon_restart_ended_and_resume() {
 fn errors_answer_the_request_that_caused_them() {
     let d = Daemon::start();
     let mut c = d.client();
-    assert!(matches!(c.request(7, ClientMsg::NewSession { folder: 99, agent: Agent::Shell, title: None, prompt: None, cols: 80, rows: 24 }), DaemonMsg::Error { .. }));
+    assert!(matches!(c.request(7, ClientMsg::NewSession { folder: 99, agent: Agent::Shell, title: None, prompt: None, chat: false, cols: 80, rows: 24 }), DaemonMsg::Error { .. }));
     assert!(matches!(c.request(8, ClientMsg::AddFolder { path: "/definitely/not/here".into() }), DaemonMsg::Error { .. }));
     assert!(matches!(c.request(9, ClientMsg::Attach { id: 1234 }), DaemonMsg::Error { .. }));
 }
@@ -377,7 +380,135 @@ fn hooks_move_a_running_session_through_its_states() {
     state_is(&mut watcher, SessionState::Working, "Running cargo test");
     hook(r#"{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}"#);
     state_is(&mut watcher, SessionState::NeedsYou, "Claude needs your permission to use Bash");
+    // A parallel tool starting doesn't hide the question, and a repeat changes nothing: the next change is Idle.
+    hook(r#"{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/a/b"}}"#);
+    hook(r#"{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}"#);
     hook(r#"{"hook_event_name":"Stop"}"#);
-    state_is(&mut watcher, SessionState::Idle, "");
+    let next = watcher.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.id == s.id));
+    assert!(matches!(&next, DaemonMsg::SessionChanged { session } if session.state == SessionState::Idle), "{next:?}");
     hook("not json"); // ignored, still exits 0
+}
+
+/// A stand-in for `claude -p` speaking stream-json: on a message it streams a reply, calls Bash, asks to, and
+/// finishes once answered. It logs its arguments, so a test can see how it was started.
+const FAKE_CLAUDE: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+open(os.environ["FAKE_LOG"], "a").write(" ".join(sys.argv[1:]) + "\n")
+def out(o): print(json.dumps(o), flush=True)
+print("a shell greeting that is not JSON", flush=True)
+for line in sys.stdin:
+    m = json.loads(line)
+    t, r = m.get("type"), m.get("request", {})
+    if t == "control_request" and r.get("subtype") == "initialize":
+        out({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"]}})
+    elif t == "user":
+        if m["message"]["content"] == "fail":
+            print("boom: no credits", file=sys.stderr, flush=True); sys.exit(3)
+        out({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "text", "text": ""}}})
+        for d in ["On ", "it."]:
+            out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": d}}})
+        out({"type": "assistant", "message": {"content": [{"type": "text", "text": "On it."}]}})
+        out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make test"}}]}})
+        out({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "make test"}}})
+    elif t == "control_response":
+        allow = m["response"]["response"]["behavior"] == "allow"
+        out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok\n3 passed" if allow else "denied", "is_error": not allow}]}})
+        out({"type": "result", "subtype": "success", "is_error": False, "duration_ms": 2000})
+"#;
+
+impl Client {
+    /// Applies `Chat` messages for `session` to `items` until `done` holds.
+    fn chat_until(&mut self, session: &str, items: &mut std::collections::BTreeMap<u32, ChatKind>, done: impl Fn(&std::collections::BTreeMap<u32, ChatKind>) -> bool) {
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let pending: Vec<DaemonMsg> = std::mem::take(&mut self.events);
+            for m in pending {
+                match m {
+                    DaemonMsg::Chat { session: s, items: new, reset } if s == session => {
+                        if reset {
+                            items.clear();
+                        }
+                        items.extend(new.into_iter().map(|i| (i.id, i.kind)));
+                    }
+                    other => self.events.push(other),
+                }
+            }
+            if done(items) {
+                return;
+            }
+            assert!(Instant::now() < until, "chat never got there: {items:?}");
+            if let Some(f) = self.next(Instant::now() + Duration::from_millis(200)) {
+                if f.kind == KIND_CONTROL {
+                    self.events.push(serde_json::from_slice::<Reply>(&f.payload).unwrap().msg);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chat_session_streams_asks_and_resumes() {
+    let base = std::env::temp_dir().join(format!("loom-chat-{}", std::process::id()));
+    let (home, folder) = (base.join("home"), base.join("proj"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = std::fs::canonicalize(&folder).unwrap();
+    let fake = base.join("claude");
+    std::fs::write(&fake, FAKE_CLAUDE).unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let log = base.join("argv.log");
+    std::fs::write(home.join(".claude.json"), serde_json::json!({"projects": {folder.to_string_lossy(): {"hasTrustDialogAccepted": true}}}).to_string()).unwrap();
+    let d = Daemon::start_with(&[("HOME", &home), ("SHELL", std::path::Path::new("/bin/sh")), ("LOOM_CLAUDE", &fake), ("FAKE_LOG", &log)]);
+
+    let mut w = d.client();
+    assert!(matches!(w.request(1, ClientMsg::Subscribe), DaemonMsg::State { .. }));
+    let mut c = d.client();
+    let DaemonMsg::FolderChanged { folder: f } = c.request(1, ClientMsg::AddFolder { path: folder.to_string_lossy().into() }) else { panic!() };
+    let new = ClientMsg::NewSession { folder: f.id, agent: Agent::Claude, title: None, prompt: Some("run the tests".into()), chat: true, cols: 80, rows: 24 };
+    let DaemonMsg::SessionChanged { session: s } = c.request(2, new) else { panic!("no session") };
+    assert!(s.chat && s.state == SessionState::Working, "{s:?}");
+
+    assert_eq!(c.request(3, ClientMsg::ChatAttach { session: s.id.clone() }), DaemonMsg::Done);
+    let mut items = Default::default();
+    c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Ask { .. })));
+    w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::NeedsYou && session.detail == "Wants to run make test"));
+    assert!(matches!(c.request(40, ClientMsg::ChatSend { session: s.id.clone(), text: "and also".into() }), DaemonMsg::Error { .. }), "a question waits first");
+    assert_eq!(c.request(4, ClientMsg::ChatAnswer { session: s.id.clone(), request: "r1".into(), allow: true }), DaemonMsg::Done);
+    c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Meta { .. })));
+    w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::Idle));
+    let want = vec![
+        ChatKind::User { text: "run the tests".into() },
+        ChatKind::Text { text: "On it.".into() },
+        ChatKind::Tool { tool: "Bash".into(), arg: "make test".into(), result: Some("2 lines".into()), failed: false, diff: vec![] },
+        ChatKind::Ask { request: "r1".into(), tool: "Bash".into(), title: "Allow Claude to run this command?".into(), arg: "make test".into(), allowed: Some(true) },
+        ChatKind::Meta { text: "Worked for 2s".into() },
+    ];
+    assert_eq!(items.values().cloned().collect::<Vec<_>>(), want);
+    assert!(matches!(c.request(5, ClientMsg::ChatAnswer { session: s.id.clone(), request: "r1".into(), allow: true }), DaemonMsg::Error { .. }), "answered once");
+
+    // A client that comes later gets the whole conversation.
+    let mut late = d.client();
+    late.request(1, ClientMsg::ChatAttach { session: s.id.clone() });
+    let mut seen = Default::default();
+    late.chat_until(&s.id, &mut seen, |i| i.len() == 5);
+    assert_eq!(seen.values().cloned().collect::<Vec<_>>(), want);
+
+    // Ended, a message starts it again on the same conversation (Claude saved it); a failure says why.
+    let munged: String = folder.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let transcripts = home.join(".claude/projects").join(munged);
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::write(transcripts.join(format!("{}.jsonl", s.id)), "{}\n").unwrap();
+    c.request(6, ClientMsg::EndSession { id: s.id.clone() });
+    w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::Ended));
+    assert!(matches!(c.request(7, ClientMsg::ChatSend { session: s.id.clone(), text: "fail".into() }), DaemonMsg::SessionChanged { .. }));
+    c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Meta { text } if text == "Claude stopped: boom: no credits")));
+    let argv = std::fs::read_to_string(&log).unwrap();
+    let runs: Vec<&str> = argv.lines().collect();
+    assert!(runs.len() == 2 && runs[0].contains(&format!("--session-id {}", s.id)) && runs[1].contains(&format!("--resume {}", s.id)), "{argv}");
+
+    // Switching to the terminal restarts it there, resuming.
+    w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::Ended));
+    let DaemonMsg::SessionChanged { session: t } = c.request(8, ClientMsg::SetView { session: s.id.clone(), chat: false }) else { panic!() };
+    assert!(!t.chat);
+    let _ = std::fs::remove_dir_all(&base);
 }
