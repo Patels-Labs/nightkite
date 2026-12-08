@@ -70,4 +70,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Snapshot.runIfRequested()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Unsaved edits in file tabs: save them, drop them, or stay.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            let dirty = FileDoc.unsaved
+            guard !dirty.isEmpty else { return .terminateNow }
+            let a = NSAlert()
+            a.messageText = dirty.count == 1 ? "Save changes to “\(dirty[0].url.lastPathComponent)”?" : "Save changes to \(dirty.count) files?"
+            a.informativeText = "Your changes are lost if you don’t save them."
+            a.addButton(withTitle: dirty.count == 1 ? "Save" : "Save All")
+            a.addButton(withTitle: "Don’t Save")
+            a.addButton(withTitle: "Cancel")
+            switch a.runModal() {
+            case .alertFirstButtonReturn:
+                for d in dirty {
+                    do { try d.save() } catch {
+                        NSAlert.show("Couldn’t save “\(d.url.lastPathComponent)”", error.localizedDescription)
+                        return .terminateCancel
+                    }
+                }
+                return .terminateNow
+            case .alertSecondButtonReturn: return .terminateNow
+            default: return .terminateCancel
+            }
+        }
+    }
 }

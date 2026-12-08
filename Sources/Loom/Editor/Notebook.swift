@@ -39,7 +39,7 @@ struct NotebookView: View {
         .onChange(of: doc.text, initial: true) {
             guard doc.text != read else { return }
             read = doc.text
-            nb = (try? JSONSerialization.jsonObject(with: Data(doc.text.utf8))) as? [String: Any]
+            nb = (try? JSONSerialization.jsonObject(with: Data(doc.text.utf8), options: .json5Allowed)) as? [String: Any]
         }
     }
 
@@ -57,7 +57,7 @@ struct NotebookView: View {
                             Text((cell["execution_count"] as? Int).map { "[\($0)]" } ?? "[ ]").foregroundStyle(.secondary).frame(width: 28, alignment: .leading)
                         }
                         if on {
-                            TextEditor(text: Binding(get: { source }, set: { set(i, source: $0) }))
+                            TextEditor(text: Binding(get: { source }, set: { set(i, source: $0) })).accessibilityLabel("Cell \(i + 1) source")
                                 .scrollContentBackground(.hidden)
                                 .scrollDisabled(true)
                                 .frame(minHeight: 20)
@@ -82,6 +82,7 @@ struct NotebookView: View {
         .accessibilityElement(children: on ? .contain : .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(on ? "" : "Edit this cell")
+        .accessibilityAction { chosen = i }
     }
 
     @ViewBuilder private func outputs(_ outs: [[String: Any]]) -> some View {
@@ -135,34 +136,67 @@ struct NotebookView: View {
         return out
     }
 
-    /// JSON as Jupyter writes it (sorted keys, one-space indent, "key": value), so a save changes only what you did.
+    /// JSON as Jupyter writes it (Python's json: keys in code point order, one-space indent, shortest floats,
+    /// non-ASCII as is), so a save changes only what you did.
+    /// ponytail: floats of 1e16 and up print as Swift does ("1e+16"), not Python ("1e+16" only from 1e16; 1e15 differs).
     static func serialize(_ obj: Any) -> String? {
-        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]),
-              let s = String(data: data, encoding: .utf8) else { return nil }
-        var out = s.components(separatedBy: "\n").map { line -> String in
-            let n = line.prefix { $0 == " " }.count
-            var l = String(repeating: " ", count: n / 2) + line.dropFirst(n)
-            // Foundation writes `"key" : value`: find where the line's first string (the key) ends.
-            if let end = keyEnd(l), l[end...].hasPrefix("\" : ") {
-                l.replaceSubrange(end..<l.index(end, offsetBy: 4), with: "\": ")
-            }
-            return l
-        }.joined(separator: "\n")
-        // Empty containers on one line, as Python writes them.
-        out = out.replacingOccurrences(of: #"\[\s*\n\s*\]"#, with: "[]", options: .regularExpression)
-        out = out.replacingOccurrences(of: #"\{\s*\n\s*\}"#, with: "{}", options: .regularExpression)
+        var out = ""
+        guard emit(obj, 0, &out) else { return nil }
         return out + "\n"
     }
 
-    /// The closing quote of the string a line starts with (after its indent), skipping escaped quotes.
-    static func keyEnd(_ line: String) -> String.Index? {
-        guard var i = line.firstIndex(where: { $0 != " " }), line[i] == "\"" else { return nil }
-        i = line.index(after: i)
-        while i < line.endIndex {
-            if line[i] == "\\" { i = line.index(i, offsetBy: 2, limitedBy: line.endIndex) ?? line.endIndex; continue }
-            if line[i] == "\"" { return i }
-            i = line.index(after: i)
+    private static func emit(_ v: Any, _ depth: Int, _ out: inout String) -> Bool {
+        let pad = String(repeating: " ", count: depth + 1), end = String(repeating: " ", count: depth)
+        switch v {
+        case is NSNull: out += "null"
+        case let s as String: quote(s, &out)
+        case let n as NSNumber:
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { out += n.boolValue ? "true" : "false" }
+            else if CFNumberIsFloatType(n) {
+                let d = n.doubleValue
+                out += d.isNaN ? "NaN" : d.isInfinite ? (d < 0 ? "-Infinity" : "Infinity") : "\(d)"
+            } else { out += "\(n.int64Value)" }
+        case let a as [Any]:
+            if a.isEmpty { out += "[]"; break }
+            out += "[\n"
+            for (i, x) in a.enumerated() {
+                out += pad
+                guard emit(x, depth + 1, &out) else { return false }
+                out += i == a.count - 1 ? "\n" : ",\n"
+            }
+            out += end + "]"
+        case let d as [String: Any]:
+            if d.isEmpty { out += "{}"; break }
+            out += "{\n"
+            let keys = d.keys.sorted { $0.unicodeScalars.lexicographicallyPrecedes($1.unicodeScalars) { $0.value < $1.value } }
+            for (i, k) in keys.enumerated() {
+                out += pad
+                quote(k, &out)
+                out += ": "
+                guard emit(d[k]!, depth + 1, &out) else { return false }
+                out += i == keys.count - 1 ? "\n" : ",\n"
+            }
+            out += end + "}"
+        default: return false
         }
-        return nil
+        return true
+    }
+
+    private static func quote(_ s: String, _ out: inout String) {
+        out += "\""
+        for c in s.unicodeScalars {
+            switch c {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            case "\u{8}": out += "\\b"
+            case "\u{C}": out += "\\f"
+            case _ where c.value < 0x20: out += String(format: "\\u%04x", c.value)
+            default: out.unicodeScalars.append(c)
+            }
+        }
+        out += "\""
     }
 }

@@ -23,6 +23,9 @@ import Foundation
     static let maxBytes = 10 << 20
 
     @ObservationIgnored private var source: DispatchSourceFileSystemObject?
+    /// A reload is already on its way; `replacing` says whether it must re-arm the watch too.
+    @ObservationIgnored private var pending = false
+    @ObservationIgnored private var replacing = false
 
     private static var open: [URL: FileDoc] = [:]
 
@@ -40,6 +43,8 @@ import Foundation
 
     static func existing(_ url: URL) -> FileDoc? { open[url] }
 
+    static var unsaved: [FileDoc] { open.values.filter(\.dirty) }
+
     private init(url: URL) {
         self.url = url
         reload(first: true)
@@ -51,10 +56,12 @@ import Foundation
     private func reload(first: Bool = false) {
         switch Self.read(url) {
         case let .failure(why):
-            if first { problem = why.why }
+            // Gone with nothing unsaved: say so. With unsaved edits, keep them; ⌘S puts the file back.
+            if first || text == saved { problem = why.why }
         case let .success(t):
+            let wasGone = problem != nil
             problem = nil
-            if first || !loaded {
+            if first || !loaded || wasGone {
                 text = t; saved = t; loaded = true
             } else if t == saved {
                 disk = nil
@@ -81,16 +88,33 @@ import Foundation
     /// Watches the file: written in place, or replaced (most editors and agents write a new file and rename it).
     private func follow() {
         source?.cancel()
+        source = nil
         let fd = Darwin.open(url.path, O_EVTONLY)
-        guard fd >= 0 else { return }
+        guard fd >= 0 else {
+            // Not there (deleted, or a replace still landing): look again shortly, while the tab is open.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(300)) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, Self.open[self.url] === self, self.source == nil else { return }
+                    self.follow()
+                    if self.source != nil { self.reload() }
+                }
+            }
+            return
+        }
         let s = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename, .attrib], queue: .main)
         s.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let replaced = !s.data.isDisjoint(with: [.delete, .rename])
+                self.replacing = self.replacing || !s.data.isDisjoint(with: [.delete, .rename])
+                guard !self.pending else { return }  // one reload per burst of events
+                self.pending = true
                 // A replace lands a moment after the old file goes.
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(replaced ? 100 : 30)) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(self.replacing ? 100 : 30)) { [weak self] in
                     MainActor.assumeIsolated {
+                        guard let self else { return }
+                        let replaced = self.replacing
+                        self.pending = false
+                        self.replacing = false
                         self.reload()
                         if replaced { self.follow() }
                     }
@@ -102,9 +126,18 @@ import Foundation
         source = s
     }
 
-    /// ⌘S. Atomic, so an agent reading it never sees half a file.
+    struct Changed: LocalizedError {
+        var errorDescription: String? { "It changed on disk. Keep yours or take theirs first." }
+    }
+
+    /// ⌘S. Atomic, so an agent reading it never sees half a file. Never over a newer write you haven't seen:
+    /// that becomes `disk` (the banner) and the save stops.
     func save() throws {
-        guard problem == nil else { return }
+        guard loaded, problem == nil else { return }
+        if case let .success(now) = Self.read(url), now != saved {
+            disk = now
+            throw Changed()
+        }
         try text.write(to: url, atomically: true, encoding: .utf8)
         saved = text
         disk = nil

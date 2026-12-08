@@ -103,7 +103,11 @@ final class Workspace {
                 a.addButton(withTitle: "Don’t Save")
                 a.addButton(withTitle: "Cancel")
                 switch a.runModal() {
-                case .alertFirstButtonReturn: guard (try? doc.save()) != nil else { return }
+                case .alertFirstButtonReturn:
+                    do { try doc.save() } catch {
+                        NSAlert.show("Couldn’t save “\(url.lastPathComponent)”", error.localizedDescription)
+                        return
+                    }
                 case .alertSecondButtonReturn: break
                 default: return
                 }

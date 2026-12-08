@@ -10,6 +10,7 @@ struct CodeEditor: NSViewRepresentable {
     /// 0-based lines the agent changed since you last looked.
     var marked: Set<Int>
     var editable = true
+    var label = "Editor"
     var cursor: (_ line: Int, _ column: Int) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -52,7 +53,12 @@ struct CodeEditor: NSViewRepresentable {
         scroll.rulersVisible = true
         gutter.marked = marked
         context.coordinator.gutter = gutter
-        DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
+        tv.setAccessibilityLabel(label)
+        // Take focus when the tab opens, not when a mode switch rebuilds it while you're typing elsewhere.
+        DispatchQueue.main.async {
+            guard let w = tv.window, w.firstResponder === w || w.firstResponder == nil else { return }
+            w.makeFirstResponder(tv)
+        }
         return scroll
     }
 
@@ -63,6 +69,7 @@ struct CodeEditor: NSViewRepresentable {
             // Replaced from outside (reloaded from disk): keep the caret about where it was.
             let at = min(tv.selectedRange().location, (text as NSString).length)
             tv.string = text
+            tv.undoManager?.removeAllActions()  // its ranges were for the old text
             tv.setSelectedRange(NSRange(location: at, length: 0))
             context.coordinator.gutter?.reindex()
         }
@@ -86,11 +93,15 @@ struct CodeEditor: NSViewRepresentable {
             gutter?.reindex()
         }
 
+        /// After the edit that moved it has been indexed (selection changes come first), and outside SwiftUI's update.
         func textViewDidChangeSelection(_ note: Notification) {
-            guard let tv = note.object as? NSTextView, let g = gutter else { return }
-            let at = tv.selectedRange().location
-            let line = g.line(at: at)
-            parent.cursor(line + 1, at - g.starts[line] + 1)
+            guard let tv = note.object as? NSTextView else { return }
+            DispatchQueue.main.async { [weak self, weak tv] in
+                guard let self, let tv, let g = self.gutter else { return }
+                let at = tv.selectedRange().location
+                let line = g.line(at: at)
+                self.parent.cursor(line + 1, at - g.starts[line] + 1)
+            }
         }
     }
 }

@@ -63,7 +63,7 @@ struct FileView: View {
         .overlay(alignment: .bottom) { if doc.problem == nil, Self.kind(path) != .notebook || doc.dirty { pill } }
         .animation(Motion.snap.animation, value: doc.disk != nil)
         .background {
-            Button("") { save() }.keyboardShortcut("s").hidden()
+            Button("Save") { save() }.keyboardShortcut("s").opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
         }
         .sheet(isPresented: $comparing) { CompareSheet(doc: doc, name: path) }
     }
@@ -76,7 +76,7 @@ struct FileView: View {
     }
 
     private var editor: some View {
-        CodeEditor(text: text, marked: doc.marked) { l, c in cursor = (l, c) }
+        CodeEditor(text: text, marked: doc.marked, label: (path as NSString).lastPathComponent) { l, c in cursor = (l, c) }
     }
 
     @ViewBuilder private var markdown: some View {
@@ -98,10 +98,12 @@ struct FileView: View {
     private var banner: some View {
         let entry = daemon.files[folder.id]?.tree.entries.first { $0.path == path }
         let who = entry?.by.last.flatMap { id in daemon.sessions.first { $0.id == id }?.title }
-        let theirs = doc.disk.map { FileDoc.changedLines(from: doc.saved, to: $0) } ?? []
-        let mine = FileDoc.changedLines(from: doc.saved, to: doc.text)
+        // Line spans only for files small enough to diff on every keystroke.
+        let small = doc.text.utf8.count < 200_000
+        let theirs = small ? doc.disk.map { FileDoc.changedLines(from: doc.saved, to: $0) } ?? [] : []
+        let mine = small ? FileDoc.changedLines(from: doc.saved, to: doc.text) : []
         return HStack(spacing: Space.s8) {
-            Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
+            Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 Text(who.map { "\($0) also changed this file" } ?? "This file changed on disk").fontWeight(.semibold).lineLimit(1)
                 Text(theirs.isEmpty ? "It changed on disk while you had unsaved edits." : "\(FileDoc.span(theirs).capitalizedFirst) changed on disk while you had unsaved edits\(mine.isEmpty ? "" : " on \(FileDoc.span(mine))").")
@@ -140,6 +142,8 @@ struct FileView: View {
         do {
             try doc.save()
             failure = nil
+        } catch is FileDoc.Changed {
+            failure = nil  // the banner says what happened
         } catch {
             failure = "Couldn’t save: \(error.localizedDescription)"
         }

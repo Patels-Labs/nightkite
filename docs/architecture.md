@@ -1,6 +1,6 @@
 # Loom architecture plan
 
-Status: plan in use. Milestone 1 (skeleton) done. Date: 7 December 2026.
+Status: plan in use. Milestones 1–3 done, 4 mostly (usage meters and handover left). Date: 8 December 2026.
 
 Fixed constraints:
 - Rust core and a Swift UI (AppKit + SwiftUI).
@@ -296,8 +296,13 @@ Loom works like the Claude Code app: you open a folder and agents run in it. The
    - **LoomKit** is a separate repo (`Patels-Labs/LoomKit`): the Glass & Motion UI components, shared with other apps. Loom depends on it from milestone 2.
    - **Deferred, on purpose:** application cursor-key mode (DECCKM) and other terminal modes in the screen header, underline/strikeout drawing, colour emoji, `loom-hold` per-agent holders, exit after 10 idle minutes, the fd handover on update, combining marks (dropped for now), pacing screens to the client's display cadence (fixed 8 ms tick for now).
 2. **Agents.** Folders, Claude Code and Codex in a folder as chat and terminal (one session, switchable), hooks plus state, the agents and Files panels, tabs and breadcrumbs, ⌘J to the next agent that needs you, the overview tab, notifications, permission prompts in chat and tiles.
+   - **Done** (PRs 4–11): folders, Claude and Codex sessions as chat or terminal, hooks and state, the Agents and Files panels, tabs, ⌘J, the overview, notifications, permission prompts. Not yet tried against real agents overnight (no quota spent): notifications, Codex, interrupt.
 3. **Editor and review.** Editor (code, Markdown, notebooks) with the agent-conflict banner, the folder's diffs with per-agent attribution, review notes, "Ask agent to commit", the palette.
+   - **Done** (PRs 14, 15, 17): ⌘K palette; Review (wire v11 `Diff`, attribution from hooks and chat tool calls, notes sent to idle chat sessions, Ask to Commit); the editor (TextKit 2 with gutter, file watching with reload-in-place and the conflict banner, Markdown preview, notebooks round-tripping byte for byte).
+   - **Deferred:** syntax highlighting (tree-sitter in loomd), a virtualised view for huge files, edit attribution surviving a daemon restart.
 4. **Sessions and polish.** Session search and archive, usage meters, Settings, empty and error states, all `--bench-*` passing, handover on update.
+   - **Done** (PRs 12, 13, 16): search and archive, Settings (with acknowledgements and the icon changer), empty and error states (missing agent with Choose…, moved folder with Locate…, core restarted note, recent folders).
+   - **Left:** usage meters (need the CLI's OAuth token, held until it can be tested with the user), handover on update.
 5. **Relay.** The `loom-relay` repo and direct paths; Mac-to-Mac first, then the iOS companion, then push. The iOS SDK ships with Xcode, so the companion builds and runs on a real iPhone; simulator runtimes aren't installed and won't be (too large), so it's tested on device.
 
 **Permission prompts (verified against the docs, to test in milestone 1)**
