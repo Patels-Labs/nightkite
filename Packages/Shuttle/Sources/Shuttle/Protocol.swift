@@ -171,10 +171,23 @@ public struct Reply: Sendable, Decodable {
         msg = try DaemonMsg(from: decoder)
     }
 
-    public init?(json data: Data) {
-        guard let r = try? JSONDecoder().decode(Reply.self, from: data) else { return nil }
-        self = r
+    public init(req: UInt32?, msg: DaemonMsg) {
+        self.req = req
+        self.msg = msg
     }
+
+    /// A reply this build can't decode (a newer daemon's message) still answers its request, as an error.
+    public init?(json data: Data) {
+        if let r = try? JSONDecoder().decode(Reply.self, from: data) {
+            self = r
+        } else if let req = (try? JSONDecoder().decode(Req.self, from: data))?.req {
+            self.init(req: req, msg: .error("Unreadable reply from Loom’s core"))
+        } else {
+            return nil
+        }
+    }
+
+    private struct Req: Decodable { let req: UInt32? }
 }
 
 // MARK: - Screens

@@ -2,7 +2,7 @@
 //! daemon; terminals don't (until per-agent holders land), so a reloaded session comes back ended and resumable.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -24,7 +24,16 @@ pub struct Store {
 impl Store {
     /// Loads `path` if it exists. Sessions that were running when the last daemon stopped are now ended.
     pub fn load(path: PathBuf) -> Store {
-        let saved: Saved = fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let saved: Saved = match fs::read(&path) {
+            Err(_) => Saved::default(),
+            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
+                // Never overwrite what we can't read (a newer build's file, a torn write): set it aside.
+                let bad = path.with_extension("json.bad");
+                eprintln!("loomd: can't read {} ({e}); moved to {}", path.display(), bad.display());
+                let _ = fs::rename(&path, &bad);
+                Saved::default()
+            }),
+        };
         let mut store = Store { path, folders: saved.folders, sessions: saved.sessions };
         for s in &mut store.sessions {
             if s.terminal.take().is_some() || s.state != SessionState::Ended {
@@ -39,7 +48,11 @@ impl Store {
     pub fn save(&self) {
         let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone() };
         let tmp = self.path.with_extension("json.tmp");
-        let ok = serde_json::to_vec_pretty(&saved).map_err(io::Error::other).and_then(|b| fs::write(&tmp, b)).and_then(|_| fs::rename(&tmp, &self.path));
+        let ok = serde_json::to_vec_pretty(&saved).map_err(io::Error::other).and_then(|b| {
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(&b)?;
+            f.sync_all()
+        }).and_then(|_| fs::rename(&tmp, &self.path));
         if let Err(e) = ok {
             eprintln!("loomd: saving {}: {e}", self.path.display());
         }
@@ -141,6 +154,19 @@ mod tests {
         assert_eq!(again.folders, vec![f]);
         let x = again.session(&id).unwrap();
         assert_eq!((x.state, x.terminal, x.title.as_str()), (SessionState::Ended, None, "Claude Code"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unreadable_file_is_set_aside_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("loomd-store-bad-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.json");
+        fs::write(&path, b"{\"folders\": [{\"future\"").unwrap();
+        let mut s = Store::load(path.clone());
+        assert!(s.folders.is_empty());
+        s.add_folder(dir.to_str().unwrap()).unwrap();
+        assert_eq!(fs::read(dir.join("state.json.bad")).unwrap(), b"{\"folders\": [{\"future\"");
         fs::remove_dir_all(dir).unwrap();
     }
 }

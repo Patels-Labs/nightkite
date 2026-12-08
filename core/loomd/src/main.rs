@@ -151,7 +151,9 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                     let Request { req, msg } = match serde_json::from_slice::<Request>(&frame.payload) {
                         Ok(m) => m,
                         Err(e) => {
-                            let _ = out.send(error(&format!("bad message: {e}"))).await;
+                            // Echo its req if it has one, so the sender's request doesn't wait forever.
+                            let req = serde_json::from_slice::<serde_json::Value>(&frame.payload).ok().and_then(|v| v.get("req")?.as_u64()).and_then(|r| u32::try_from(r).ok());
+                            let _ = out.send(reply(req, DaemonMsg::Error { message: format!("bad message: {e}") })).await;
                             continue;
                         }
                     };
@@ -253,8 +255,8 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         }
         ClientMsg::ResumeSession { id, cols, rows } => {
             let session = daemon.borrow().store.session(&id).cloned().ok_or(format!("no session {id}"))?;
-            if let Some(t) = session.terminal {
-                attach(daemon, t, conn, out, attached);
+            // A terminal whose process just exited may not be removed yet; then launch afresh.
+            if session.terminal.is_some_and(|t| attach(daemon, t, conn, out, attached)) {
                 return Ok(DaemonMsg::SessionChanged { session });
             }
             launch(daemon, &id, true, cols, rows, conn, out, attached)
@@ -337,7 +339,8 @@ fn start_terminal(
     Ok(id)
 }
 
-/// Runs a session's agent in its folder, through the user's login shell so their PATH and setup apply.
+/// Runs a session's agent in its folder, through the user's interactive login shell so their PATH and setup
+/// apply (zsh reads `.zshrc`, where most people put PATH, only when interactive).
 #[allow(clippy::too_many_arguments)]
 fn launch(daemon: &Shared, id: &str, resume: bool, cols: u16, rows: u16, conn: u64, out: &Out, attached: &mut HashSet<u32>) -> Result<DaemonMsg, String> {
     let (session, cwd, socket) = {
@@ -348,7 +351,7 @@ fn launch(daemon: &Shared, id: &str, resume: bool, cols: u16, rows: u16, conn: u
     };
     let (program, args) = match agent_command(&session, resume) {
         None => (None, vec![]),
-        Some(cmd) => (Some(login_shell()), vec!["-l".into(), "-c".into(), cmd]),
+        Some(cmd) => (Some(login_shell()), vec!["-l".into(), "-i".into(), "-c".into(), cmd]),
     };
     let env = vec![("LOOM_SESSION".into(), session.id.clone()), ("LOOM_SOCKET".into(), socket)];
     let started = start_terminal(daemon, program, args, Some(cwd), cols, rows, env, Some(session.id.clone()));

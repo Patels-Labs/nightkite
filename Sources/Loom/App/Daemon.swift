@@ -66,6 +66,7 @@ final class Daemon {
     @discardableResult
     func request(_ msg: ClientMsg, handler: Handler? = nil) async -> DaemonMsg {
         guard let conn = await connection() else { return .error("Loom’s core isn’t running") }
+        guard self.conn === conn else { return .error("Loom’s core stopped") }  // closed while we connected
         nextReq &+= 1
         let req = nextReq
         return await withCheckedContinuation { reply in

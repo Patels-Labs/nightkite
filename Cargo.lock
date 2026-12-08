@@ -181,6 +181,7 @@ dependencies = [
  "alacritty_terminal",
  "libc",
  "loom-proto",
+ "serde",
  "serde_json",
  "tokio",
 ]
