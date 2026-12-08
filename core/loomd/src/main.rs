@@ -574,6 +574,7 @@ fn ended(daemon: &Shared, session: &str, id: u32) {
 fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>, cwd: String, env: Vec<(String, String)>, prompt: Option<&str>) -> std::io::Result<u32> {
     use std::process::Stdio;
     use tokio::io::AsyncBufReadExt;
+    let cwd_for_history = cwd.clone();
     let mut child = tokio::process::Command::new(program)
         .args(args)
         .current_dir(cwd)
@@ -593,7 +594,9 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
         d.procs.insert(id, Proc { input: input.clone(), kill: kill.clone() });
         id
     };
-    daemon.borrow_mut().chats.entry(session.to_string()).or_default();
+    // A chat this daemon hasn't kept (it restarted, or the session was in the terminal) starts from the transcript.
+    let transcript = chat::transcript(&cwd_for_history, session);
+    daemon.borrow_mut().chats.entry(session.to_string()).or_insert_with(|| Chat::from_transcript(&transcript));
     let _ = input.send(chat::initialize());
     if let Some(p) = prompt {
         let _ = input.send(chat::user_line(p));

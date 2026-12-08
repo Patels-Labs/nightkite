@@ -341,7 +341,12 @@ impl Chat {
         let mut c = Chat::default();
         let Ok(mut f) = std::fs::File::open(path) else { return c };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-        let skip_first = len > HISTORY_BYTES && f.seek(SeekFrom::Start(len - HISTORY_BYTES)).is_ok(); // mid-line: drop it
+        // Long: start 16 MB from the end, after the line that cuts through (unless it starts exactly there).
+        let mut skip_first = false;
+        if len > HISTORY_BYTES && f.seek(SeekFrom::Start(len - HISTORY_BYTES - 1)).is_ok() {
+            let mut before = [0u8];
+            skip_first = std::io::Read::read_exact(&mut f, &mut before).is_ok() && before[0] != b'\n';
+        }
         let mut lines = std::io::BufReader::new(f).split(b'\n').skip(usize::from(skip_first));
         while let Some(Ok(line)) = lines.next() {
             let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
