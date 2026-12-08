@@ -990,10 +990,11 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         }
         if session.agent == Agent::Claude {
             let loomd = std::env::current_exe().map_err(|e| format!("can't find loomd: {e}"))?;
-            env.push(("LOOM_SETTINGS".into(), hooks::settings(&loomd)));
             // Loom's statusline reads the rate limits, then shows yours.
-            if let Some(cmd) = limits::user_statusline(Path::new(&cwd)) {
-                env.push(("LOOM_STATUSLINE".into(), cmd));
+            let yours = limits::user_statusline(Path::new(&cwd));
+            env.push(("LOOM_SETTINGS".into(), hooks::settings(&loomd, yours.as_ref())));
+            if let Some(cmd) = yours.as_ref().and_then(|v| v["command"].as_str()) {
+                env.push(("LOOM_STATUSLINE".into(), cmd.to_string()));
             }
         }
         start_terminal(daemon, program, args, Some(cwd), cols, rows, env, Some(session.id.clone()))
@@ -1126,15 +1127,16 @@ fn broadcast(daemon: &Shared, msg: DaemonMsg) {
         if out.try_send(frame.clone()).is_err() {
             let d = daemon.clone();
             tokio::task::spawn_local(async move {
-                let (state, prefs) = {
+                let (state, prefs, limits) = {
                     let d = d.borrow();
-                    (DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }, d.store.prefs())
+                    (DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }, d.store.prefs(), d.store.limits())
                 };
                 // The whole picture, in place of whatever was dropped (a Prefs among it).
                 // ponytail: a broadcast that try_sends while this waits can arrive first and be rolled back by this
                 // older snapshot; queue the snapshot in order (or drop and resubscribe) if that ever shows.
                 let _ = out.send(reply(None, state)).await;
                 let _ = out.send(reply(None, prefs)).await;
+                let _ = out.send(reply(None, limits)).await;
             });
         }
     }

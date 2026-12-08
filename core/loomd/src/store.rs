@@ -106,7 +106,9 @@ impl Store {
         let mut changed = false;
         for l in new {
             match self.limits.iter_mut().find(|o| o.window == l.window) {
-                Some(o) if o.used.round() == l.used.round() && o.resets_at == l.resets_at => {}
+                // Sessions report in any order: within one window use only grows, so an older report (a lower
+                // percent for the same reset, or an earlier reset) is stale and dropped.
+                Some(o) if l.resets_at < o.resets_at || (l.resets_at == o.resets_at && l.used.round() <= o.used.round()) => {}
                 Some(o) => { *o = l; changed = true; }
                 None => { self.limits.push(l); changed = true; }
             }
@@ -253,6 +255,21 @@ mod tests {
         assert!(s.folders.is_empty());
         s.add_folder(dir.to_str().unwrap()).unwrap();
         assert_eq!(fs::read(dir.join("state.json.bad")).unwrap(), b"{\"folders\": [{\"future\"");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stale_limits_never_roll_the_meter_back() {
+        let dir = std::env::temp_dir().join(format!("loomd-store-limits-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut s = Store::load(dir.join("state.json"));
+        let l = |used, resets_at| vec![Limit { window: "five_hour".into(), used, resets_at }];
+        assert!(s.set_limits(l(40.0, 100)));
+        assert!(!s.set_limits(l(30.0, 100)), "an older report for the same window");
+        assert!(!s.set_limits(l(40.2, 100)), "same percent");
+        assert!(s.set_limits(l(45.0, 100)));
+        assert!(s.set_limits(l(2.0, 200)), "a new window starts low");
+        assert!(!s.set_limits(l(45.0, 100)), "the old window is gone");
         fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -16,13 +16,17 @@ const EVENTS: [&str; 9] = [
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied", "Notification", "PermissionRequest", "Stop",
 ];
 
-/// Settings JSON for one Claude session: every event runs `<loomd> hook`.
-pub fn settings(loomd: &Path) -> String {
+/// Settings JSON for one Claude session: every event runs `<loomd> hook`, and `<loomd> statusline` is the statusline,
+/// keeping your statusline's other settings (its padding).
+pub fn settings(loomd: &Path, yours: Option<&Value>) -> String {
     let command = format!("'{}' hook", loomd.to_string_lossy().replace('\'', "'\\''"));
     let hook = json!([{ "matcher": "*", "hooks": [{ "type": "command", "command": command, "timeout": 5 }] }]);
     let hooks: serde_json::Map<String, Value> = EVENTS.iter().map(|e| (e.to_string(), hook.clone())).collect();
     let statusline = format!("'{}' statusline", loomd.to_string_lossy().replace('\'', "'\\''"));
-    json!({ "hooks": hooks, "statusLine": { "type": "command", "command": statusline } }).to_string()
+    let mut line = yours.filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+    line["type"] = json!("command");
+    line["command"] = json!(statusline);
+    json!({ "hooks": hooks, "statusLine": line }).to_string()
 }
 
 /// `loomd hook`: reads the event Claude Code writes on stdin and sends it to the daemon named by `$LOOM_SOCKET`,
@@ -179,9 +183,11 @@ mod tests {
 
     #[test]
     fn settings_run_this_binary_for_every_event() {
-        let v: Value = serde_json::from_str(&settings(Path::new("/Apps/Lo'om.app/loomd"))).unwrap();
+        let v: Value = serde_json::from_str(&settings(Path::new("/Apps/Lo'om.app/loomd"), Some(&json!({"type": "command", "command": "mine", "padding": 2})))).unwrap();
         for e in EVENTS {
             assert_eq!(v["hooks"][e][0]["hooks"][0]["command"], "'/Apps/Lo'\\''om.app/loomd' hook");
         }
+        assert_eq!(v["statusLine"]["command"], "'/Apps/Lo'\\''om.app/loomd' statusline");
+        assert_eq!(v["statusLine"]["padding"], 2);
     }
 }

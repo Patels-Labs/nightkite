@@ -21,7 +21,7 @@ pub fn from_stream(v: &Value) -> Option<Vec<Limit>> {
     let windows = v["rate_limit_info"]["unifiedWindows"].as_object()?;
     let limits: Vec<Limit> = windows
         .iter()
-        .filter_map(|(name, w)| Some(Limit { window: name.clone(), used: w["utilization"].as_f64()? * 100.0, resets_at: w["resetsAt"].as_u64()? }))
+        .filter_map(|(name, w)| Some(Limit { window: name.clone(), used: w["utilization"].as_f64()? * 100.0, resets_at: secs(&w["resetsAt"])? }))
         .collect();
     (!limits.is_empty()).then_some(limits)
 }
@@ -31,21 +31,30 @@ pub fn from_statusline(v: &Value) -> Option<Vec<Limit>> {
     let windows = v["rate_limits"].as_object()?;
     let limits: Vec<Limit> = windows
         .iter()
-        .filter_map(|(name, w)| Some(Limit { window: name.clone(), used: w["used_percentage"].as_f64()?, resets_at: w["resets_at"].as_u64()? }))
+        .filter_map(|(name, w)| Some(Limit { window: name.clone(), used: w["used_percentage"].as_f64()?, resets_at: secs(&w["resets_at"])? }))
         .collect();
     (!limits.is_empty()).then_some(limits)
 }
 
-/// Your own statusline command for a session in `cwd`, as Claude would pick it: the folder's local settings, then
-/// its shared ones, then yours.
-pub fn user_statusline(cwd: &Path) -> Option<String> {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from)?;
-    let files = [cwd.join(".claude/settings.local.json"), cwd.join(".claude/settings.json"), home.join(".claude/settings.json")];
+/// Your own statusline (its `statusLine` object, a command one) for a session in `cwd`, as Claude would pick it:
+/// the folder's local settings, then its shared ones, then yours (in `$CLAUDE_CONFIG_DIR`, or `~/.claude`).
+/// ponytail: managed (enterprise) settings aren't read; a statusline set only there shows blank in Loom.
+pub fn user_statusline(cwd: &Path) -> Option<Value> {
+    let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".claude")));
+    let mut files = vec![cwd.join(".claude/settings.local.json"), cwd.join(".claude/settings.json")];
+    files.extend(config.map(|c| c.join("settings.json")));
     files.iter().find_map(|f| {
         let v: Value = serde_json::from_slice(&std::fs::read(f).ok()?).ok()?;
         let line = v.get("statusLine")?;
-        (line["type"] == "command").then(|| line["command"].as_str().map(str::to_string)).flatten()
+        (line["type"] == "command" && line["command"].is_string()).then(|| line.clone())
     })
+}
+
+/// A Unix time Claude may write as an integer or a float.
+fn secs(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64))
 }
 
 /// `loomd statusline`: Claude's statusline. Tells the daemon at `$LOOM_SOCKET` the limits in Claude's input, then
@@ -61,17 +70,21 @@ pub fn statusline() -> ExitCode {
         drop(stdin);
         Some(child)
     });
+    // Yours is printed and stdout closed before the daemon is told, so a slow daemon never holds up what you see.
+    let code = match yours.map(|c| c.wait_with_output()) {
+        None => ExitCode::SUCCESS,
+        Some(Ok(out)) => {
+            let mut stdout = std::io::stdout();
+            let _ = stdout.write_all(&out.stdout).and_then(|_| stdout.flush());
+            if out.status.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+        }
+        Some(Err(_)) => ExitCode::FAILURE,
+    };
+    unsafe { libc::close(1) };
     if let (Ok(socket), Some(limits)) = (std::env::var("LOOM_SOCKET"), serde_json::from_slice(&input).ok().as_ref().and_then(from_statusline)) {
         let _ = crate::hooks::tell(&socket, ClientMsg::Limits { limits }, Duration::from_millis(500));
     }
-    let Some(child) = yours else { return ExitCode::SUCCESS };
-    match child.wait_with_output() {
-        Ok(out) => {
-            let _ = std::io::stdout().write_all(&out.stdout);
-            if out.status.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
-        }
-        Err(_) => ExitCode::FAILURE,
-    }
+    code
 }
 
 #[cfg(test)]
@@ -98,6 +111,8 @@ mod tests {
         assert_eq!(l.len(), 2);
         assert!(l.iter().any(|x| x.window == "seven_day" && x.used == 6.0 && x.resets_at == 1797314400));
         assert_eq!(from_statusline(&json!({"model": {}})), None);
+        let float = json!({"rate_limits": {"five_hour": {"used_percentage": 5.5, "resets_at": 1796762400.0}}});
+        assert_eq!(from_statusline(&float).unwrap()[0].resets_at, 1796762400);
     }
 
     #[test]
@@ -105,9 +120,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("loom-sl-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".claude")).unwrap();
         std::fs::write(dir.join(".claude/settings.json"), r#"{"statusLine":{"type":"command","command":"echo shared"}}"#).unwrap();
-        assert_eq!(user_statusline(&dir).as_deref(), Some("echo shared"));
+        assert_eq!(user_statusline(&dir).unwrap()["command"], "echo shared");
         std::fs::write(dir.join(".claude/settings.local.json"), r#"{"statusLine":{"type":"command","command":"echo mine"}}"#).unwrap();
-        assert_eq!(user_statusline(&dir).as_deref(), Some("echo mine"));
+        assert_eq!(user_statusline(&dir).unwrap()["command"], "echo mine");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
