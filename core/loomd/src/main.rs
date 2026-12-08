@@ -53,7 +53,8 @@ struct Proc {
 }
 
 struct Watch {
-    _watcher: notify::RecommendedWatcher,
+    /// Set once it's watching: starting one can block (macOS may be asking whether loomd may read the folder).
+    _watcher: Option<notify::RecommendedWatcher>,
     conns: HashMap<u64, Out>,
 }
 type Shared = Rc<RefCell<Daemon>>;
@@ -333,16 +334,34 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let path = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)).ok_or(format!("no folder {folder}"))?;
             let mut d = daemon.borrow_mut();
             if !d.watches.contains_key(&folder) {
+                d.watches.insert(folder, Watch { _watcher: None, conns: HashMap::new() });
                 let tx = d.changed.clone();
-                let (root, ignored) = (path.clone(), files::gitignore(&path));
-                let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
-                    if e.is_ok_and(|e| files::matters(&root, &ignored, &e.paths)) {
-                        let _ = tx.send(folder);
+                let daemon = daemon.clone();
+                // Off the event loop: opening the folder can wait on a macOS privacy prompt, and that must not stop
+                // every other client.
+                tokio::task::spawn_local(async move {
+                    let made = tokio::task::spawn_blocking(move || {
+                        let ignored = files::gitignore(&path);
+                        let root = path.clone();
+                        let mut w = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
+                            if e.is_ok_and(|e| files::matters(&root, &ignored, &e.paths)) {
+                                let _ = tx.send(folder);
+                            }
+                        })?;
+                        notify::Watcher::watch(&mut w, &path, notify::RecursiveMode::Recursive).map(|_| w)
+                    })
+                    .await;
+                    match made {
+                        // Still wanted (nobody unwatched while it started): keep it.
+                        Ok(Ok(w)) => {
+                            if let Some(watch) = daemon.borrow_mut().watches.get_mut(&folder) {
+                                watch._watcher = Some(w);
+                            }
+                        }
+                        Ok(Err(e)) => eprintln!("loomd: can't watch folder {folder}: {e}"),
+                        Err(_) => {}
                     }
-                })
-                .map_err(|e| format!("can't watch {}: {e}", path.display()))?;
-                notify::Watcher::watch(&mut watcher, &path, notify::RecursiveMode::Recursive).map_err(|e| format!("can't watch {}: {e}", path.display()))?;
-                d.watches.insert(folder, Watch { _watcher: watcher, conns: HashMap::new() });
+                });
             }
             d.watches.get_mut(&folder).unwrap().conns.insert(conn, out.clone());
             drop(d);
@@ -363,7 +382,21 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         ClientMsg::Subscribe => {
             let mut d = daemon.borrow_mut();
             d.subscribers.insert(conn, out.clone());
+            let (prefs, out) = (reply(None, DaemonMsg::Prefs { archive_after: d.store.archive_after }), out.clone());
+            tokio::task::spawn_local(async move {
+                let _ = out.send(prefs).await;
+            });
             Ok(DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() })
+        }
+        ClientMsg::SetArchiveAfter { days } => {
+            {
+                let mut d = daemon.borrow_mut();
+                d.store.archive_after = days;
+                d.store.save();
+            }
+            broadcast(daemon, DaemonMsg::Prefs { archive_after: days });
+            archive_now(daemon);
+            Ok(DaemonMsg::Done)
         }
         ClientMsg::AddFolder { path } => {
             let folder = daemon.borrow_mut().store.add_folder(&path).map_err(|e| format!("{path}: {e}"))?;
@@ -896,22 +929,27 @@ fn broadcast(daemon: &Shared, msg: DaemonMsg) {
     }
 }
 
-/// Sessions not running and quiet this long move to the archive. They're never deleted unless you do it.
-// ponytail: fixed at 7 days; Settings → General sets it once Settings exists.
-const ARCHIVE_AFTER: u64 = 7 * 24 * 3600;
+/// Archives sessions that aren't running and have been quiet for the set number of days. Never deletes one.
+fn archive_now(daemon: &Shared) {
+    let days = daemon.borrow().store.archive_after;
+    if days == 0 {
+        return;
+    }
+    let cutoff = store::now().saturating_sub(u64::from(days) * 24 * 3600);
+    let quiet: Vec<String> =
+        daemon.borrow().store.sessions.iter().filter(|s| !s.archived && s.terminal.is_none() && s.active < cutoff).map(|s| s.id.clone()).collect();
+    for id in quiet {
+        let changed = daemon.borrow_mut().store.update(&id, |s| s.archived = true);
+        if let Some(session) = changed {
+            broadcast(daemon, DaemonMsg::SessionChanged { session });
+        }
+    }
+}
 
 /// Archives quiet sessions now and every hour.
 async fn archive_quiet(daemon: Shared) {
     loop {
-        let cutoff = store::now().saturating_sub(ARCHIVE_AFTER);
-        let quiet: Vec<String> =
-            daemon.borrow().store.sessions.iter().filter(|s| !s.archived && s.terminal.is_none() && s.active < cutoff).map(|s| s.id.clone()).collect();
-        for id in quiet {
-            let changed = daemon.borrow_mut().store.update(&id, |s| s.archived = true);
-            if let Some(session) = changed {
-                broadcast(&daemon, DaemonMsg::SessionChanged { session });
-            }
-        }
+        archive_now(&daemon);
         tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
     }
 }

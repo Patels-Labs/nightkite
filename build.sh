@@ -13,6 +13,7 @@ MODE="${1:-}"
 # which talk to a real debug loomd. The Xcode build itself compiles loomd into Contents/Helpers.
 cargo test --locked --workspace -q
 cargo build --locked -p loomd -q
+python3 scripts/acknowledgements.py --check   # Settings → Acknowledgements lists what loomd really ships
 swift test --package-path Packages/Shuttle -q 2>&1 | grep -E "error|failed|passed after" | tail -3
 
 [[ project.yml -nt Loom.xcodeproj/project.pbxproj ]] && xcodegen -q
