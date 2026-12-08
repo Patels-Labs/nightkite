@@ -24,7 +24,10 @@ struct MainWindow: View {
         .ignoresSafeArea()
         .frame(minWidth: 1120, minHeight: 520)
         .task { await daemon.start() }
-        .onChange(of: daemon.sessions) { if daemon.loaded { workspace.prune(to: daemon.sessions) } }
+        .onChange(of: daemon.sessions) {
+            Notifier.shared.badge(daemon.sessions)
+            if daemon.loaded { workspace.prune(to: daemon.sessions) }
+        }
         .background {
             // ⌘N with no folder yet: there's nowhere to start an agent, so open one first.
             if daemon.folders.isEmpty { Button("") { workspace.openFolder() }.keyboardShortcut("n").hidden() }

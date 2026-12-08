@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 5; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 6; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -135,6 +135,8 @@ pub enum ClientMsg {
     /// Replies `Files` now, then sends `Files` again whenever the folder changes on disk, until `UnwatchFiles`.
     WatchFiles { folder: u32 },
     UnwatchFiles { folder: u32 },
+    /// An agent's hook event (Claude Code's JSON, as its hook received it), from `loomd hook`. Replies `Done`.
+    Hook { session: String, event: serde_json::Value },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

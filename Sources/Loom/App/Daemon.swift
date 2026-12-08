@@ -201,7 +201,9 @@ final class Daemon {
         case let .files(folder, branch, entries, truncated):
             if watched[folder] != nil { files[folder] = FolderFiles(branch: branch, tree: FileTree(entries), truncated: truncated) }
         case let .sessionChanged(s):
+            let old = sessions.first { $0.id == s.id }?.state
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }
+            Notifier.shared.changed(s, from: old)
         case let .sessionRemoved(id):
             sessions.removeAll { $0.id == id }
         case let .exited(id):

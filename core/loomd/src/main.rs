@@ -2,6 +2,7 @@
 //! Usage: loomd [--socket PATH] | loomd --self-test
 
 mod files;
+mod hooks;
 mod selftest;
 mod store;
 mod terminal;
@@ -63,6 +64,24 @@ fn main() -> ExitCode {
         unsafe { libc::signal(sig, libc::SIG_DFL) };
     }
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "hook") {
+        return hooks::run();
+    }
+    // Started from inside a Claude Code session (a terminal in one, say), we'd hand its markers to every agent,
+    // and Claude would think it's a child session: no transcript, so no resume.
+    const KEEP: [&str; 9] = [
+        "USE_BEDROCK", "USE_VERTEX", "USE_FOUNDRY", "SKIP_BEDROCK_AUTH", "SKIP_VERTEX_AUTH", "OAUTH_TOKEN", "MAX_OUTPUT_TOKENS",
+        "DISABLE_NONESSENTIAL_TRAFFIC", "API_KEY_HELPER_TTL_MS",
+    ]; // the user's own configuration
+    for (k, _) in std::env::vars_os() {
+        let k = k.to_string_lossy().into_owned();
+        let host = k.strip_prefix("CLAUDE_CODE_").is_some_and(|rest| !KEEP.contains(&rest))
+            || k.starts_with("CLAUDE_AGENT_SDK_")
+            || matches!(k.as_str(), "CLAUDECODE" | "CLAUDE_PID" | "CLAUDE_EFFORT");
+        if host {
+            unsafe { std::env::remove_var(&k) }; // single-threaded here, before the runtime starts
+        }
+    }
     if args.iter().any(|a| a == "--self-test") {
         return selftest::run();
     }
@@ -238,6 +257,24 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             send(daemon, id, Cmd::Close);
             Ok(DaemonMsg::Done)
         }
+        ClientMsg::Hook { session, event } => {
+            if let Some((state, detail)) = hooks::state(&event) {
+                let changed = daemon.borrow_mut().store.update(&session, |s| {
+                    // Only a running session moves; a late hook can't revive an ended one. While it waits on you, a
+                    // parallel tool starting doesn't hide the question; finishing, stopping or a new prompt do.
+                    // ponytail: a late permission Notification after the answer can leave it waiting until the next event.
+                    let starts_tool = event.get("hook_event_name").and_then(|e| e.as_str()) == Some("PreToolUse");
+                    if s.terminal.is_some() && !(s.state == SessionState::NeedsYou && starts_tool) {
+                        s.state = state;
+                        s.detail = detail;
+                    }
+                });
+                if let Some(session) = changed {
+                    broadcast(daemon, DaemonMsg::SessionChanged { session });
+                }
+            }
+            Ok(DaemonMsg::Done)
+        }
         ClientMsg::WatchFiles { folder } => {
             let path = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)).ok_or(format!("no folder {folder}"))?;
             let mut d = daemon.borrow_mut();
@@ -325,8 +362,12 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                     if let Some(a) = archived {
                         s.archived = a;
                     }
-                })
-                .ok_or(format!("no session {id}"))?;
+                });
+            let Some(session) = session else {
+                // Nothing changed: answer with it as it is.
+                let s = daemon.borrow().store.session(&id).cloned();
+                return s.map(|session| DaemonMsg::SessionChanged { session }).ok_or(format!("no session {id}"));
+            };
             broadcast(daemon, DaemonMsg::SessionChanged { session: session.clone() });
             Ok(DaemonMsg::SessionChanged { session })
         }
@@ -410,6 +451,10 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
     if let Some(p) = prompt {
         env.push(("LOOM_PROMPT".into(), p.to_string()));
     }
+    if session.agent == Agent::Claude {
+        let loomd = std::env::current_exe().map_err(|e| format!("can't find loomd: {e}"))?;
+        env.push(("LOOM_SETTINGS".into(), hooks::settings(&loomd)));
+    }
     let started = start_terminal(daemon, program, args, Some(cwd), cols, rows, env, Some(session.id.clone()));
     let session = daemon
         .borrow_mut()
@@ -417,7 +462,8 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         .update(id, |s| match &started {
             Ok(t) => {
                 s.terminal = Some(*t);
-                s.state = if s.agent == Agent::Shell { SessionState::Idle } else { SessionState::Starting };
+                // Claude reports through hooks; a shell and Codex (no hooks yet) are simply ready.
+                s.state = if s.agent == Agent::Claude { SessionState::Starting } else { SessionState::Idle };
                 s.detail.clear();
             }
             Err(e) => {
@@ -427,6 +473,23 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         })
         .ok_or("session vanished")?;
     broadcast(daemon, DaemonMsg::SessionChanged { session: session.clone() });
+    if session.state == SessionState::Starting {
+        // No hook yet after a while: Claude is asking something in the terminal (trusting the folder, signing in)
+        // or hooks are off. Either way it's waiting on you.
+        let (d, id, t) = (daemon.clone(), session.id.clone(), session.terminal);
+        tokio::task::spawn_local(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            let changed = d.borrow_mut().store.update(&id, |s| {
+                if s.state == SessionState::Starting && s.terminal == t {
+                    s.state = SessionState::NeedsYou;
+                    s.detail = "Waiting in the terminal".into();
+                }
+            });
+            if let Some(session) = changed {
+                broadcast(&d, DaemonMsg::SessionChanged { session });
+            }
+        });
+    }
     let t = started.map_err(|e| format!("could not start {}: {e}", session.title))?;
     attach(daemon, t, conn, out, attached);
     Ok(DaemonMsg::SessionChanged { session })
@@ -439,8 +502,8 @@ fn agent_command(s: &Session, resume: bool, prompt: Option<&str>) -> Option<Stri
     let prompt = if prompt.is_some() { " -- \"$LOOM_PROMPT\"" } else { "" };
     match (s.agent, resume) {
         (Agent::Shell, _) => None,
-        (Agent::Claude, false) => Some(format!("exec claude --session-id {}{prompt}", s.id)),
-        (Agent::Claude, true) => Some(format!("exec claude --resume {}", s.id)),
+        (Agent::Claude, false) => Some(format!("exec claude --settings \"$LOOM_SETTINGS\" --session-id {}{prompt}", s.id)),
+        (Agent::Claude, true) => Some(format!("exec claude --settings \"$LOOM_SETTINGS\" --resume {}", s.id)),
         (Agent::Codex, false) => Some(format!("exec codex{prompt}")),
         (Agent::Codex, true) => Some("exec codex resume --last".into()),
     }
@@ -463,8 +526,8 @@ mod tests {
     #[test]
     fn prompts_travel_in_the_environment_and_name_the_session() {
         let s = store::Store::load(std::env::temp_dir().join("never-saved.json")).new_session(1, Agent::Claude, None);
-        assert_eq!(agent_command(&s, false, Some("it's $HOME")).unwrap(), format!("exec claude --session-id {} -- \"$LOOM_PROMPT\"", s.id));
-        assert_eq!(agent_command(&s, true, None).unwrap(), format!("exec claude --resume {}", s.id));
+        assert_eq!(agent_command(&s, false, Some("it's $HOME")).unwrap(), format!("exec claude --settings \"$LOOM_SETTINGS\" --session-id {} -- \"$LOOM_PROMPT\"", s.id));
+        assert_eq!(agent_command(&s, true, None).unwrap(), format!("exec claude --settings \"$LOOM_SETTINGS\" --resume {}", s.id));
         assert_eq!(title_from("  Fix the login bug\nmore detail"), "Fix the login bug");
         let long = "Add a dark mode toggle to the Settings page using the existing theme tokens please";
         assert_eq!(title_from(long), "Add a dark mode toggle to the Settings page using the…");

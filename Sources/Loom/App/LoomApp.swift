@@ -16,11 +16,20 @@ struct LoomApp: App {
             }
         }
         .windowStyle(.hiddenTitleBar)
+        .commands {
+            CommandMenu("Agents") {
+                Button("Next Agent That Needs You") { Workspace.shared.nextNeedingYou(in: Daemon.shared.sessions) }
+                    .keyboardShortcut("j")
+            }
+        }
         .defaultSize(width: 1360, height: 820)
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) { Snapshot.runIfRequested() }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Notifier.shared.start()
+        Snapshot.runIfRequested()
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

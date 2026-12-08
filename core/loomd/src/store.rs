@@ -99,11 +99,18 @@ impl Store {
         self.sessions.iter().find(|s| s.id == id)
     }
 
-    /// Changes a session, stamps it active, saves, and returns the new value.
+    /// Changes a session and saves it, returning the new value; None if it's missing or nothing changed.
+    /// A change of state stamps it active (what ⌘J and the sidebar order by).
     pub fn update(&mut self, id: &str, change: impl FnOnce(&mut Session)) -> Option<Session> {
         let s = self.sessions.iter_mut().find(|s| s.id == id)?;
+        let before = s.clone();
         change(s);
-        s.active = now();
+        if *s == before {
+            return None;
+        }
+        if s.state != before.state {
+            s.active = now();
+        }
         let s = s.clone();
         self.save();
         Some(s)

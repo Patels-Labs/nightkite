@@ -348,3 +348,36 @@ fn watched_folders_send_their_files_and_changes() {
     assert_eq!(c.request(3, ClientMsg::UnwatchFiles { folder: folder.id }), DaemonMsg::Done);
     assert!(matches!(c.request(4, ClientMsg::WatchFiles { folder: 99 }), DaemonMsg::Error { .. }));
 }
+
+#[test]
+fn hooks_move_a_running_session_through_its_states() {
+    let d = Daemon::start();
+    let dir = d.socket.parent().unwrap().to_path_buf();
+    let mut watcher = d.client();
+    assert!(matches!(watcher.request(9, ClientMsg::Subscribe), DaemonMsg::State { .. }));
+    let mut c = d.client();
+    let (_, s) = folder_and_shell(&mut c, &dir);
+    let hook = |event: &str| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_loomd"))
+            .arg("hook")
+            .env("LOOM_SOCKET", &d.socket)
+            .env("LOOM_SESSION", &s.id)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(event.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success() && out.stdout.is_empty(), "a hook never gets in Claude's way");
+    };
+    let state_is = |w: &mut Client, state: SessionState, detail: &str| {
+        w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.id == s.id && session.state == state && session.detail == detail));
+    };
+    hook(r#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cargo test"}}"#);
+    state_is(&mut watcher, SessionState::Working, "Running cargo test");
+    hook(r#"{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}"#);
+    state_is(&mut watcher, SessionState::NeedsYou, "Claude needs your permission to use Bash");
+    hook(r#"{"hook_event_name":"Stop"}"#);
+    state_is(&mut watcher, SessionState::Idle, "");
+    hook("not json"); // ignored, still exits 0
+}
