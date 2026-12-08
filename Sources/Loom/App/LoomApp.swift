@@ -49,6 +49,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Appearance.apply()
         AppIcon.apply()
         Notifier.shared.start()
+        // Closing the main window quits, even with Settings open: sessions live on in loomd.
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
+            let window = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                if window?.identifier?.rawValue.hasPrefix("main") == true { NSApp.terminate(nil) }
+            }
+        }
         Snapshot.runIfRequested()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

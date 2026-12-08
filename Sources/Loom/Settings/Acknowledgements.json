@@ -211,20 +211,6 @@
    "direct": false
   },
   {
-   "name": "proc-macro2",
-   "version": "1.0.107",
-   "license": "MIT OR Apache-2.0",
-   "url": "https://github.com/dtolnay/proc-macro2",
-   "direct": false
-  },
-  {
-   "name": "quote",
-   "version": "1.0.47",
-   "license": "MIT OR Apache-2.0",
-   "url": "https://github.com/dtolnay/quote",
-   "direct": false
-  },
-  {
    "name": "regex-automata",
    "version": "0.4.19",
    "license": "MIT OR Apache-2.0",
@@ -281,13 +267,6 @@
    "direct": false
   },
   {
-   "name": "serde_derive",
-   "version": "1.0.229",
-   "license": "MIT OR Apache-2.0",
-   "url": "https://github.com/serde-rs/serde",
-   "direct": false
-  },
-  {
    "name": "serde_json",
    "version": "1.0.157",
    "license": "MIT OR Apache-2.0",
@@ -323,32 +302,11 @@
    "direct": false
   },
   {
-   "name": "syn",
-   "version": "3.0.10",
-   "license": "MIT OR Apache-2.0",
-   "url": "https://github.com/dtolnay/syn",
-   "direct": false
-  },
-  {
    "name": "tokio",
    "version": "1.54.1",
    "license": "MIT",
    "url": "https://github.com/tokio-rs/tokio",
    "direct": true
-  },
-  {
-   "name": "tokio-macros",
-   "version": "2.7.2",
-   "license": "MIT",
-   "url": "https://github.com/tokio-rs/tokio",
-   "direct": false
-  },
-  {
-   "name": "unicode-ident",
-   "version": "1.0.27",
-   "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
-   "url": "https://github.com/dtolnay/unicode-ident",
-   "direct": false
   },
   {
    "name": "unicode-width",

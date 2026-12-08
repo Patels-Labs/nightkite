@@ -78,7 +78,7 @@ struct SettingsView: View {
 
     private func pageRow(_ p: Page) -> some View {
         let on = page == p
-        return HStack(spacing: Space.s8) {
+        return Button { select(p) } label: { HStack(spacing: Space.s8) {
             Image(systemName: p.symbol)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white)
@@ -97,11 +97,11 @@ struct SettingsView: View {
             }
         }
         .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         .hoverFill(radius: Radius.smMax)
-        .onTapGesture { select(p) }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction(.default) { select(p) }
+        .accessibilityLabel(p.rawValue)
+        .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 
     private func select(_ p: Page) {
@@ -193,7 +193,7 @@ private struct GeneralPage: View {
     let daemon: Daemon
     @AppStorage(Appearance.key) private var theme = Appearance.auto.rawValue
     @AppStorage(AppIcon.key) private var icon = ""
-    @State private var atLogin = SMAppService.mainApp.status == .enabled
+    @State private var login = SMAppService.mainApp.status
     @State private var loginError: String?
 
     var body: some View {
@@ -226,10 +226,17 @@ private struct GeneralPage: View {
         }
 
         SettingsGroup(title: "Startup", foot: loginError ?? "") {
-            SettingsRow(label: "Open Loom at login") {
-                Toggle("Open Loom at login", isOn: Binding(get: { atLogin }, set: setLogin)).toggleStyle(.switch).labelsHidden()
+            SettingsRow(label: "Open Loom at login", detail: login == .requiresApproval ? "Waiting for you to allow it in System Settings" : "") {
+                if login == .requiresApproval {
+                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(QuietCapsuleButtonStyle.small)
+                }
+                Toggle("Open Loom at login", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
+                    .toggleStyle(.switch).labelsHidden()
             }
         }
+        // It can change in System Settings while this is open.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in login = SMAppService.mainApp.status }
+        .onAppear { login = SMAppService.mainApp.status }
     }
 
     private func setLogin(_ on: Bool) {
@@ -239,7 +246,7 @@ private struct GeneralPage: View {
         } catch {
             loginError = "macOS didn’t allow it: \(error.localizedDescription)"
         }
-        atLogin = SMAppService.mainApp.status == .enabled
+        login = SMAppService.mainApp.status
     }
 }
 
@@ -317,17 +324,19 @@ private struct IconPicker: View {
 
 private struct AgentsPage: View {
     struct Found: Equatable, Sendable { let path: String; let version: String }
-    @State private var found: [Agent: Found?] = [:]
+    /// What was found, kept while the app runs: looking means starting a login shell per agent.
+    @MainActor private static var cache: [Agent: Found?] = [:]
+    @State private var found: [Agent: Found?] = Self.cache
 
     var body: some View {
-        SettingsGroup(title: "Installed", foot: "Loom finds agents on your PATH, as your login shell sees it. Each agent signs in and manages its own branches.") {
+        SettingsGroup(title: "Installed", foot: "Loom finds agents on your PATH, as the shell it starts them in sees it. Each agent signs in and manages its own branches.") {
             ForEach([Agent.claude, .codex], id: \.self) { agent in
                 SettingsRow(label: agent.name, detail: detail(agent)) {
                     if case let found?? = found[agent] { mono(found.version) }
                 }
             }
         }
-        .task { await detect() }
+        .task { if found.count < 2 { await detect() } }
     }
 
     private func detail(_ agent: Agent) -> String {
@@ -338,17 +347,26 @@ private struct AgentsPage: View {
         }
     }
 
-    /// `command -v` and `--version` in the user's login shell, which is where Loom starts agents.
     private func detect() async {
         await withTaskGroup(of: (Agent, Found?).self) { group in
             for (agent, command) in [(Agent.claude, "claude"), (.codex, "codex")] {
-                group.addTask {
-                    let lines = Self.shell("p=$(command -v \(command)) && echo \"$p\" && \"$p\" --version 2>/dev/null | head -1").split(separator: "\n").map(String.init)
-                    return (agent, lines.first.map { Found(path: ($0 as NSString).abbreviatingWithTildeInPath, version: lines.dropFirst().first.map(Self.version) ?? "") })
-                }
+                group.addTask { (agent, await Self.find(command)) }
             }
-            for await (agent, f) in group { found[agent] = f }
+            for await (agent, f) in group {
+                found[agent] = f
+                Self.cache[agent] = f
+            }
         }
+    }
+
+    /// Its path and `--version`, in the shell loomd starts agents in (`$SHELL -l -i -c`).
+    nonisolated private static func find(_ command: String) async -> Found? {
+        let out = await shell("p=$(command -v \(command)) && echo \"$p\" && \"$p\" --version 2>/dev/null | head -1")
+        let lines = out.split(separator: "\n").map(String.init)
+        // An alias or function prints its definition, not a path: count only a real file.
+        guard let path = lines.first(where: { $0.hasPrefix("/") }) else { return nil }
+        let version = lines.drop { $0 != path }.dropFirst().first.map(Self.version) ?? ""
+        return Found(path: (path as NSString).abbreviatingWithTildeInPath, version: version)
     }
 
     /// "2.1.4 (Claude Code)" → "2.1.4".
@@ -356,17 +374,26 @@ private struct AgentsPage: View {
         line.split(separator: " ").first { $0.first?.isNumber == true }.map(String.init) ?? line
     }
 
-    nonisolated private static func shell(_ script: String) -> String {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
-        p.arguments = ["-l", "-c", script]
-        let pipe = Pipe()
-        p.standardOutput = pipe
-        p.standardError = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return "" }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Runs `script` and gives its output; a shell that takes over 5 s (a profile waiting on something) is stopped.
+    nonisolated private static func shell(_ script: String) async -> String {
+        await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
+                p.arguments = ["-l", "-i", "-c", script]
+                let pipe = Pipe()
+                p.standardOutput = pipe
+                p.standardError = FileHandle.nullDevice
+                p.standardInput = FileHandle.nullDevice
+                guard (try? p.run()) != nil else { return done.resume(returning: "") }
+                let timer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timer)
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()  // ends when the shell exits or is stopped
+                p.waitUntilExit()
+                timer.cancel()
+                done.resume(returning: String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
     }
 }
 

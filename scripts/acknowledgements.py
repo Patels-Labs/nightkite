@@ -10,18 +10,20 @@ pkgs = {p["id"]: p for p in meta["packages"]}
 nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
 ours = {p["id"] for p in meta["packages"] if p["source"] is None}
 
-def shipped(start):
+loomd = next(i for i in ours if pkgs[i]["name"] == "loomd")
+direct = {d["pkg"] for d in nodes[loomd]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])}
+crates = []
+macros = {i for i, p in pkgs.items() if any("proc-macro" in t["kind"] for t in p["targets"])}
+
+def shipped(start):  # proc macros are left out: they run in the compiler, not in loomd
     seen, todo = set(), [start]
     while todo:
         n = nodes[todo.pop()]
         for d in n["deps"]:
-            if any(k["kind"] is None for k in d["dep_kinds"]) and d["pkg"] not in seen:
+            if any(k["kind"] is None for k in d["dep_kinds"]) and d["pkg"] not in seen and d["pkg"] not in macros:
                 seen.add(d["pkg"]); todo.append(d["pkg"])
     return seen
 
-loomd = next(i for i in ours if pkgs[i]["name"] == "loomd")
-direct = {d["pkg"] for d in nodes[loomd]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])}
-crates = []
 for i in sorted(shipped(loomd) - ours, key=lambda i: pkgs[i]["name"]):
     p = pkgs[i]
     crates.append({"name": p["name"], "version": p["version"], "license": p.get("license") or "See its repository",

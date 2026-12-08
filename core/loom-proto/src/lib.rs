@@ -200,7 +200,8 @@ pub enum DaemonMsg {
         archived: Option<bool>,
         hits: Vec<SearchHit>,
     },
-    /// The daemon's settings: sent after `Subscribe`'s `State`, and to every subscriber when one changes.
+    /// The daemon's settings: sent on `Subscribe` (not necessarily after its `State`), and to every subscriber when
+    /// one changes.
     Prefs {
         #[serde(rename = "archiveAfter")]
         archive_after: u32,

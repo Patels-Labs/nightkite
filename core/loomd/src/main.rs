@@ -55,6 +55,8 @@ struct Proc {
 struct Watch {
     /// Set once it's watching: starting one can block (macOS may be asking whether loomd may read the folder).
     _watcher: Option<notify::RecommendedWatcher>,
+    /// Which start this entry belongs to, so a slow start that outlived an unwatch can't land in a newer entry.
+    generation: u64,
     conns: HashMap<u64, Out>,
 }
 type Shared = Rc<RefCell<Daemon>>;
@@ -334,7 +336,9 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let path = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)).ok_or(format!("no folder {folder}"))?;
             let mut d = daemon.borrow_mut();
             if !d.watches.contains_key(&folder) {
-                d.watches.insert(folder, Watch { _watcher: None, conns: HashMap::new() });
+                static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                d.watches.insert(folder, Watch { _watcher: None, generation, conns: HashMap::new() });
                 let tx = d.changed.clone();
                 let daemon = daemon.clone();
                 // Off the event loop: opening the folder can wait on a macOS privacy prompt, and that must not stop
@@ -351,15 +355,33 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                         notify::Watcher::watch(&mut w, &path, notify::RecursiveMode::Recursive).map(|_| w)
                     })
                     .await;
+                    let mut d = daemon.borrow_mut();
+                    // Still wanted (nobody unwatched, or rewatched, while it started)?
+                    if d.watches.get(&folder).is_none_or(|w| w.generation != generation) {
+                        return;
+                    }
                     match made {
-                        // Still wanted (nobody unwatched while it started): keep it.
                         Ok(Ok(w)) => {
-                            if let Some(watch) = daemon.borrow_mut().watches.get_mut(&folder) {
-                                watch._watcher = Some(w);
+                            d.watches.get_mut(&folder).unwrap()._watcher = Some(w);
+                            // List again: what was there while it started (perhaps behind a privacy prompt) is stale.
+                            let _ = d.changed.send(folder);
+                        }
+                        failed => {
+                            // Drop the entry, so the next WatchFiles tries again, and tell whoever was waiting.
+                            let why = match failed {
+                                Ok(Err(e)) => e.to_string(),
+                                _ => "the watcher stopped".into(),
+                            };
+                            let msg = format!("Can’t follow changes in {}: {why}", d.store.folder(folder).map(|f| f.path.as_str()).unwrap_or("the folder"));
+                            let conns: Vec<Out> = d.watches.remove(&folder).map(|w| w.conns.into_values().collect()).unwrap_or_default();
+                            drop(d);
+                            for out in conns {
+                                let frame = reply(None, DaemonMsg::Error { message: msg.clone() });
+                                tokio::task::spawn_local(async move {
+                                    let _ = out.send(frame).await;
+                                });
                             }
                         }
-                        Ok(Err(e)) => eprintln!("loomd: can't watch folder {folder}: {e}"),
-                        Err(_) => {}
                     }
                 });
             }
@@ -919,11 +941,13 @@ fn broadcast(daemon: &Shared, msg: DaemonMsg) {
         if out.try_send(frame.clone()).is_err() {
             let d = daemon.clone();
             tokio::task::spawn_local(async move {
-                let state = {
+                let (state, prefs) = {
                     let d = d.borrow();
-                    DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }
+                    (DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }, DaemonMsg::Prefs { archive_after: d.store.archive_after })
                 };
+                // The whole picture, in place of whatever was dropped (a Prefs among it).
                 let _ = out.send(reply(None, state)).await;
+                let _ = out.send(reply(None, prefs)).await;
             });
         }
     }
