@@ -179,7 +179,7 @@ public enum ClientMsg: Sendable, Equatable {
     case resize(id: UInt32, cols: UInt16, rows: UInt16)
     case close(id: UInt32)
     case peek(id: UInt32)
-    case search(query: String)
+    case search(query: String, archived: Bool? = nil)
     case subscribe
     case addFolder(path: String)
     case removeFolder(id: UInt32)
@@ -208,7 +208,7 @@ public enum ClientMsg: Sendable, Equatable {
         case let .resize(id, cols, rows): ["type": "resize", "id": id, "cols": cols, "rows": rows]
         case let .close(id): ["type": "close", "id": id]
         case let .peek(id): ["type": "peek", "id": id]
-        case let .search(query): ["type": "search", "query": query]
+        case let .search(query, archived): ["type": "search", "query": query, "archived": archived as Any? ?? null]
         case .subscribe: ["type": "subscribe"]
         case let .addFolder(path): ["type": "addFolder", "path": path]
         case let .removeFolder(id): ["type": "removeFolder", "id": id]
@@ -258,10 +258,10 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case chat(session: String, items: [ChatItem], reset: Bool)
     /// A terminal's last lines as text.
     case peek(id: UInt32, lines: [String])
-    case found(query: String, hits: [SearchHit])
+    case found(query: String, archived: Bool?, hits: [SearchHit])
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, items, reset, lines, query, hits }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, items, reset, lines, query, hits, archived }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -283,7 +283,9 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
             self = .chat(session: try c.decode(String.self, forKey: .session), items: try c.decode([ChatItem].self, forKey: .items),
                          reset: try c.decode(Bool.self, forKey: .reset))
         case "peek": self = .peek(id: try c.decode(UInt32.self, forKey: .id), lines: try c.decode([String].self, forKey: .lines))
-        case "found": self = .found(query: try c.decode(String.self, forKey: .query), hits: try c.decode([SearchHit].self, forKey: .hits))
+        case "found":
+            self = .found(query: try c.decode(String.self, forKey: .query), archived: try c.decodeIfPresent(Bool.self, forKey: .archived),
+                          hits: try c.decode([SearchHit].self, forKey: .hits))
         case "done": self = .done
         case let t: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message \(t)")
         }

@@ -66,15 +66,20 @@ final class Daemon {
     /// Asks for a terminal's text; it arrives in `peeks`.
     func peek(_ terminal: UInt32) { conn?.send(.peek(id: terminal)) }
 
-    /// The latest search's answer: nil while it's being looked for.
-    private(set) var found: (query: String, hits: [SearchHit])?
-    @ObservationIgnored private var searching = ""
+    /// What was searched for: the query, and archived sessions only (true), the rest (false) or all (nil).
+    struct SearchKey: Equatable {
+        var query: String
+        var archived: Bool?
+    }
 
-    /// Searches every session; the answer arrives in `found`. An answer to an older query is dropped.
-    func search(_ query: String) {
-        searching = query
-        found = nil
-        conn?.send(.search(query: query))
+    /// The latest search's answer, for `key`. While a newer search runs it still holds the older one's, so check `key`.
+    private(set) var found: (key: SearchKey, hits: [SearchHit])?
+    @ObservationIgnored private var searching: SearchKey?
+
+    /// Searches every session; the answer arrives in `found`. An answer to an older search is dropped.
+    func search(_ key: SearchKey) {
+        searching = key
+        conn?.send(.search(query: key.query, archived: key.archived))
     }
 
     struct FolderFiles {
@@ -249,8 +254,9 @@ final class Daemon {
         case let .peek(id, lines):
             // A reply that outlived its terminal is dropped.
             if peeks[id] != lines, sessions.contains(where: { $0.terminal == id }) { peeks[id] = lines }
-        case let .found(query, hits):
-            if query == searching { found = (query, hits) }
+        case let .found(query, archived, hits):
+            let key = SearchKey(query: query, archived: archived)
+            if key == searching { found = (key, hits) }
         case let .chat(session, items, reset):
             guard followed[session] != nil else { return }
             var list = reset ? [] : chats[session] ?? []

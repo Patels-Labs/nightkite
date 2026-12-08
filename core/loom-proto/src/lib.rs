@@ -105,7 +105,12 @@ pub enum ClientMsg {
     Peek { id: u32 },
 
     /// Search every session, archived too: replies `Done`, then sends `Found` for this query.
-    Search { query: String },
+    /// `archived`: only archived sessions (true), only the rest (false), or all (None).
+    Search {
+        query: String,
+        #[serde(default)]
+        archived: Option<bool>,
+    },
 
     /// Get every folder and session now (`State`), then a message whenever one changes.
     Subscribe,
@@ -186,7 +191,12 @@ pub enum DaemonMsg {
     /// A terminal's visible lines as text, up to its last non-blank one: at most 24, from the bottom.
     Peek { id: u32, lines: Vec<String> },
     /// The sessions that mention a `Search`'s query, most recently active first.
-    Found { query: String, hits: Vec<SearchHit> },
+    Found {
+        query: String,
+        #[serde(default)]
+        archived: Option<bool>,
+        hits: Vec<SearchHit>,
+    },
     /// A request that needs no other answer succeeded.
     Done,
 }

@@ -22,6 +22,10 @@ final class Workspace {
     var drafts: [String: String] = [:]
     /// What the sidebar's search field holds; the search tab looks for it.
     var query = "" { didSet { if query != oldValue { save() } } }
+    /// The search tab's filter: archived sessions only (true), the rest (false), or all (nil).
+    var searchArchived: Bool?
+    /// What the search tab is looking for.
+    var searchKey: Daemon.SearchKey { .init(query: String(query.trimmingCharacters(in: .whitespaces).prefix(200)), archived: searchArchived) }
 
     private init() {
         let saved = UserDefaults.standard.dictionary(forKey: Self.key)

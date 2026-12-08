@@ -85,10 +85,13 @@ private struct Toolbar: View {
 
     private func tab(_ id: String) -> CapsuleTab<String>? {
         switch id {
-        case Workspace.search: CapsuleTab(id: id, symbol: "magnifyingglass", title: workspace.query.isEmpty ? "Search" : workspace.query)
-        case Workspace.archive: CapsuleTab(id: id, symbol: "archivebox", title: "Archived")
+        case Workspace.search:
+            let q = workspace.searchKey.query
+            return CapsuleTab(id: id, symbol: "magnifyingglass", title: q.isEmpty ? "Search" : q.count > 24 ? q.prefix(23) + "…" : q)
+        case Workspace.archive:
+            return CapsuleTab(id: id, symbol: "archivebox", title: "Archived")
         default:
-            daemon.sessions.first { $0.id == id }.map { CapsuleTab(id: $0.id, symbol: $0.agent.symbol, title: $0.title, note: $0.state == .needsYou ? "needs you" : nil) }
+            return daemon.sessions.first { $0.id == id }.map { CapsuleTab(id: $0.id, symbol: $0.agent.symbol, title: $0.title, note: $0.state == .needsYou ? "needs you" : nil) }
         }
     }
 
@@ -153,8 +156,10 @@ private struct Breadcrumb: View {
             } else if workspace.selected == Workspace.search {
                 Text("All sessions").foregroundStyle(.secondary).padding(.horizontal, 6)
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                Text("“\(workspace.query.trimmingCharacters(in: .whitespaces))”").fontWeight(.semibold).padding(.horizontal, 6)
-                if let n = daemon.found?.hits.count {
+                let key = workspace.searchKey
+                Text("“\(key.query)”").fontWeight(.semibold).truncationMode(.middle).padding(.horizontal, 6)
+                if let found = daemon.found, found.key == key, !key.query.isEmpty {
+                    let n = found.hits.count { h in daemon.sessions.contains { $0.id == h.session } }
                     Text(n == 1 ? "1 result" : "\(n) results").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
                 }
             } else if workspace.selected == Workspace.archive {

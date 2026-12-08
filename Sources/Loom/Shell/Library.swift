@@ -6,32 +6,32 @@ import SwiftUI
 struct SearchView: View {
     let daemon: Daemon
     let workspace: Workspace
-    @State private var scope = Scope.all
-
-    enum Scope: String, CaseIterable { case all = "All", active = "Active", archived = "Archived" }
 
     var body: some View {
-        let query = workspace.query.trimmingCharacters(in: .whitespaces)
-        let groups = groups(query)
+        let key = workspace.searchKey
+        let answer = daemon.found.flatMap { $0.key == key ? $0.hits : nil }  // nil: still looking
+        let groups = groups(answer ?? [])
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: Space.s8) {
-                    Picker("Sessions", selection: $scope) {
-                        ForEach(Scope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    Picker("Sessions", selection: Binding(get: { workspace.searchArchived }, set: { workspace.searchArchived = $0 })) {
+                        Text("All").tag(Bool?.none)
+                        Text("Active").tag(Bool?.some(false))
+                        Text("Archived").tag(Bool?.some(true))
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .controlSize(.small)
                     .fixedSize()
                     Spacer(minLength: 0)
-                    if let n = count(groups) { Text(n == 1 ? "1 result" : "\(n) results").loomText(.footnote) }
+                    if answer != nil, !key.query.isEmpty { Text(results(groups)).loomText(.footnote) }
                 }
-                if query.isEmpty {
+                if key.query.isEmpty {
                     note("Type in the sidebar’s search field to look through every session, archived ones too.")
-                } else if daemon.found == nil {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+                } else if answer == nil {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity).accessibilityLabel("Searching")
                 } else if groups.isEmpty {
-                    note("Nothing in \(scope == .all ? "any session" : scope == .active ? "active sessions" : "the archive") mentions “\(query)”.")
+                    note("Nothing in \(key.archived == nil ? "any session" : key.archived == true ? "the archive" : "active sessions") mentions “\(key.query)”.")
                 }
                 ForEach(groups, id: \.folder.id) { g in
                     TileGroup(title: g.folder.name) {
@@ -47,22 +47,20 @@ struct SearchView: View {
             .padding(.top, 88)
         }
         .scrollIndicators(.never)
-        .task(id: query) {
-            guard !query.isEmpty else { return }
-            try? await Task.sleep(for: .milliseconds(200))  // search once typing pauses
-            daemon.search(query)
+        .task(id: key) {
+            guard !key.query.isEmpty, daemon.found?.key != key else { return }
+            guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }  // once typing pauses
+            daemon.search(key)
         }
     }
 
     struct Row { let session: Session; let hit: SearchHit }
     struct Found { let folder: Folder; let rows: [Row] }
 
-    private func groups(_ query: String) -> [Found] {
-        guard let found = daemon.found, found.query == query else { return [] }
+    private func groups(_ hits: [SearchHit]) -> [Found] {
         var rows: [Row] = []
-        for hit in found.hits {
-            guard let s = daemon.sessions.first(where: { $0.id == hit.session }) else { continue }
-            if scope == .all || (scope == .archived) == s.archived { rows.append(Row(session: s, hit: hit)) }
+        for hit in hits {
+            if let s = daemon.sessions.first(where: { $0.id == hit.session }) { rows.append(Row(session: s, hit: hit)) }
         }
         return daemon.folders.compactMap { f in
             let mine = rows.filter { $0.session.folder == f.id }
@@ -70,8 +68,9 @@ struct SearchView: View {
         }
     }
 
-    private func count(_ groups: [Found]) -> Int? {
-        daemon.found == nil ? nil : groups.reduce(0) { $0 + $1.rows.count }
+    private func results(_ groups: [Found]) -> String {
+        let n = groups.reduce(0) { $0 + $1.rows.count }
+        return n == 1 ? "1 result" : "\(n) results"
     }
 
     /// An archived session comes back out of the archive when you open it.
@@ -150,11 +149,10 @@ struct ArchiveView: View {
             .padding(.top, 88)
         }
         .scrollIndicators(.never)
-        .confirmationDialog("Delete “\(deleting?.title ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button("Delete", role: .destructive) {
-                if let s = deleting { Task { await daemon.request(.deleteSession(id: s.id)) } }
-            }
-        } message: {
+        .confirmationDialog("Delete “\(deleting?.title ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            presenting: deleting) { s in
+            Button("Delete", role: .destructive) { Task { await daemon.request(.deleteSession(id: s.id)) } }
+        } message: { _ in
             Text("Loom forgets the session. The agent’s own saved conversation stays where the agent keeps it.")
         }
     }

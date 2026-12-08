@@ -73,12 +73,14 @@ struct Sidebar: View {
             // Typing searches every session, in the search tab.
             if !q.trimmingCharacters(in: .whitespaces).isEmpty, workspace.selected != Workspace.search { workspace.open(Workspace.search) }
         }
-        .alert("Rename Session", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+        .alert("Rename Session", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { s in
             TextField("Title", text: $newTitle)
             Button("Rename") {
-                if let s = renaming { Task { await daemon.request(.updateSession(id: s.id, title: newTitle)) } }
+                let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                Task { await daemon.request(.updateSession(id: s.id, title: title)) }
             }
             .keyboardShortcut(.defaultAction)
+            .disabled(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancel", role: .cancel) {}
         }
     }

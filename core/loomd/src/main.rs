@@ -284,10 +284,11 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             send(daemon, id, Cmd::Peek(out.clone()));
             Ok(DaemonMsg::Done)
         }
-        ClientMsg::Search { query } => {
+        ClientMsg::Search { query, archived } => {
+            let query: String = query.chars().take(search::MAX_QUERY).collect();  // the hits echo it: keep frames small
             let docs: Vec<search::Doc> = {
                 let d = daemon.borrow();
-                let mut sessions: Vec<&Session> = d.store.sessions.iter().collect();
+                let mut sessions: Vec<&Session> = d.store.sessions.iter().filter(|s| archived.is_none_or(|a| s.archived == a)).collect();
                 sessions.sort_by(|a, b| b.active.cmp(&a.active));
                 sessions
                     .into_iter()
@@ -299,10 +300,13 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                     .collect()
             };
             let out = out.clone();
+            let generation = search::begin();
             tokio::task::spawn_local(async move {
                 let q = query.clone();
-                let hits = tokio::task::spawn_blocking(move || search::run(&q, docs)).await.unwrap_or_default();
-                let _ = out.send(reply(None, DaemonMsg::Found { query, hits })).await;
+                let hits = tokio::task::spawn_blocking(move || search::run(&q, docs, generation)).await.unwrap_or_default();
+                if let Some(hits) = hits {
+                    let _ = out.send(reply(None, DaemonMsg::Found { query, archived, hits })).await;
+                }
             });
             Ok(DaemonMsg::Done)
         }

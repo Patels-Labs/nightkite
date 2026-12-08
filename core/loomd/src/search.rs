@@ -2,6 +2,7 @@
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use loom_proto::SearchHit;
 use serde_json::Value;
@@ -16,18 +17,34 @@ pub struct Doc {
 
 /// At most this many sessions come back.
 const MAX_HITS: usize = 100;
+/// A query longer than this is cut: every hit echoes it.
+pub const MAX_QUERY: usize = 200;
 
-/// The sessions that mention `query` (case-insensitive), in the order given. A transcript match carries the words
-/// around it, the most recent one; a title-only match carries none.
+/// The newest search. An older one still running stops at its next file: its answer would be dropped anyway.
+static LATEST: AtomicU64 = AtomicU64::new(0);
+
+/// Starts a search, superseding any still running; pass the result to `run`.
+pub fn begin() -> u64 {
+    LATEST.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// The sessions that mention `query` (case-insensitive), in the order given; None if a newer search began. A
+/// transcript match carries the words around it, the most recent one; a title-only match carries none.
 // ponytail: ASCII case folding and a full read of each transcript; an index if search gets slow on big histories.
-pub fn run(query: &str, docs: Vec<Doc>) -> Vec<SearchHit> {
+pub fn run(query: &str, docs: Vec<Doc>, generation: u64) -> Option<Vec<SearchHit>> {
     let q = query.trim().to_ascii_lowercase();
     if q.is_empty() {
-        return vec![];
+        return Some(vec![]);
     }
+    // In the file, `"`, `\` and control characters are escaped: look for the query as the JSON spells it.
+    let raw = serde_json::to_string(&q).unwrap_or_default();
+    let raw = raw[1..raw.len() - 1].to_ascii_lowercase();
     let mut hits = Vec::new();
     for d in docs {
-        let said = d.transcript.and_then(|p| last_mention(&p, &q));
+        if LATEST.load(Ordering::SeqCst) != generation {
+            return None;
+        }
+        let said = d.transcript.and_then(|p| last_mention(&p, &q, raw.as_bytes()));
         let hit = match said {
             Some(h) => SearchHit { session: d.session, ..h },
             None if d.title.to_ascii_lowercase().contains(&q) => SearchHit { session: d.session, before: String::new(), hit: String::new(), after: String::new() },
@@ -38,25 +55,37 @@ pub fn run(query: &str, docs: Vec<Doc>) -> Vec<SearchHit> {
             break;
         }
     }
-    hits
+    Some(hits)
 }
 
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    needle.is_empty() || hay.windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle))
+}
+
+/// What Claude Code wraps around its own additions (command output, reminders), not what anyone said.
+const WRAPPERS: [&str; 6] = ["<command-", "<local-command", "<system-reminder", "<user-prompt-submit-hook", "<bash-", "<task-notification"];
+
 /// The last thing said in a transcript that contains `q` (already lowercase), with some words either side.
-fn last_mention(path: &PathBuf, q: &str) -> Option<SearchHit> {
-    let file = std::fs::File::open(path).ok()?;
+fn last_mention(path: &PathBuf, q: &str, raw: &[u8]) -> Option<SearchHit> {
+    let mut file = BufReader::new(std::fs::File::open(path).ok()?);
     let mut found = None;
-    for line in BufReader::new(file).lines() {
-        let Ok(line) = line else { break };
-        if !line.to_ascii_lowercase().contains(q) {
-            continue;  // most lines: no need to parse
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match file.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
         }
-        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        if !contains(&line, raw) {
+            continue; // most lines: no need to parse
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
         if v["isSidechain"] == true || v["isMeta"] == true || !matches!(v["type"].as_str(), Some("user" | "assistant")) {
             continue;
         }
         for text in texts(&v["message"]["content"]) {
-            if text.starts_with('<') {
-                continue;  // command output and reminders Claude Code adds, not what anyone said
+            if WRAPPERS.iter().any(|w| text.starts_with(w)) {
+                continue;
             }
             if let Some(at) = text.to_ascii_lowercase().rfind(q) {
                 found = Some(snippet(text, at, q.len()));
@@ -108,6 +137,7 @@ mod tests {
             r#"{"type":"assistant","message":{"content":[{"type":"text","text":"The race is in refresh(): two tasks share one Token Cache, and the test asserts order."}]}}"#,
             r#"{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"token cache in a subagent"}]}}"#,
             r#"{"type":"user","message":{"content":"<command-output>token cache</command-output>"}}"#,
+            "not json",
         ];
         std::fs::write(&path, lines.join("\n")).unwrap();
         let docs = || {
@@ -117,13 +147,18 @@ mod tests {
                 Doc { session: "c".into(), title: "Other".into(), transcript: Some("/nonexistent".into()) },
             ]
         };
-        let hits = run("token CACHE", docs());
+        let hits = run("token CACHE", docs(), begin()).unwrap();
         assert_eq!(hits.len(), 2);
         assert_eq!((hits[0].session.as_str(), hits[0].hit.as_str()), ("a", "Token Cache"));
         assert_eq!(hits[0].before, "The race is in refresh(): two tasks share one ");
         assert_eq!(hits[0].after, ", and the test asserts order.");
         assert_eq!((hits[1].session.as_str(), hits[1].hit.as_str()), ("b", ""));
-        assert!(run("  ", docs()).is_empty());
+        assert!(run("  ", docs(), begin()).unwrap().is_empty());
+        let stale = begin();
+        begin();
+        assert!(run("token", docs(), stale).is_none());
+        std::fs::write(&path, r#"{"type":"user","message":{"content":"say \"hi\" to <div> folks"}}"#).unwrap();
+        assert_eq!(run("say \"HI\"", docs(), begin()).unwrap()[0].hit, "say \"hi\"");
         let long = snippet(&format!("{} needle {}", "x ".repeat(100), "y ".repeat(100)), 201, 6);
         assert!(long.before.starts_with('…') && long.after.ends_with('…') && long.hit == "needle");
         let _ = std::fs::remove_file(path);
