@@ -82,12 +82,15 @@ impl Terminal {
         Ok(Terminal { id, pty, term, events })
     }
 
-    /// Runs until the process exits or a client closes it. Returns when the terminal is gone.
-    pub async fn run(mut self, mut cmds: mpsc::UnboundedReceiver<Cmd>) {
+    /// Runs until the process exits or a client closes it. Returns when the terminal is gone, with its last lines.
+    pub async fn run(mut self, mut cmds: mpsc::UnboundedReceiver<Cmd>) -> Vec<String> {
         // SAFETY: the master fd belongs to self.pty, which outlives `fd` (a local, dropped first) and is never replaced.
         let fd = match unsafe { AsyncFd::register(self.pty.file().as_raw_fd()) } {
             Ok(fd) => fd,
-            Err(e) => return eprintln!("loomd: terminal {}: {e}", self.id),
+            Err(e) => {
+                eprintln!("loomd: terminal {}: {e}", self.id);
+                return vec![];
+            }
         };
         let mut parser: Processor = Processor::new();
         let mut subs: Vec<Sub> = Vec::new();
@@ -172,6 +175,7 @@ impl Terminal {
         for s in &subs {
             let _ = tokio::time::timeout(Duration::from_secs(1), s.out.send(exited.clone())).await;
         }
+        peek(&self.term)
     }
 
     /// Damage is single-reader, so it is copied into every subscriber's pending set, then reset.

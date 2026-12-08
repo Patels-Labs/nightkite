@@ -36,9 +36,20 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(daemon.folders.enumerated()), id: \.element.id) { i, folder in
-                        Text(folder.name)
-                            .loomText(.headline)
-                            .lineLimit(1)
+                        HStack(spacing: Space.s8) {
+                            Text(folder.name)
+                                .loomText(.headline)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                            // Moved or renamed since it was opened: point Loom at it again, sessions and all.
+                            if !FileManager.default.fileExists(atPath: folder.path) {
+                                Button("Locate…") { Recovery.locate(folder) }
+                                    .buttonStyle(QuietCapsuleButtonStyle.small)
+                                    .font(.system(size: 11))
+                                    .help("\(folder.path) isn’t there any more")
+                                    .accessibilityLabel("Locate \(folder.name)")
+                            }
+                        }
                             .padding(.horizontal, Space.s12)
                             .frame(height: Height.h28)
                             .padding(.top, i == 0 ? 0 : Space.s16)

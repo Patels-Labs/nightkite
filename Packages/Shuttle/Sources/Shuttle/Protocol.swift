@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 11
+    public static let protocolVersion: UInt32 = 12
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -185,6 +185,10 @@ public enum ClientMsg: Sendable, Equatable {
     case peek(id: UInt32)
     case search(query: String, archived: Bool? = nil)
     case setArchiveAfter(days: UInt32)
+    /// Run `agent` from `path`; nil: find it on the PATH again.
+    case setAgentPath(agent: Agent, path: String?)
+    /// The folder moved: it keeps its id and sessions at `path`. Replies `folderChanged`.
+    case moveFolder(id: UInt32, path: String)
     case subscribe
     case addFolder(path: String)
     case removeFolder(id: UInt32)
@@ -218,6 +222,8 @@ public enum ClientMsg: Sendable, Equatable {
         case let .search(query, archived): ["type": "search", "query": query, "archived": archived as Any? ?? null]
         case .subscribe: ["type": "subscribe"]
         case let .setArchiveAfter(days): ["type": "setArchiveAfter", "days": days]
+        case let .setAgentPath(agent, path): ["type": "setAgentPath", "agent": agent.rawValue, "path": path as Any? ?? null]
+        case let .moveFolder(id, path): ["type": "moveFolder", "id": id, "path": path]
         case let .addFolder(path): ["type": "addFolder", "path": path]
         case let .removeFolder(id): ["type": "removeFolder", "id": id]
         case let .newSession(folder, agent, title, prompt, chat, cols, rows):
@@ -270,10 +276,10 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     /// A terminal's last lines as text.
     case peek(id: UInt32, lines: [String])
     case found(query: String, archived: Bool?, hits: [SearchHit])
-    case prefs(archiveAfter: UInt32)
+    case prefs(archiveAfter: UInt32, agentPaths: [Agent: String])
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter, agentPaths }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -298,7 +304,10 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
             self = .chat(session: try c.decode(String.self, forKey: .session), items: try c.decode([ChatItem].self, forKey: .items),
                          reset: try c.decode(Bool.self, forKey: .reset))
         case "peek": self = .peek(id: try c.decode(UInt32.self, forKey: .id), lines: try c.decode([String].self, forKey: .lines))
-        case "prefs": self = .prefs(archiveAfter: try c.decode(UInt32.self, forKey: .archiveAfter))
+        case "prefs":
+            let paths = try c.decodeIfPresent([String: String].self, forKey: .agentPaths) ?? [:]
+            self = .prefs(archiveAfter: try c.decode(UInt32.self, forKey: .archiveAfter),
+                          agentPaths: Dictionary(uniqueKeysWithValues: paths.compactMap { k, v in Agent(rawValue: k).map { ($0, v) } }))
         case "found":
             self = .found(query: try c.decode(String.self, forKey: .query), archived: try c.decodeIfPresent(Bool.self, forKey: .archived),
                           hits: try c.decode([SearchHit].self, forKey: .hits))

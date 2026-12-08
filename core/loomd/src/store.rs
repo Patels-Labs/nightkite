@@ -1,6 +1,7 @@
 //! Folders and sessions: what the user opened and what runs in it. Saved beside the socket so they survive the
 //! daemon; terminals don't (until per-agent holders land), so a reloaded session comes back ended and resumable.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,9 @@ struct Saved {
     sessions: Vec<Session>,
     #[serde(default = "week")]
     archive_after: u32,
+    /// By agent name, so a store from a build that knows other agents still loads.
+    #[serde(default)]
+    agent_paths: BTreeMap<String, String>,
 }
 
 fn week() -> u32 {
@@ -23,7 +27,7 @@ fn week() -> u32 {
 
 impl Default for Saved {
     fn default() -> Saved {
-        Saved { folders: vec![], sessions: vec![], archive_after: week() }
+        Saved { folders: vec![], sessions: vec![], archive_after: week(), agent_paths: BTreeMap::new() }
     }
 }
 
@@ -33,6 +37,8 @@ pub struct Store {
     pub sessions: Vec<Session>,
     /// Days without activity before a session that isn't running is archived; 0: never.
     pub archive_after: u32,
+    /// Agents run from a path you chose, not the PATH.
+    pub agent_paths: BTreeMap<Agent, String>,
 }
 
 impl Store {
@@ -48,7 +54,7 @@ impl Store {
                 Saved::default()
             }),
         };
-        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after };
+        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect() };
         for s in &mut store.sessions {
             if s.terminal.take().is_some() || s.state != SessionState::Ended {
                 s.state = SessionState::Ended;
@@ -60,7 +66,7 @@ impl Store {
 
     /// Writes atomically (temp file + rename), so a crash mid-write never loses the list.
     pub fn save(&self) {
-        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after };
+        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after, agent_paths: self.agent_paths.iter().map(|(a, p)| (serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), p.clone())).collect() };
         let tmp = self.path.with_extension("json.tmp");
         let ok = serde_json::to_vec_pretty(&saved).map_err(io::Error::other).and_then(|b| {
             let mut f = fs::File::create(&tmp)?;
@@ -70,6 +76,28 @@ impl Store {
         if let Err(e) = ok {
             eprintln!("loomd: saving {}: {e}", self.path.display());
         }
+    }
+
+    pub fn prefs(&self) -> loom_proto::DaemonMsg {
+        loom_proto::DaemonMsg::Prefs { archive_after: self.archive_after, agent_paths: self.agent_paths.clone() }
+    }
+
+    /// Points folder `id` at `path` (it moved), keeping its id and so its sessions.
+    pub fn move_folder(&mut self, id: u32, path: &str) -> io::Result<Folder> {
+        let path = fs::canonicalize(path)?;
+        if !path.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a folder"));
+        }
+        let path = path.to_string_lossy().into_owned();
+        if self.folders.iter().any(|f| f.path == path && f.id != id) {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "that folder is already open"));
+        }
+        let f = self.folders.iter_mut().find(|f| f.id == id).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such folder"))?;
+        f.name = Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());
+        f.path = path;
+        let f = f.clone();
+        self.save();
+        Ok(f)
     }
 
     /// Adds a folder (or returns the one already open at that path).

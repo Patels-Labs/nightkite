@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 11; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 12; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -112,6 +112,10 @@ pub enum ClientMsg {
         archived: Option<bool>,
     },
 
+    /// Run this agent from `path` instead of finding it on the PATH; None: the PATH again. Sends `Prefs` to all.
+    SetAgentPath { agent: Agent, path: Option<String> },
+    /// The folder moved: open it at `path`, keeping its id and sessions. Sends `FolderChanged` to all.
+    MoveFolder { id: u32, path: String },
     /// Archive sessions that aren't running after this many days without activity; 0: never. Sends `Prefs` to all.
     SetArchiveAfter { days: u32 },
 
@@ -210,6 +214,9 @@ pub enum DaemonMsg {
     Prefs {
         #[serde(rename = "archiveAfter")]
         archive_after: u32,
+        /// Agents run from a chosen path rather than the PATH.
+        #[serde(rename = "agentPaths", default)]
+        agent_paths: std::collections::BTreeMap<Agent, String>,
     },
     /// A request that needs no other answer succeeded.
     Done,
@@ -291,7 +298,7 @@ pub struct FileEntry {
 }
 
 /// What runs in a session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Agent {
     Shell,

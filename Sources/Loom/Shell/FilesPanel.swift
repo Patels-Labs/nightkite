@@ -70,7 +70,9 @@ struct FilesPanel: View {
     }
 
     private func note(_ listing: Daemon.FolderFiles?) -> String {
-        guard let listing else { return "Reading…" }
+        guard let listing else {
+            return FileManager.default.fileExists(atPath: folder.path) ? "Reading…" : "Not found: it moved, or was deleted"
+        }
         if listing.truncated { return "Showing the first \(listing.tree.entries.count.formatted()) files" }
         guard listing.branch != nil else { return "Not a git repository" }
         let changed = listing.tree.entries.count { $0.status != nil }

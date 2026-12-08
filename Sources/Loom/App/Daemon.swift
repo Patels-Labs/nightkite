@@ -68,8 +68,16 @@ final class Daemon {
 
     /// Days before a quiet session that isn't running is archived; 0: never. The daemon keeps it.
     private(set) var archiveAfter: UInt32 = 7
+    /// Agents run from a path you chose, not the PATH.
+    private(set) var agentPaths: [Agent: String] = [:]
     /// The running daemon's process id, for Settings → About.
     private(set) var pid: Int32?
+    /// A session's detail when its agent's program couldn't be found (as loomd spells it).
+    static let notFound = "Couldn’t find it"
+    /// When a different daemon answered a reconnect: Loom's core restarted (or was replaced) while the app ran.
+    var restarted: Date?
+    /// The last daemon this app talked to; unlike `pid`, kept through a disconnect.
+    @ObservationIgnored private var lastPID: Int32?
 
     /// What was searched for: the query, and archived sessions only (true), the rest (false) or all (nil).
     struct SearchKey: Equatable {
@@ -212,7 +220,9 @@ final class Daemon {
             if conn !== c {
                 conn = c
                 connected = true
+                if let old = lastPID, old != c.daemonPID { restarted = .now }
                 pid = c.daemonPID
+                lastPID = c.daemonPID
                 diffAsked = false  // a request on the old connection won't be answered
                 diffAgain = false
                 if diffing != nil { Task { askDiff() } }
@@ -267,11 +277,14 @@ final class Daemon {
     private func apply(_ msg: DaemonMsg) {
         switch msg {
         case let .state(f, s):
+            // Seeded once from what's open; after that, opening a folder notes it.
+            if RecentFolders.all.isEmpty { for folder in f.reversed() { RecentFolders.note(folder.path) } }
             folders = f
             sessions = s
             loaded = true
             prunePeeks()
         case let .folderChanged(f):
+            RecentFolders.note(f.path)
             if let i = folders.firstIndex(where: { $0.id == f.id }) { folders[i] = f } else { folders.append(f) }
         case let .folderRemoved(id):
             folders.removeAll { $0.id == id }
@@ -298,8 +311,9 @@ final class Daemon {
         case let .peek(id, lines):
             // A reply that outlived its terminal is dropped.
             if peeks[id] != lines, sessions.contains(where: { $0.terminal == id }) { peeks[id] = lines }
-        case let .prefs(days):
+        case let .prefs(days, paths):
             archiveAfter = days
+            agentPaths = paths
         case let .found(query, archived, hits):
             let key = SearchKey(query: query, archived: archived)
             if key == searching { found = (key, hits) }
