@@ -152,7 +152,7 @@ import SwiftUI
         let shown = Self.smooth(Self.revealStart, Self.revealStart + Self.revealLength, t)
         window.alphaValue = shown
         light = 1 - Self.smooth(Self.revealStart + 0.9, Self.end - 0.1, t)
-        if shown > 0, !shownYet { shownYet = true }
+        if shown > 0.3, !shownYet { shownYet = true }  // far enough in for the welcome to be seen
         dimmer?.alphaValue = 0.72 * Self.smooth(0, 1, t) * (1 - Self.smooth(Self.revealStart + 1.0, Self.end, t))
         if t >= Self.end { finish() }
     }

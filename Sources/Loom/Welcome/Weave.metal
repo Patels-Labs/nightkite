@@ -28,6 +28,7 @@ static float windowShape(float2 p, float2 h, float r, float n) {
 
 [[ stitchable ]] half4 weave(float2 pos, half4 color, float2 size, float t, float2 box, float radius, half4 accent, float fade) {
     float2 p = pos - size * 0.5;
+    box = max(box, float2(1.0));
     // About 22 pt between threads, fitted to the window on each axis so the cloth ends on whole cells.
     float2 s = box / max(round(box / 22.0), 1.0);
     float edge = windowShape(p, box, radius, 4.6);
@@ -106,16 +107,16 @@ static float windowShape(float2 p, float2 h, float r, float n) {
     float fill = smoothRange(2.6, 3.3, t) * (1.0 - smoothRange(3.2, 4.1, t));
     glow += smoothstep(0.0, 10.0, -edge) * fill * 0.3;
     float cloth = smoothRange(1.6, 2.6, t) * (1.0 - smoothRange(3.3, 4.2, t));
-    glow += exp(-max(edge, 0.0) / 30.0) * step(0.0, edge) * cloth * 0.08;
+    glow += exp(-max(edge, 0.0) / 30.0) * smoothstep(-12.0, 12.0, edge) * cloth * 0.08;  // no seam at the edge
     float angle = 105.0 * M_PI_F / 180.0;
     float2 dirv = float2(cos(angle), -sin(angle));
     float reachAll = dot(abs(dirv), box);
-    float sweep = mix(-reachAll, reachAll, smoothRange(2.75, 3.45, t));
+    float sweep = mix(-reachAll - 90.0, reachAll + 90.0, smoothRange(2.75, 3.45, t));  // from fully outside
     float band = dot(p, dirv) - sweep;
     core += exp(-band * band / (2.0 * 28.0 * 28.0)) * 0.5 * feather * step(2.75, t) * (1.0 - smoothRange(3.35, 3.5, t));
 
     // Light to colour: ink in the glow, white at the hottest centres; premultiplied onto clear.
-    float3 ink = float3(accent.rgb);
+    float3 ink = max(float3(accent.rgb), 0.0);  // a wide-gamut accent can go negative
     float3 light = ink * glow * 0.95 + (ink * 0.36 + 0.64) * core;
     float3 c = 1.0 - exp(-light * 1.6);
     float a = max(c.r, max(c.g, c.b));
