@@ -251,7 +251,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 return Err(format!("no folder {folder}"));
             }
             let prompt = prompt.map(|p| p.replace('\0', "")).filter(|p| !p.trim().is_empty());
-            let title = title.filter(|t| !t.trim().is_empty()).or_else(|| prompt.as_deref().map(title_from));
+            let title = title.map(|t| t.replace('\0', "")).filter(|t| !t.trim().is_empty()).or_else(|| prompt.as_deref().map(title_from));
             let id = daemon.borrow_mut().store.new_session(folder, agent, title).id;
             launch(daemon, &id, false, prompt.as_deref(), cols, rows, conn, out, attached)
         }

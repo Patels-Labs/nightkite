@@ -58,7 +58,12 @@ final class TerminalView: NSView {
     override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
 
     override func viewDidMoveToWindow() {
-        guard window != nil else { return }
+        guard window != nil else {
+            release()  // closed or taken out: stop the stream; attach again if it comes back
+            started = false
+            return
+        }
+        released = false
         takeFocusIfFree()
         configure()
         guard !started else { return }
@@ -104,6 +109,7 @@ final class TerminalView: NSView {
     // MARK: Session
 
     private var followed: (terminal: UInt32?, connection: Int) = (nil, 0)
+    private var released = false
 
     /// The session's terminal or the connection changed: attach to what's there now.
     func follow(terminal: UInt32?, connection: Int) {
@@ -121,6 +127,7 @@ final class TerminalView: NSView {
 
     /// Leaving the window: stop the daemon streaming this terminal to us.
     func release() {
+        released = true
         if let id, session != nil { Daemon.shared.detach(id) }
         id = nil
     }
@@ -140,6 +147,7 @@ final class TerminalView: NSView {
         // Attach to the session's running terminal. An ended one keeps its last screen until someone resumes it.
         guard let session, let t = d.sessions.first(where: { $0.id == session })?.terminal,
               case .attached = await d.request(.attach(id: t), handler: handler) else { return }
+        if released { d.detach(t); return }  // left the window while attaching
         id = t
         sendSize()
     }
