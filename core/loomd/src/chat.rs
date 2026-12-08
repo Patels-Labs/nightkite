@@ -65,7 +65,8 @@ impl Chat {
     pub fn apply(&mut self, v: &Value) -> Option<(SessionState, String)> {
         let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         // ponytail: a sub-agent's own messages are skipped; its Task call shows as one tool.
-        if v.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+        // (Never a permission request: a sub-agent's must still be answered.)
+        if v["type"] != "control_request" && v.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
             return None;
         }
         match v.get("type").and_then(Value::as_str)? {
@@ -80,7 +81,7 @@ impl Chat {
                         if let Some(ChatKind::Text { text }) = self.item(id)
                             && text.len() < MAX_TEXT
                         {
-                            text.push_str(e["delta"]["text"].as_str().unwrap_or(""));
+                            text.push_str(&cap(e["delta"]["text"].as_str().unwrap_or(""), MAX_TEXT));
                         }
                     }
                     _ => {}
