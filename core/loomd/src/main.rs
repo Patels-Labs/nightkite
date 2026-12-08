@@ -1,6 +1,7 @@
 //! loomd: Loom's daemon. Owns terminals (and later agents) so they outlive any window.
 //! Usage: loomd [--socket PATH] | loomd --self-test
 
+mod files;
 mod selftest;
 mod store;
 mod terminal;
@@ -29,12 +30,23 @@ struct Daemon {
     store: Store,
     /// Connections that asked for folder and session changes.
     subscribers: HashMap<u64, Out>,
+    /// Folders whose files someone is watching.
+    watches: HashMap<u32, Watch>,
+    /// FSEvents (on notify's thread) name the folder that changed here.
+    changed: mpsc::UnboundedSender<u32>,
+}
+
+struct Watch {
+    _watcher: notify::RecommendedWatcher,
+    conns: HashMap<u64, Out>,
 }
 type Shared = Rc<RefCell<Daemon>>;
 
 impl Daemon {
-    fn new(socket: &Path) -> Daemon {
+    fn new(socket: &Path, changed: mpsc::UnboundedSender<u32>) -> Daemon {
         Daemon {
+            watches: HashMap::new(),
+            changed,
             socket: socket.to_path_buf(),
             terms: HashMap::new(),
             next_term: 0,
@@ -97,7 +109,9 @@ fn serve(socket: &Path) -> std::io::Result<()> {
         let listener = UnixListener::bind(socket)?;
         fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
         eprintln!("loomd {} (protocol {PROTOCOL_VERSION}) listening on {}", env!("CARGO_PKG_VERSION"), socket.display());
-        let daemon: Shared = Rc::new(RefCell::new(Daemon::new(socket)));
+        let (changed, changes) = mpsc::unbounded_channel();
+        let daemon: Shared = Rc::new(RefCell::new(Daemon::new(socket, changed)));
+        tokio::task::spawn_local(relist_changed(changes, daemon.clone()));
         let uid = unsafe { libc::getuid() };
         loop {
             let (stream, _) = listener.accept().await?;
@@ -188,7 +202,12 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
     for id in attached {
         send(&daemon, id, Cmd::Detach(conn));
     }
-    daemon.borrow_mut().subscribers.remove(&conn);
+    let mut d = daemon.borrow_mut();
+    d.subscribers.remove(&conn);
+    d.watches.retain(|_, w| {
+        w.conns.remove(&conn);
+        !w.conns.is_empty()
+    });
 }
 
 /// Handles one request. Ok is the reply; Err becomes an `error` reply. Both carry the request's `req`.
@@ -219,6 +238,36 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             send(daemon, id, Cmd::Close);
             Ok(DaemonMsg::Done)
         }
+        ClientMsg::WatchFiles { folder } => {
+            let path = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)).ok_or(format!("no folder {folder}"))?;
+            let mut d = daemon.borrow_mut();
+            if !d.watches.contains_key(&folder) {
+                let tx = d.changed.clone();
+                let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
+                    if e.is_ok() {
+                        let _ = tx.send(folder);
+                    }
+                })
+                .map_err(|e| format!("can't watch {}: {e}", path.display()))?;
+                notify::Watcher::watch(&mut watcher, &path, notify::RecursiveMode::Recursive).map_err(|e| format!("can't watch {}: {e}", path.display()))?;
+                d.watches.insert(folder, Watch { _watcher: watcher, conns: HashMap::new() });
+            }
+            d.watches.get_mut(&folder).unwrap().conns.insert(conn, out.clone());
+            drop(d);
+            // The first listing goes out as an event too, so the reply needn't wait for the walk.
+            let _ = daemon.borrow().changed.send(folder);
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::UnwatchFiles { folder } => {
+            let mut d = daemon.borrow_mut();
+            if let Some(w) = d.watches.get_mut(&folder) {
+                w.conns.remove(&conn);
+                if w.conns.is_empty() {
+                    d.watches.remove(&folder);
+                }
+            }
+            Ok(DaemonMsg::Done)
+        }
         ClientMsg::Subscribe => {
             let mut d = daemon.borrow_mut();
             d.subscribers.insert(conn, out.clone());
@@ -236,6 +285,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             let removed = {
                 let mut d = daemon.borrow_mut();
+                d.watches.remove(&id);
                 let before = d.store.folders.len();
                 d.store.folders.retain(|f| f.id != id);
                 d.store.save();
@@ -453,6 +503,28 @@ fn broadcast(daemon: &Shared, msg: DaemonMsg) {
                 };
                 let _ = out.send(reply(None, state)).await;
             });
+        }
+    }
+}
+
+/// Relists folders that changed and sends the result to their watchers. Changes arriving within 150 ms of each
+/// other become one listing (a build or a checkout touches thousands of files).
+async fn relist_changed(mut changes: mpsc::UnboundedReceiver<u32>, daemon: Shared) {
+    while let Some(first) = changes.recv().await {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let mut folders = HashSet::from([first]);
+        while let Ok(f) = changes.try_recv() {
+            folders.insert(f);
+        }
+        for folder in folders {
+            let Some(path) = daemon.borrow().watches.contains_key(&folder).then(|| daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path))).flatten() else { continue };
+            let Ok(l) = tokio::task::spawn_blocking(move || files::list(&path)).await else { continue };
+            let frame = reply(None, DaemonMsg::Files { folder, branch: l.branch, files: l.files, truncated: l.truncated });
+            let outs: Vec<Out> = daemon.borrow().watches.get(&folder).map(|w| w.conns.values().cloned().collect()).unwrap_or_default();
+            for out in outs {
+                // A watcher that can't keep up gets the next listing instead.
+                let _ = out.try_send(frame.clone());
+            }
         }
     }
 }

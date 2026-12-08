@@ -324,3 +324,27 @@ fn errors_answer_the_request_that_caused_them() {
     assert!(matches!(c.request(8, ClientMsg::AddFolder { path: "/definitely/not/here".into() }), DaemonMsg::Error { .. }));
     assert!(matches!(c.request(9, ClientMsg::Attach { id: 1234 }), DaemonMsg::Error { .. }));
 }
+
+#[test]
+fn watched_folders_send_their_files_and_changes() {
+    let d = Daemon::start();
+    let dir = d.socket.parent().unwrap().join("tree");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/a.rs"), "").unwrap();
+    let mut c = d.client();
+    let DaemonMsg::FolderChanged { folder } = c.request(1, ClientMsg::AddFolder { path: dir.to_string_lossy().into() }) else { panic!("no folder") };
+    assert_eq!(c.request(2, ClientMsg::WatchFiles { folder: folder.id }), DaemonMsg::Done);
+    let paths = |m: &DaemonMsg| match m {
+        DaemonMsg::Files { files, .. } => files.iter().map(|f| f.path.clone()).collect::<Vec<_>>(),
+        _ => vec![],
+    };
+    let first = c.wait_event(|m| matches!(m, DaemonMsg::Files { .. }));
+    assert_eq!(paths(&first), vec!["src", "src/a.rs"]);
+    assert!(matches!(first, DaemonMsg::Files { branch: None, truncated: false, .. }), "not a repository");
+
+    std::fs::write(dir.join("src/b.rs"), "").unwrap();
+    c.wait_event(|m| paths(m).contains(&"src/b.rs".to_string()));
+
+    assert_eq!(c.request(3, ClientMsg::UnwatchFiles { folder: folder.id }), DaemonMsg::Done);
+    assert!(matches!(c.request(4, ClientMsg::WatchFiles { folder: 99 }), DaemonMsg::Error { .. }));
+}
