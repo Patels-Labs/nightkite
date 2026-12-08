@@ -27,6 +27,8 @@ pub enum Cmd {
     Resize(u16, u16),
     Attach(u64, Out),
     Detach(u64),
+    /// Send `Peek` to this connection.
+    Peek(Out),
     Close,
 }
 
@@ -143,6 +145,9 @@ impl Terminal {
                         subs.push(Sub { conn, out, full: true, lines: BTreeSet::new() });
                     }
                     Some(Cmd::Detach(conn)) => subs.retain(|s| s.conn != conn),
+                    Some(Cmd::Peek(out)) => {
+                        let _ = out.try_send(loom_proto::control(&DaemonMsg::Peek { id: self.id, lines: peek(&self.term) }));
+                    }
                     Some(Cmd::Close) | None => break 'run,
                 } }
                 _ = tick.tick() => {
@@ -204,6 +209,23 @@ impl Terminal {
             }
         });
     }
+}
+
+/// The screen's text, up to its last non-blank line, at most the bottom 24 lines.
+pub fn peek<T>(term: &Term<T>) -> Vec<String> {
+    let grid = term.grid();
+    let mut lines: Vec<String> = (0..grid.screen_lines())
+        .map(|l| {
+            let row = &grid[Line(l as i32)];
+            let s: String = (0..grid.columns()).map(|c| &row[Column(c)]).filter(|c| !c.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| c.c).collect();
+            s.trim_end().to_string()
+        })
+        .collect();
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let start = lines.len().saturating_sub(24);
+    lines.split_off(start)
 }
 
 fn window(cols: u16, rows: u16) -> WindowSize {

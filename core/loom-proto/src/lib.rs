@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 7; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 8; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -101,6 +101,8 @@ pub enum ClientMsg {
     Resize { id: u32, cols: u16, rows: u16 },
     /// End the terminal's process.
     Close { id: u32 },
+    /// A glance at a terminal: replies `Done`, then sends `Peek` with its last lines as text.
+    Peek { id: u32 },
 
     /// Get every folder and session now (`State`), then a message whenever one changes.
     Subscribe,
@@ -178,6 +180,8 @@ pub enum DaemonMsg {
     /// A chat's items: all of them when `reset` (possibly over several messages, the first with `reset`),
     /// else the ones that changed or are new. Items are ordered by `id`.
     Chat { session: String, items: Vec<ChatItem>, reset: bool },
+    /// A terminal's visible lines as text, up to its last non-blank one: at most 24, from the bottom.
+    Peek { id: u32, lines: Vec<String> },
     /// A request that needs no other answer succeeded.
     Done,
 }

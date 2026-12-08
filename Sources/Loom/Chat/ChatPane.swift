@@ -150,7 +150,7 @@ struct ChatPane: View {
     }
 
     /// Inline Markdown (bold, italics, code, links), keeping the agent's line breaks.
-    private static func markdown(_ text: String) -> AttributedString {
+    static func markdown(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
 }

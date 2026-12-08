@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 7
+    public static let protocolVersion: UInt32 = 8
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -170,6 +170,7 @@ public enum ClientMsg: Sendable, Equatable {
     case detach(id: UInt32)
     case resize(id: UInt32, cols: UInt16, rows: UInt16)
     case close(id: UInt32)
+    case peek(id: UInt32)
     case subscribe
     case addFolder(path: String)
     case removeFolder(id: UInt32)
@@ -197,6 +198,7 @@ public enum ClientMsg: Sendable, Equatable {
         case let .detach(id): ["type": "detach", "id": id]
         case let .resize(id, cols, rows): ["type": "resize", "id": id, "cols": cols, "rows": rows]
         case let .close(id): ["type": "close", "id": id]
+        case let .peek(id): ["type": "peek", "id": id]
         case .subscribe: ["type": "subscribe"]
         case let .addFolder(path): ["type": "addFolder", "path": path]
         case let .removeFolder(id): ["type": "removeFolder", "id": id]
@@ -244,9 +246,11 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case files(folder: UInt32, branch: String?, files: [FileEntry], truncated: Bool)
     /// A chat's items: all of them when `reset`, else the changed and new ones.
     case chat(session: String, items: [ChatItem], reset: Bool)
+    /// A terminal's last lines as text.
+    case peek(id: UInt32, lines: [String])
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, items, reset }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, items, reset, lines }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -267,6 +271,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
         case "chat":
             self = .chat(session: try c.decode(String.self, forKey: .session), items: try c.decode([ChatItem].self, forKey: .items),
                          reset: try c.decode(Bool.self, forKey: .reset))
+        case "peek": self = .peek(id: try c.decode(UInt32.self, forKey: .id), lines: try c.decode([String].self, forKey: .lines))
         case "done": self = .done
         case let t: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message \(t)")
         }

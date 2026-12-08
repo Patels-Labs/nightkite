@@ -6,17 +6,22 @@ import Shuttle
 final class Workspace {
     static let shared = Workspace()
     private static let key = "workspace:" + Daemon.socket
+    /// The overview tab: every session of a folder as a tile. Always there, never in `tabs`.
+    static let overview = "overview"
 
     private(set) var tabs: [String] = []
     var selected: String? { didSet { save() } }
     var newAgentShown = false
+    /// The folder the overview shows: that of the last session in front.
+    var folder: UInt32? { didSet { if folder != oldValue { save() } } }
     /// What you've typed to each chat and not sent yet, so it survives switching sessions and views.
     var drafts: [String: String] = [:]
 
     private init() {
         let saved = UserDefaults.standard.dictionary(forKey: Self.key)
         tabs = saved?["tabs"] as? [String] ?? []
-        selected = saved?["selected"] as? String
+        selected = saved?["selected"] as? String ?? Self.overview
+        folder = (saved?["folder"] as? NSNumber)?.uint32Value ?? (saved?["folder"] as? String).flatMap { UInt32($0) }
     }
 
     func open(_ id: String) {
@@ -27,7 +32,7 @@ final class Workspace {
     func close(_ id: String) {
         guard let i = tabs.firstIndex(of: id) else { return }
         tabs.remove(at: i)
-        if selected == id { selected = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)] }
+        if selected == id { selected = tabs.isEmpty ? Self.overview : tabs[min(i, tabs.count - 1)] }
         save()
     }
 
@@ -44,7 +49,8 @@ final class Workspace {
         let live = Set(sessions.filter { !$0.archived }.map(\.id))
         let kept = tabs.filter(live.contains)
         if kept != tabs { tabs = kept }
-        if let s = selected, !live.contains(s) { selected = tabs.last } else if let s = selected, !tabs.contains(s) { tabs.append(s) }
+        guard let s = selected, s != Self.overview else { save(); return }
+        if !live.contains(s) { selected = tabs.last ?? Self.overview } else if !tabs.contains(s) { tabs.append(s) }
         save()
     }
 
@@ -63,6 +69,7 @@ final class Workspace {
         Task {
             if case let .folderChanged(f) = await Daemon.shared.request(.addFolder(path: url.path)) {
                 newAgentFolder = f.id
+                folder = f.id
                 try? await Task.sleep(for: .milliseconds(100))  // the toolbar (the popover's anchor) appears with the first folder
                 newAgentShown = true
             }
@@ -75,6 +82,7 @@ final class Workspace {
     private func save() {
         var saved: [String: Any] = ["tabs": tabs]
         saved["selected"] = selected
+        saved["folder"] = folder.map { NSNumber(value: $0) }
         UserDefaults.standard.set(saved, forKey: Self.key)
     }
 }

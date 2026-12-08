@@ -277,6 +277,11 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             send(daemon, id, Cmd::Close);
             Ok(DaemonMsg::Done)
         }
+        ClientMsg::Peek { id } => {
+            // A terminal that just ended has nothing to show: not an error, the tile is about to say it ended.
+            send(daemon, id, Cmd::Peek(out.clone()));
+            Ok(DaemonMsg::Done)
+        }
         ClientMsg::Hook { session, event } => {
             if let Some((state, detail)) = hooks::state(&event) {
                 let changed = daemon.borrow_mut().store.update(&session, |s| {
