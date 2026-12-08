@@ -85,6 +85,8 @@ final class Daemon {
     private(set) var archiveAfter: UInt32 = 7
     /// Agents run from a path you chose, not the PATH.
     private(set) var agentPaths: [Agent: String] = [:]
+    /// Claude's rate limits as it last reported them (empty: not yet).
+    private(set) var limits: [Limit] = []
     /// The running daemon's process id, for Settings → About.
     private(set) var pid: Int32?
     /// A session's detail when its agent's program couldn't be found (as loomd spells it).
@@ -337,6 +339,8 @@ final class Daemon {
         case let .prefs(days, paths):
             archiveAfter = days
             agentPaths = paths
+        case let .limits(l, _):
+            if limits != l { limits = l }
         case let .found(query, archived, hits):
             let key = SearchKey(query: query, archived: archived)
             if key == searching { found = (key, hits) }

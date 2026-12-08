@@ -81,6 +81,8 @@ struct Sidebar: View {
             }
             .scrollIndicators(.never)
             .padding(.top, Space.s12)
+            UsageMeters(limits: daemon.limits)
+                .padding(.top, Space.s8)
         }
         .padding(.horizontal, Space.s8)
         .padding(.bottom, Space.s8)

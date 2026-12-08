@@ -1,6 +1,6 @@
 # Loom architecture plan
 
-Status: plan in use. Milestones 1–3 done, 4 mostly (usage meters and handover left). Date: 8 December 2026.
+Status: plan in use. Milestones 1–3 done, 4 mostly (handover left). Date: 8 December 2026.
 
 Fixed constraints:
 - Rust core and a Swift UI (AppKit + SwiftUI).
@@ -26,7 +26,7 @@ Loom.app (Swift, AppKit + SwiftUI)          loomd (Rust, one per user)
             ▲  Unix socket, framed            sqlite (rusqlite), scrollback spill
             │                                 Relay endpoint (quinn + snow, loom-remote)
             │                                 chat sessions (Agent SDK / codex app-server)
-            │                                 usage polling, session index (FTS5)
+            │                                 usage limits, session index (FTS5)
   loom (Rust CLI): hooks, `loom new`, … ──────►
 ```
 
@@ -199,7 +199,7 @@ loom/
 │   ├── loom-agents/         # launch, hooks, OSC, manifest detector (ported from Herdr, Apache-2.0)
 │   ├── loom-code/           # mmap line index, tree-sitter highlighting
 │   ├── loom-chat/           # chat sessions: Claude Agent SDK bridge, codex app-server client
-│   ├── loom-usage/          # rate-limit polling and statusline merge
+│   ├── loom-usage/          # rate limits from the stream and statusline
 │   ├── loom-index/          # transcript index (SQLite FTS5), archive policy
 │   └── loom-remote/         # quinn + snow endpoint in loomd (milestone 5)
 │   # The relay server lives in its own repo, loom-relay (MIT): one binary + Docker image.
@@ -263,10 +263,11 @@ Loom works like the Claude Code app: you open a folder and agents run in it. The
 - **What the chat shows:** user bubbles; assistant text; tool calls folded into "Worked for 1m 12s"; edit cards with a mini diff that open in the editor; the agent's plan; long-running commands as a run row; permission cards; a composer with permission mode, model, context ring, attachments, `@` files and `/` commands.
 - "Any command" agents are terminal-only.
 
-**Usage and rate limits** (from Orca's working implementation; both are undocumented endpoints, so they're isolated behind one module and fail quietly):
-- Claude: `GET api.anthropic.com/api/oauth/usage` with the CLI's own OAuth token: `five_hour`, `seven_day` and per-model weekly windows, each with utilisation and `resets_at`. Terminal sessions also feed live updates through Loom's statusline script (its `rate_limits` payload); chat sessions rely on polling unless the stream proves to carry a rate-limit event (to check in milestone 4).
-- Codex: `account/rateLimits/read` over `codex app-server` (primary/secondary windows classified as 5-hour and weekly), falling back to `chatgpt.com/backend-api/wham/usage`.
-- Polling every 15 minutes, at most once per 5 minutes on demand, backing off on errors. Tokens are read from each agent's own store and never saved by Loom.
+**Usage and rate limits** come from Claude itself, with no token and no polling (`core/loomd/src/limits.rs`):
+- Chat sessions: the stream carries a `rate_limit_event` after each request, with `rate_limit_info.unifiedWindows.{five_hour,seven_day,…}`, each `{utilization (0–1), resetsAt}`.
+- Terminal sessions: Loom's per-session settings make `loomd statusline` Claude's statusline. Its input carries `rate_limits.{window}.{used_percentage, resets_at}`; it tells the daemon, then runs your own statusline command (found as Claude finds it: the folder's `.claude/settings.local.json`, then `.claude/settings.json`, then `~/.claude/settings.json`, passed in `LOOM_STATUSLINE`) on the same input and prints its output, so your statusline is unchanged.
+- loomd keeps the latest of each window in its store, broadcasts only when a rounded percent or a reset time changes, and sends them on subscribe. Use outside Loom shows up after the next turn in Loom.
+- Codex is not covered (not in use).
 
 **Files tree.** `loomd` lists the folder (respecting `.gitignore`) and keeps it current on FSEvents. Each file row carries git status from `gix` and presence from the attribution map (the agent whose hooks last touched it, and whether it is writing now). Rows are virtualised, so large trees stay instant.
 
@@ -302,7 +303,7 @@ Loom works like the Claude Code app: you open a folder and agents run in it. The
    - **Deferred:** syntax highlighting (tree-sitter in loomd), a virtualised view for huge files, edit attribution surviving a daemon restart.
 4. **Sessions and polish.** Session search and archive, usage meters, Settings, empty and error states, all `--bench-*` passing, handover on update.
    - **Done** (PRs 12, 13, 16): search and archive, Settings (with acknowledgements and the icon changer), empty and error states (missing agent with Choose…, moved folder with Locate…, core restarted note, recent folders).
-   - **Left:** usage meters (need the CLI's OAuth token, held until it can be tested with the user), handover on update.
+   - **Left:** handover on update.
 5. **Relay.** The `loom-relay` repo and direct paths; Mac-to-Mac first, then the iOS companion, then push. The iOS SDK ships with Xcode, so the companion builds and runs on a real iPhone; simulator runtimes aren't installed and won't be (too large), so it's tested on device.
 
 **Permission prompts (verified against the docs, to test in milestone 1)**

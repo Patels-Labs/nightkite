@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use loom_proto::{Agent, Folder, Session, SessionState};
+use loom_proto::{Agent, Folder, Limit, Session, SessionState};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -22,6 +22,10 @@ struct Saved {
     /// The next folder's id: never reused, so a client's tab naming a removed folder can't land in a new one.
     #[serde(default)]
     next_folder: u32,
+    #[serde(default)]
+    limits: Vec<Limit>,
+    #[serde(default)]
+    limits_updated: u64,
 }
 
 fn week() -> u32 {
@@ -30,7 +34,7 @@ fn week() -> u32 {
 
 impl Default for Saved {
     fn default() -> Saved {
-        Saved { folders: vec![], sessions: vec![], archive_after: week(), agent_paths: BTreeMap::new(), next_folder: 0 }
+        Saved { folders: vec![], sessions: vec![], archive_after: week(), agent_paths: BTreeMap::new(), next_folder: 0, limits: vec![], limits_updated: 0 }
     }
 }
 
@@ -43,6 +47,9 @@ pub struct Store {
     /// Agents run from a path you chose, not the PATH.
     pub agent_paths: BTreeMap<Agent, String>,
     next_folder: u32,
+    /// Claude's rate limits as last reported, and when.
+    pub limits: Vec<Limit>,
+    pub limits_updated: u64,
 }
 
 impl Store {
@@ -60,7 +67,7 @@ impl Store {
         };
         // A store from before `next_folder`: start past every id it has.
         let next_folder = saved.next_folder.max(saved.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1);
-        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect(), next_folder };
+        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect(), next_folder, limits: saved.limits, limits_updated: saved.limits_updated };
         for s in &mut store.sessions {
             if s.terminal.take().is_some() || s.state != SessionState::Ended {
                 s.state = SessionState::Ended;
@@ -72,7 +79,7 @@ impl Store {
 
     /// Writes atomically (temp file + rename), so a crash mid-write never loses the list.
     pub fn save(&self) {
-        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after, agent_paths: self.agent_paths.iter().map(|(a, p)| (serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), p.clone())).collect(), next_folder: self.next_folder };
+        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after, agent_paths: self.agent_paths.iter().map(|(a, p)| (serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), p.clone())).collect(), next_folder: self.next_folder, limits: self.limits.clone(), limits_updated: self.limits_updated };
         let tmp = self.path.with_extension("json.tmp");
         let ok = serde_json::to_vec_pretty(&saved).map_err(io::Error::other).and_then(|b| {
             let mut f = fs::File::create(&tmp)?;
@@ -86,6 +93,29 @@ impl Store {
 
     pub fn prefs(&self) -> loom_proto::DaemonMsg {
         loom_proto::DaemonMsg::Prefs { archive_after: self.archive_after, agent_paths: self.agent_paths.clone() }
+    }
+
+    pub fn limits(&self) -> loom_proto::DaemonMsg {
+        loom_proto::DaemonMsg::Limits { limits: self.limits.clone(), updated: self.limits_updated }
+    }
+
+    /// Takes newly reported limits. Windows it didn't report this time are kept. Saves and returns true when what
+    /// the meters show changed (a whole percent or a reset), so a statusline refreshing every few hundred ms costs
+    /// nothing when nothing moved.
+    pub fn set_limits(&mut self, new: Vec<Limit>) -> bool {
+        let mut changed = false;
+        for l in new {
+            match self.limits.iter_mut().find(|o| o.window == l.window) {
+                Some(o) if o.used.round() == l.used.round() && o.resets_at == l.resets_at => {}
+                Some(o) => { *o = l; changed = true; }
+                None => { self.limits.push(l); changed = true; }
+            }
+        }
+        if changed {
+            self.limits_updated = now();
+            self.save();
+        }
+        changed
     }
 
     /// Points folder `id` at `path` (it moved), keeping its id and so its sessions.

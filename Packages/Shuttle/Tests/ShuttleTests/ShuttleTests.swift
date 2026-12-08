@@ -178,3 +178,13 @@ private final class Mutex: @unchecked Sendable {
     let s = try JSONDecoder().decode(Session.self, from: Data(#"{"id":"a","folder":1,"agent":"claude","title":"t","state":"idle","created":1,"active":2}"#.utf8))
     #expect(!s.chat && !s.archived && s.detail.isEmpty)
 }
+
+@Test func limitsDecodeAsLoomdSendsThem() throws {
+    let json = #"{"type":"limits","limits":[{"window":"five_hour","used":21.0,"resetsAt":1796762400}],"updated":1796760677}"#
+    let msg = try #require(DaemonMsg(json: Data(json.utf8)))
+    guard case let .limits(l, updated) = msg else { Issue.record("not limits: \(msg)"); return }
+    #expect(updated == 1796760677)
+    #expect(l == [Limit(window: "five_hour", used: 21, resetsAt: Date(timeIntervalSince1970: 1796762400))])
+    #expect(l[0].used(at: Date(timeIntervalSince1970: 1796762399)) == 21)
+    #expect(l[0].used(at: Date(timeIntervalSince1970: 1796762400)) == 0)
+}

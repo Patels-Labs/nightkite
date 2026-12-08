@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 12; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 13; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -168,6 +168,8 @@ pub enum ClientMsg {
     ChatAnswer { session: String, request: String, allow: bool },
     /// Stop its turn.
     ChatInterrupt { session: String },
+    /// How much of its rate limits an agent has used, as it reported them (from `loomd statusline`). Replies `Done`.
+    Limits { limits: Vec<Limit> },
     /// Switch the session between chat and terminal. A running session restarts in the other, picking up its
     /// conversation; it must be idle. Replies `SessionChanged`.
     SetView { session: String, chat: bool },
@@ -218,8 +220,22 @@ pub enum DaemonMsg {
         #[serde(rename = "agentPaths", default)]
         agent_paths: std::collections::BTreeMap<Agent, String>,
     },
+    /// Claude's rate limits as last reported (by any session, chat or terminal): on `Subscribe`, then whenever
+    /// they change. `updated`: when, in Unix seconds; 0 and no limits: never yet.
+    Limits { limits: Vec<Limit>, updated: u64 },
     /// A request that needs no other answer succeeded.
     Done,
+}
+
+/// One rate-limit window: Claude's `five_hour`, `seven_day`, or a model's own weekly window (`seven_day_opus`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Limit {
+    pub window: String,
+    /// Percent of the window used, 0–100.
+    pub used: f64,
+    /// When the window starts over, in Unix seconds.
+    #[serde(rename = "resetsAt")]
+    pub resets_at: u64,
 }
 
 fn is_zero(n: &u32) -> bool {
