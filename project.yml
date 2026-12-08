@@ -67,6 +67,7 @@ targets:
           # A stable signature, so macOS remembers what you allowed (folder access) across rebuilds; ad-hoc
           # signing changes with every build and asks again. Release keeps its own signing.
           CODE_SIGN_STYLE: Manual
-          CODE_SIGN_IDENTITY: 98024265A03F0E201440681A95F9D10313D06EEE   # this Mac's Apple Development certificate
+          CODE_SIGN_IDENTITY: Apple Development
+          DEVELOPMENT_TEAM: XS64NY3897
         Release:
           ASSETCATALOG_COMPILER_APPICON_NAME: Loom   # LoomPreview for a preview build

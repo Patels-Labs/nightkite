@@ -43,6 +43,11 @@ import Foundation
 
     static func existing(_ url: URL) -> FileDoc? { open[url] }
 
+    /// Docs of folders that left Loom: dropped (they'd otherwise ask to be saved at quit).
+    static func keep(under roots: [String]) {
+        for url in open.keys where !roots.contains(where: { url.path.hasPrefix($0 + "/") }) { closed(url) }
+    }
+
     static var unsaved: [FileDoc] { open.values.filter(\.dirty) }
 
     private init(url: URL) {
@@ -55,6 +60,7 @@ import Foundation
     /// then applies it. First time, or with no unsaved edits, it replaces the text, marking the lines that changed.
     /// With unsaved edits, a different file on disk becomes `disk`, for you to resolve.
     private func reload(first: Bool = false) {
+        generation += 1  // only the latest read applies: two quick writes mustn't land out of order
         let gen = generation, url = url
         Task.detached(priority: .userInitiated) {
             let result = Self.read(url)
@@ -87,7 +93,7 @@ import Foundation
         }
     }
 
-    /// Bumped by every change of `saved` made here, so reads begun before it are dropped.
+    /// Bumped by every read and every change of `saved` made here, so only the latest read applies.
     @ObservationIgnored private var generation = 0
 
     struct Unreadable: Error, Sendable { let why: String }

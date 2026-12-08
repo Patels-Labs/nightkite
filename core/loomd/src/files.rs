@@ -147,7 +147,15 @@ fn git_status(root: &Path) -> (Option<String>, HashMap<String, String>) {
     let git = |args: &[&str]| {
         Command::new("git").arg("-C").arg(root).args(args).env("GIT_OPTIONAL_LOCKS", "0").output().ok().filter(|o| o.status.success()).map(|o| o.stdout)
     };
-    let Some(out) = git(&["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--no-renames", "--", "."]) else {
+    // Git would walk the guarded folders too (a home folder that's a repository): leave them out.
+    let excluded: Vec<String> = guarded(root)
+        .iter()
+        .filter_map(|g| g.strip_prefix(root).ok())
+        .map(|rel| format!(":(exclude,literal){}", rel.display()))
+        .collect();
+    let mut args = vec!["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--no-renames", "--", "."];
+    args.extend(excluded.iter().map(String::as_str));
+    let Some(out) = git(&args) else {
         return (None, HashMap::new());
     };
     // Status paths are relative to the repository; the folder may be inside it.

@@ -151,6 +151,7 @@ private struct GeneralPage: View {
         // It can change in System Settings while this is open.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in login = SMAppService.mainApp.status }
         .onAppear { login = SMAppService.mainApp.status }
+        .onReceive(SettingsWindow.reopened) { _ in login = SMAppService.mainApp.status }  // changed in System Settings meanwhile
     }
 
     private func setLogin(_ on: Bool) {
@@ -261,6 +262,7 @@ struct AgentsPage: View {
             }
         }
         .task { if found.count < 2 { await detect() } }
+        .onReceive(SettingsWindow.reopened) { _ in Task { await detect() } }  // installed or moved meanwhile
     }
 
     private func detail(_ agent: Agent) -> String {

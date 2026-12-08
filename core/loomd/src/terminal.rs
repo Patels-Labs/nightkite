@@ -182,6 +182,7 @@ impl Terminal {
         let last = peek(&self.term);
         // Dropping the Pty hangs up and waits for the child: on a thread of its own, so a child slow to go
         // doesn't stall every other terminal and client.
+        drop(fd);  // registered on the pty's fd: deregister before that fd can close
         let pty = self.pty;
         tokio::task::spawn_blocking(move || drop(pty));
         last

@@ -150,7 +150,11 @@ final class Workspace {
 
     /// Drops tabs whose session is gone or archived; the session in front always has a tab.
     func prune(to sessions: [Session]) {
-        let live = Set(sessions.filter { !$0.archived }.map(\.id)).union(Self.views).union(tabs.filter { $0.hasPrefix("f:") })
+        let folders = Daemon.shared.folders
+        // File tabs stay while their folder does; a removed folder's go, unsaved edits and all.
+        let files = tabs.filter { id in Self.parseFile(id).map { f in folders.contains { $0.id == f.folder } } ?? false }
+        FileDoc.keep(under: folders.map(\.path))
+        let live = Set(sessions.filter { !$0.archived }.map(\.id)).union(Self.views).union(files)
         let kept = tabs.filter(live.contains)
         if kept != tabs { tabs = kept }
         guard let s = selected, s != Self.overview else { save(); return }

@@ -120,7 +120,7 @@ private struct FileRow: View {
     let pick: () -> Void
     /// Down on the row: it acts once per press, on mouse down as native lists do, selected or not
     /// (a selected folder still has to collapse, a selected file to reopen its closed tab).
-    @GestureState private var down = false
+    @State private var down = false
 
     var body: some View {
         HStack(spacing: Space.s4) {
@@ -157,8 +157,9 @@ private struct FileRow: View {
         }
         .contentShape(Rectangle())
         .hoverFill(radius: Radius.sm)
-        .simultaneousGesture(DragGesture(minimumDistance: 0).updating($down) { _, d, _ in d = true })
-        .onChange(of: down) { if down { pick() } }
+        .simultaneousGesture(DragGesture(minimumDistance: 0)
+            .onChanged { _ in if !down { down = true; pick() } }
+            .onEnded { _ in down = false })
         .accessibilityElement(children: .combine)
         .accessibilityLabel(row.entry.dir ? "\(row.name), folder" : row.name + (row.entry.status.map { ", \(FileTree.statusName($0))" } ?? ""))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
