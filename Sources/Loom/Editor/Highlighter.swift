@@ -19,11 +19,20 @@ final class Highlighter: @unchecked Sendable {
     private var input: FileHandle?
     private var output: FileHandle?
     private var rev: UInt32 = 0
+    /// Each editor's latest request: older ones still queued are skipped, so a slow parse can't build a backlog.
+    /// ponytail: an entry per editor ever opened (an Int each), never removed.
+    private let lock = NSLock()
+    private var latest: [ObjectIdentifier: Int] = [:]
+    private var asked = 0
 
     /// Spans for `text` in the language of file extension `ext`, delivered on the main thread; empty for a language
-    /// Loom doesn't have, nil if it couldn't be highlighted.
-    func spans(ext: String, text: String, done: @escaping @MainActor ([Span]?) -> Void) {
+    /// Loom doesn't have, nil if it couldn't be highlighted. Not delivered at all if `from` asks again first.
+    func spans(from: AnyObject, ext: String, text: String, done: @escaping @MainActor ([Span]?) -> Void) {
+        let key = ObjectIdentifier(from)
+        lock.lock(); asked += 1; let mine = asked; latest[key] = mine; lock.unlock()
         queue.async {
+            self.lock.lock(); let current = self.latest[key] == mine; self.lock.unlock()
+            guard current else { return }
             let spans = self.ask(ext: ext.lowercased(), text: text)
             DispatchQueue.main.async { MainActor.assumeIsolated { done(spans) } }
         }

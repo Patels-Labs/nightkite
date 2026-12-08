@@ -108,25 +108,30 @@ struct CodeEditor: NSViewRepresentable {
             let rev = rev, language = parent.language
             let work = DispatchWorkItem { [weak self, weak tv] in
                 guard let tv else { return }
-                Highlighter.shared.spans(ext: language, text: tv.string) { spans in
-                    guard let self, let spans, self.rev == rev else { return }
-                    Self.apply(spans, to: tv)
+                guard let self else { return }
+                Highlighter.shared.spans(from: self, ext: language, text: tv.string) { [weak self] spans in
+                    guard let self, self.rev == rev else { return }
+                    Self.apply(spans ?? [], to: tv)  // none (too big, or the highlighter failed): plain, not stale colours
                 }
             }
             pending = work
             DispatchQueue.main.asyncAfter(deadline: .now() + after, execute: work)
         }
 
+        /// Walks the spans in order, each location from the last, so a long file costs one pass.
+        /// ponytail: one rendering attribute per span on the main thread; files near the 2 MB cap take a beat.
         private static func apply(_ spans: [Highlighter.Span], to tv: NSTextView) {
             guard let tlm = tv.textLayoutManager, let tcm = tlm.textContentManager else { return }
             let doc = tlm.documentRange, length = (tv.string as NSString).length
             tlm.removeRenderingAttribute(.foregroundColor, for: doc)
-            for s in spans where NSMaxRange(s.range) <= length {
+            var at = doc.location, offset = 0
+            for s in spans where NSMaxRange(s.range) <= length && s.range.location >= offset {
                 guard let kind = Syntax(rawValue: s.kind),
-                      let start = tcm.location(doc.location, offsetBy: s.range.location),
+                      let start = tcm.location(at, offsetBy: s.range.location - offset),
                       let end = tcm.location(start, offsetBy: s.range.length),
                       let range = NSTextRange(location: start, end: end) else { continue }
                 tlm.addRenderingAttribute(.foregroundColor, value: kind.color, for: range)
+                (at, offset) = (end, NSMaxRange(s.range))
             }
         }
 

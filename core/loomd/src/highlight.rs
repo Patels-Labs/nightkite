@@ -101,8 +101,9 @@ fn spans(grammars: &HashMap<String, Option<HighlightConfiguration>>, ext: &str, 
     // Byte offsets to UTF-16 in one forward pass: events come in order.
     let (mut byte, mut unit) = (0usize, 0u32);
     let mut utf16 = |to: usize| {
-        if to > byte {
-            unit += text[byte..to].chars().map(|c| c.len_utf16() as u32).sum::<u32>();
+        // An offset inside a character (a grammar recovering from an error) waits for the next one.
+        if let Some(run) = text.get(byte..to).filter(|_| to > byte) {
+            unit += run.chars().map(|c| c.len_utf16() as u32).sum::<u32>();
             byte = to;
         }
         unit
