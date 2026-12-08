@@ -27,8 +27,9 @@ import SwiftUI
 
     static let seenKey = "introSeen"
     /// The threads pull taut at `cinch`; the window comes in under the bloom; then the drawn mark and the dimmer go.
-    static let cinch = 2.4
-    private static let revealStart = 3.0, revealLength = 0.8, end = 4.4
+    /// The threads are laid one every `beat`, each overlapping the last, and pull taut just after the orange lands.
+    static let beat = 0.38, cinch = 3.1
+    private static let revealStart = cinch + 0.6, revealLength = 0.8, end = cinch + 2.0
 
     /// Where the welcome's icon is, in the window's content (top-left origin), as it lays out: the threads land on it.
     @ObservationIgnored var iconFrame: CGRect?
@@ -265,12 +266,15 @@ private struct ThreadsView: View {
         let sway = 16 * slack
 
         func ease(_ x: Double) -> Double { let x = min(1, max(0, x)); return 1 - pow(1 - x, 3) }
+        // Laying a thread: a gentler ease, so each is still settling as the next one starts.
+        func lay(_ x: Double) -> Double { let x = min(1, max(0, x)); return 1 - (1 - x) * (1 - x) }
+        let beat = Intro.beat
 
         // Warps: centre, left, right, each unrolling down from above.
         var warps: [Thread] = []
         for i in 0..<3 {
             let x0 = c.x + CGFloat(i - 1) * gap * spread
-            let grow = ease((t - 0.3 - [0.12, 0, 0.24][i]) / 0.8)
+            let grow = lay((t - 0.3 - beat * [1, 0, 2][i]) / 0.95)
             let top = c.y - half, bottom = top + 2 * half * grow
             let points = (Array(stride(from: top, to: bottom, by: 8)) + [max(top, bottom)]).map { y in
                 CGPoint(x: x0 + sway * sin(y * 0.011 + t * 1.5 + Double(i) * 2.1), y: y)
@@ -279,9 +283,10 @@ private struct ThreadsView: View {
         }
         // Wefts: the top white from the left, the bottom from the right, the orange last, each shot across.
         var wefts: [Thread] = []
-        for (j, start, dir, color) in [(0, 1.0, 1.0, weft), (2, 1.3, -1.0, weft), (1, 1.75, 1.0, agent)] {
+        for (j, n, dir, color) in [(0, 3.0, 1.0, weft), (2, 4.0, -1.0, weft), (1, 5.0, 1.0, agent)] {
+            let start = 0.3 + beat * n
             let y0 = c.y + CGFloat(j - 1) * gap * spread
-            let run = ease((t - start) / 0.6)
+            let run = lay((t - start) / 0.8)
             let from = c.x - dir * half, to = from + dir * 2 * half * run
             let points = (Array(stride(from: from, to: to, by: dir * 8)) + [to]).map { x in
                 CGPoint(x: x, y: y0 + sway * 0.8 * sin(x * 0.009 + t * 1.8 + Double(j) * 1.3))
