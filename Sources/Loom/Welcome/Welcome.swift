@@ -124,7 +124,8 @@ struct WelcomeView: View {
 
     var body: some View {
         ZStack {
-            Surface.content
+            WelcomeSky(progress: Double(Welcome.Step.allCases.firstIndex(of: welcome.step) ?? 0) / Double(Welcome.Step.allCases.count - 1))
+            // No card: the pages are written straight into the light, the whole window theirs.
             page
                 .frame(width: 460)
                 .id(welcome.step)
@@ -178,6 +179,49 @@ struct WelcomeView: View {
     }
 }
 
+/// The welcome's sky: the opening's bloom settles into it. Abstract and in the icon's own colours: deep blue with
+/// the orange agent's warmth low in the middle at the first step, cooling to the pale warp blue by the last, as a
+/// dawn turns to day. It's the one place Loom shows its own colours (everywhere else, controls take the user's
+/// accent): a one-time welcome, not a tool. Hue moves; brightness stays in one range per appearance, so the text
+/// written on it reads the same throughout. It drifts slowly, and holds still for Reduce Motion and snapshots.
+private struct WelcomeSky: View {
+    let progress: Double
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        TimelineView(.animation(paused: Motion.reduced || Snapshot.path != nil)) { tl in
+            let t = Motion.reduced || Snapshot.path != nil ? 0 : tl.date.timeIntervalSinceReferenceDate
+            MeshGradient(width: 3, height: 3, points: points(t), colors: colors)
+        }
+        .animation(Motion.glide.animation, value: progress)
+        .ignoresSafeArea()
+    }
+
+    private func points(_ t: Double) -> [SIMD2<Float>] {
+        func w(_ s: Double) -> Float { Float(0.06 * sin(t * 0.25 + s)) }
+        return [[0, 0], [0.5 + w(0), 0], [1, 0],
+                [0, 0.5 + w(1)], [0.5 + w(2), 0.55 + w(3)], [1, 0.5 + w(4)],
+                [0, 1], [0.5 + w(5), 1], [1, 1]]
+    }
+
+    private var colors: [Color] {
+        let dark = scheme == .dark
+        let p = min(1, max(0, progress))
+        // Top: night blue to clear blue. Middle: the icon's blue. Low centre: the agent's orange to the warp's pale blue.
+        let top = dark ? Color(red: 0.04, green: 0.06, blue: 0.18).mix(with: Color(red: 0.07, green: 0.14, blue: 0.36), by: p)
+                       : Color(red: 0.80, green: 0.85, blue: 0.98).mix(with: Color(red: 0.74, green: 0.84, blue: 1.0), by: p)
+        let mid = dark ? Color(red: 0.10, green: 0.22, blue: 0.62).mix(with: Color(red: 0.12, green: 0.28, blue: 0.70), by: p)
+                       : Color(red: 0.62, green: 0.72, blue: 0.98).mix(with: Color(red: 0.66, green: 0.78, blue: 1.0), by: p)
+        let glow = dark ? Color(red: 0.78, green: 0.34, blue: 0.12).mix(with: Color(red: 0.45, green: 0.55, blue: 0.85), by: p)
+                        : Color(red: 1.0, green: 0.78, blue: 0.62).mix(with: Color(red: 0.80, green: 0.85, blue: 1.0), by: p)
+        let low = dark ? Color(red: 0.30, green: 0.14, blue: 0.20).mix(with: Color(red: 0.14, green: 0.22, blue: 0.48), by: p)
+                       : Color(red: 0.96, green: 0.84, blue: 0.84).mix(with: Color(red: 0.86, green: 0.90, blue: 1.0), by: p)
+        return [top, top, top,
+                mid, mid.mix(with: glow, by: 0.35), mid,
+                low, glow, low]
+    }
+}
+
 /// Where you are in the welcome: the current dash is long and ink, and slides along as you go.
 private struct Dashes: View {
     let count: Int
@@ -214,19 +258,22 @@ private struct StepHead: View {
 
 // MARK: - Hello
 
-/// The icon lands as the window comes in, and the title writes itself in letter by letter.
+/// The icon is where the opening's threads land, and the title writes itself in letter by letter.
 private struct HelloPage: View {
     @State private var intro = Intro.shared
     @State private var shown = false
+    private var landed: Bool { intro.phase == .playing }
 
     var body: some View {
         VStack(spacing: Space.s16) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 128, height: 128)
-                .scaleEffect(shown || Motion.reduced ? 1 : Scale.appear)
-                .opacity(shown ? 1 : 0)
+                // After the opening the threads have landed here already: it's simply there as the window comes in.
+                .scaleEffect(shown || landed || Motion.reduced ? 1 : Scale.appear)
+                .opacity(shown || landed ? 1 : 0)
                 .animation(Motion.bouncy.animation, value: shown)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { intro.iconFrame = $0 }
                 .accessibilityHidden(true)
             WrittenText("Welcome to Loom", shown: shown)
                 .font(LoomFont.title.font)
