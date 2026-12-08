@@ -28,8 +28,9 @@ import SwiftUI
     static let seenKey = "introSeen"
     /// The threads pull taut at `cinch`; the window comes in under the bloom; then the drawn mark and the dimmer go.
     /// The threads are laid one every `beat`, each overlapping the last, and pull taut just after the orange lands.
-    static let beat = 0.38, cinch = 3.1
-    private static let revealStart = cinch + 0.6, revealLength = 0.8, end = cinch + 2.0
+    /// Unhurried, as the browsers' openings are (Dia scores its own over 5-9 s): about 8 s in all.
+    static let beat = 0.6, cinch = 5.0
+    private static let revealStart = cinch + 0.6, revealLength = 1.2, end = cinch + 3.0
 
     /// Where the welcome's icon is, in the window's content (top-left origin), as it lays out: the threads land on it.
     @ObservationIgnored var iconFrame: CGRect?
@@ -173,7 +174,7 @@ import SwiftUI
         light = 1 - Self.smooth(Self.revealStart + 0.7, Self.end - 0.1, t)
         if shown > 0.3, !shownYet { shownYet = true }  // far enough in for the welcome to be seen
         if t < 0.5 { place() }  // the welcome may still be laying out
-        dimmer?.alphaValue = 0.72 * Self.smooth(0, 0.8, t) * (1 - Self.smooth(Self.revealStart + 0.4, Self.end, t))
+        dimmer?.alphaValue = 0.72 * Self.smooth(0, 1.2, t) * (1 - Self.smooth(Self.revealStart + 0.4, Self.end, t))
         if t >= Self.end { finish(early: false) }
     }
 
@@ -274,35 +275,36 @@ private struct ThreadsView: View {
         var warps: [Thread] = []
         for i in 0..<3 {
             let x0 = c.x + CGFloat(i - 1) * gap * spread
-            let grow = lay((t - 0.3 - beat * [1, 0, 2][i]) / 0.95)
+            let grow = lay((t - 0.6 - beat * [1, 0, 2][i]) / 1.4)
             let top = c.y - half, bottom = top + 2 * half * grow
             let points = (Array(stride(from: top, to: bottom, by: 8)) + [max(top, bottom)]).map { y in
-                CGPoint(x: x0 + sway * sin(y * 0.011 + t * 1.5 + Double(i) * 2.1), y: y)
+                CGPoint(x: x0 + sway * sin(y * 0.011 + t * 1.0 + Double(i) * 2.1), y: y)
             }
             warps.append(Thread(points: points, width: width, color: warp))
         }
         // Wefts: the top white from the left, the bottom from the right, the orange last, each shot across.
         var wefts: [Thread] = []
         for (j, n, dir, color) in [(0, 3.0, 1.0, weft), (2, 4.0, -1.0, weft), (1, 5.0, 1.0, agent)] {
-            let start = 0.3 + beat * n
+            let start = 0.6 + beat * n
             let y0 = c.y + CGFloat(j - 1) * gap * spread
-            let run = lay((t - start) / 0.8)
+            let run = lay((t - start) / 1.2)
             let from = c.x - dir * half, to = from + dir * 2 * half * run
             let points = (Array(stride(from: from, to: to, by: dir * 8)) + [to]).map { x in
-                CGPoint(x: x, y: y0 + sway * 0.8 * sin(x * 0.009 + t * 1.8 + Double(j) * 1.3))
+                CGPoint(x: x, y: y0 + sway * 0.8 * sin(x * 0.009 + t * 1.2 + Double(j) * 1.3))
             }
             wefts.append(Thread(points: points, width: width, color: color))
         }
 
-        // Bloom: as the threads land, light spreads from the mark past the window.
-        let b = (t - Intro.cinch - 0.45) / 1.0
+        // Bloom: as the threads land, warm light spreads from the mark past the window and settles into the
+        // welcome's sky (`WelcomeSky`), which comes in under it.
+        let b = (t - Intro.cinch - 0.45) / 1.4
         if b > 0 {
             let r = 30 + reach * 0.7 * ease(b)
             let a = 0.55 * Intro.smooth(0, 0.08, b) * (1 - Intro.smooth(0.1, 0.7, b))
             ctx.drawLayer { l in
                 l.blendMode = .plusLighter
                 l.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)),
-                       with: .radialGradient(Gradient(colors: [.white.opacity(a), warp.opacity(a * 0.3), .clear]),
+                       with: .radialGradient(Gradient(colors: [.white.opacity(a), agent.opacity(a * 0.45), warp.opacity(a * 0.15), .clear]),
                                              center: c, startRadius: 0, endRadius: r))
             }
         }
@@ -312,7 +314,7 @@ private struct ThreadsView: View {
         }
 
         // Glow while they're light, gone by the time they're the mark.
-        let glow = 1 - Intro.smooth(Intro.cinch + 0.2, Intro.cinch + 0.9, t)
+        let glow = 1 - Intro.smooth(Intro.cinch + 0.2, Intro.cinch + 1.0, t)
         if glow > 0 {
             ctx.drawLayer { l in
                 l.addFilter(.blur(radius: 12))
@@ -331,8 +333,8 @@ private struct ThreadsView: View {
             for i in 0..<3 {
                 for j in 0..<3 where (i + j) % 2 == 0 {
                     let y0 = c.y + CGFloat(j - 1) * gap * spread
-                    let x = c.x + CGFloat(i - 1) * gap * spread + sway * sin(y0 * 0.011 + t * 1.5 + Double(i) * 2.1)
-                    let y = y0 + sway * 0.8 * sin(x * 0.009 + t * 1.8 + Double(j) * 1.3)
+                    let x = c.x + CGFloat(i - 1) * gap * spread + sway * sin(y0 * 0.011 + t * 1.0 + Double(i) * 2.1)
+                    let y = y0 + sway * 0.8 * sin(x * 0.009 + t * 1.2 + Double(j) * 1.3)
                     var over = l
                     over.clip(to: Path(CGRect(x: x - width - 30, y: y - width / 2 - 0.5, width: 2 * width + 60, height: width + 1)))
                     over.addFilter(.shadow(color: .black.opacity(0.4), radius: 3))
