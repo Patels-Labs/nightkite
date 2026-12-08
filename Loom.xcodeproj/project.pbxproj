@@ -101,6 +101,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = A89C1ED79CFFB2D69BAF407A /* Build configuration list for PBXNativeTarget "Loom" */;
 			buildPhases = (
+				9CEF9CBCFF42AF941D968759 /* Render icon previews */,
 				11E15E109E1D18FEFC194441 /* Sources */,
 				2E3AED4AD468C106F17EA577 /* Build loomd */,
 				8BB123B3A0B5C3FB4CF01850 /* Resources */,
@@ -188,6 +189,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$CONFIGURATION\" = Release ]; then P=release; F=--release; else P=debug; F=; fi\ncargo build --locked -q -p loomd $F\nH=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers\"\nmkdir -p \"$H\"\ncp \"target/$P/loomd\" \"$H/\"\nif [ \"$CODE_SIGNING_ALLOWED\" = YES ]; then codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$H/loomd\"; fi\n";
+		};
+		9CEF9CBCFF42AF941D968759 /* Render icon previews */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Render icon previews";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nI=\"$DEVELOPER_DIR/../Applications/Icon Composer.app/Contents/Executables/ictool\"\nO=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/IconPreviews\"\nmkdir -p \"$O\"\nfor n in Loom LoomPreview LoomDev; do\n  for r in Default Dark; do\n    \"$I\" \"$PROJECT_DIR/Resources/$n.icon\" --export-image --output-file \"$O/$n-$r.png\" --platform macOS --rendition $r --width 256 --height 256 --scale 2 > /dev/null\n  done\ndone\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

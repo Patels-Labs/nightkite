@@ -147,8 +147,7 @@ struct CommandPalette: View {
     }
 
     private func commands(_ q: String) -> [Item] {
-        let keymap = Keymap.current  // read as the palette opens
-        func k(_ c: Keymap.Command) -> [String] { keymap.keys(c).caps }
+        func k(_ c: Keymap.Command) -> [String] { Shortcuts.shared.keys(c).caps }
         var all: [Item] = []
         if !q.isEmpty {
             all.append(Item(group: "Commands", label: "Search all sessions for “\(q)”", keys: k(.search)) {

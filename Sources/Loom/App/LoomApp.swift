@@ -4,8 +4,7 @@ import SwiftUI
 @main
 struct LoomApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @AppStorage(Keymap.key) private var keymapName = Keymap.loom.rawValue
-    private var keymap: Keymap { Keymap(rawValue: keymapName) ?? .loom }
+    @State private var shortcuts = Shortcuts.shared
     init() { SelfTest.runIfRequested() }
 
     var body: some Scene {
@@ -21,13 +20,13 @@ struct LoomApp: App {
         .commands {
             CommandMenu("Agents") {
                 Button("Next Agent That Needs You") { Workspace.inMain { Workspace.shared.nextNeedingYou(in: Daemon.shared.sessions) } }
-                    .keyboardShortcut(.nextNeedingYou, in: keymap)
+                    .keyboardShortcut(.nextNeedingYou, in: shortcuts)
                 Button("Command Palette…") { Workspace.inMain { Workspace.shared.paletteShown.toggle() } }
-                    .keyboardShortcut(.palette, in: keymap)
+                    .keyboardShortcut(.palette, in: shortcuts)
                 Button("Search All Sessions") { Workspace.inMain { Workspace.shared.open(Workspace.search) } }
-                    .keyboardShortcut(.search, in: keymap)
+                    .keyboardShortcut(.search, in: shortcuts)
                 Button("Review Changes") { Workspace.inMain { Workspace.shared.open(Workspace.review) } }
-                    .keyboardShortcut(.review, in: keymap)
+                    .keyboardShortcut(.review, in: shortcuts)
                 Divider()
                 Button("All Agents in the Folder") { Workspace.inMain { Workspace.shared.selectTab(1) } }.keyboardShortcut("1")
                 ForEach(2...9, id: \.self) { n in
@@ -49,7 +48,9 @@ struct LoomApp: App {
                         if Daemon.shared.folders.isEmpty { Workspace.shared.openFolder() } else { Workspace.shared.newAgentShown.toggle() }
                     }
                 }
-                .keyboardShortcut(.newAgent, in: keymap)
+                .keyboardShortcut(.newAgent, in: shortcuts)
+                Button("Open Folder…") { Workspace.inMain { Workspace.shared.openFolder() } }
+                    .keyboardShortcut(.openFolder, in: shortcuts)
             }
             // ⌘W closes the tab in front, not the window (closing the window quits).
             CommandGroup(replacing: .saveItem) {
@@ -57,7 +58,7 @@ struct LoomApp: App {
                     guard NSApp.keyWindow?.identifier?.rawValue.hasPrefix("main") == true else { NSApp.keyWindow?.performClose(nil); return }
                     if let s = Workspace.shared.selected, s != Workspace.overview, !Welcome.shared.shown { Workspace.shared.close(s) }
                 }
-                .keyboardShortcut(.closeTab, in: keymap)
+                .keyboardShortcut(.closeTab, in: shortcuts)
             }
         }
     }
@@ -71,9 +72,12 @@ private struct SettingsCommand: View {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var appearance: NSKeyValueObservation?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Appearance.apply()
-        AppIcon.apply()
+        Appearance.apply()  // and the Dock's icon
+        // A chosen icon is drawn light or dark as the app is; under Auto that changes with the Mac.
+        appearance = NSApp.observe(\.effectiveAppearance) { _, _ in DispatchQueue.main.async { AppIcon.apply() } }
         Notifier.shared.start()
         // Closing the main window quits, even with Settings open: sessions live on in loomd.
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in

@@ -88,7 +88,7 @@ struct SettingsView: View {
         case (.about, .ours?): OursPage(daemon: daemon)
         case (.general, _): GeneralPage(daemon: daemon)
         case (.agents, _): AgentsPage()
-        case (.shortcuts, _): ShortcutsPage()
+        case (.shortcuts, _): ShortcutsPage().disabled(page != .shortcuts)  // a hidden page stops listening
         case (.about, nil): AboutPage(daemon: daemon) { s in withAnimation(Motion.quick.animation) { sub = s } }
         }
     }
@@ -184,11 +184,12 @@ enum Appearance: String, CaseIterable {
         case .dark: NSAppearance(named: .darkAqua)
         case .auto: nil
         }
+        AppIcon.apply()  // the Dock's icon follows the theme too
     }
 }
 
-/// The app icons Loom ships. The Dock shows the chosen one while Loom runs; Finder keeps the bundle's own, since
-/// changing that would mean writing into the signed app.
+/// The app icons Loom ships. The Dock shows the chosen one while Loom runs, light or dark as the app is; Finder
+/// keeps the bundle's own, since changing that would mean writing into the signed app.
 enum AppIcon: String, CaseIterable {
     case loom = "Loom", preview = "LoomPreview", dev = "LoomDev"
     static let key = "appIcon"
@@ -204,16 +205,51 @@ enum AppIcon: String, CaseIterable {
     /// The icon this build was made with.
     static var bundled: AppIcon { AppIcon(rawValue: Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") as? String ?? "") ?? .loom }
 
-    var image: NSImage? { Bundle.main.image(forResource: rawValue) }
+    /// The icon as macOS draws it in `dark` or light, decoded once and kept, so switching never waits on a decode.
+    /// The build renders each from its `.icon` (IconPreviews/); here it's set on the Dock's grid: 824 of 1024,
+    /// with the Dock's soft shadow.
+    @MainActor func image(dark: Bool) -> NSImage? {
+        let key = "\(rawValue)-\(dark ? "Dark" : "Default")"
+        if let cached = Self.cache[key] { return cached }
+        guard let url = Bundle.main.url(forResource: key, withExtension: "png", subdirectory: "IconPreviews"),
+              let art = NSImage(contentsOf: url) else { return Bundle.main.image(forResource: rawValue) }
+        let side = 512.0, inset = side * 100 / 1024
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(side), pixelsHigh: Int(side), bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        let shadow = NSShadow()
+        shadow.shadowColor = .black.withAlphaComponent(0.3)
+        shadow.shadowOffset = NSSize(width: 0, height: -side * 10 / 1024)
+        shadow.shadowBlurRadius = side * 20 / 1024
+        shadow.set()
+        art.draw(in: NSRect(x: inset, y: inset, width: side - 2 * inset, height: side - 2 * inset))
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: NSSize(width: side / 2, height: side / 2))
+        image.addRepresentation(rep)
+        Self.cache[key] = image
+        return image
+    }
 
+    @MainActor private static var cache: [String: NSImage] = [:]
+
+    @MainActor static var chosen: AppIcon { AppIcon(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? bundled }
+
+    /// Sets the Dock's icon. The bundle's own icon under Auto is left to macOS (it follows the Mac's appearance and
+    /// icon style); otherwise the chosen icon, in the app's appearance.
     @MainActor static func apply() {
-        let chosen = AppIcon(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? bundled
-        NSApp.applicationIconImage = chosen == bundled ? nil : chosen.image  // nil: the bundle's own
+        if chosen == bundled && NSApp.appearance == nil {
+            NSApp.applicationIconImage = nil
+        } else {
+            NSApp.applicationIconImage = chosen.image(dark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        }
     }
 }
 
+/// The icons as tiles, one ring moving to the chosen one; each drawn light or dark as the window is.
 struct IconPicker: View {
     @Binding var selection: AppIcon
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: Space.s12) {
@@ -222,14 +258,11 @@ struct IconPicker: View {
                 Button { selection = icon } label: {
                     VStack(spacing: Space.s4) {
                         Group {
-                            if let image = icon.image { Image(nsImage: image).resizable() } else { Color.secondary.opacity(0.2) }
+                            if let image = icon.image(dark: scheme == .dark) { Image(nsImage: image).resizable() } else { Color.secondary.opacity(0.2) }
                         }
                         .frame(width: 44, height: 44)
                         .padding(3)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .strokeBorder(on ? Ink.ink.color : .clear, lineWidth: 2)
-                        }
+                        .selectionRingItem(icon)
                         Text(icon.name).font(.system(size: 11)).foregroundStyle(on ? .primary : .secondary)
                     }
                 }
@@ -238,6 +271,7 @@ struct IconPicker: View {
                 .accessibilityAddTraits(on ? [.isSelected] : [])
             }
         }
+        .selectionRing(selection, cornerRadius: 13, lineWidth: 2)
         .animation(Motion.quick.animation, value: selection)
     }
 }
@@ -341,49 +375,48 @@ struct AgentsPage: View {
 // MARK: - Shortcuts
 
 private struct ShortcutsPage: View {
-    @AppStorage(Keymap.key) private var keymapName = Keymap.loom.rawValue
+    @State private var shortcuts = Shortcuts.shared
 
     var body: some View {
-        let keymap = Keymap(rawValue: keymapName) ?? .loom
         SettingsGroup(foot: "A preset moves the commands another editor has its own keys for (quick open, source control) onto those keys. The rest are Loom’s own.") {
             SettingsRow(label: "Keys like") {
-                Picker("Keys like", selection: $keymapName) {
-                    ForEach(Keymap.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                Picker("Keys like", selection: Binding(get: { shortcuts.preset ?? .loom }, set: { shortcuts.preset = $0 })) {
+                    ForEach(Keymap.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .labelsHidden().controlSize(.small).fixedSize()
             }
         }
         SettingsGroup(title: "Agents") {
-            command(.newAgent, keymap)
-            command(.nextNeedingYou, keymap)
-            command(.palette, keymap)
-            command(.search, keymap)
-            command(.review, keymap)
+            command(.newAgent)
+            command(.nextNeedingYou)
+            command(.palette)
+            command(.search)
+            command(.review)
             keys("All agents in the folder", "⌘", "1")
             keys("Tabs", "⌘", "2–9")
             keys("Send a message", "↩")
             keys("Allow what an agent asks, or start one", "⌘", "↩")
         }
-        SettingsGroup(title: "Window") {
-            command(.closeTab, keymap)
-            command(.openFolder, keymap)
+        SettingsGroup(title: "Window", foot: "Click a shortcut and press new keys. ⌫ puts back the preset’s, Esc keeps the old one. Every shortcut needs ⌘, ⌃ or ⌥.") {
+            command(.closeTab)
+            command(.openFolder)
             keys("Settings", "⌘", ",")
         }
     }
 
-    private func command(_ c: Keymap.Command, _ keymap: Keymap) -> some View {
-        let caps = keymap.keys(c).caps
-        return SettingsRow(label: c.title) {
-            HStack(spacing: Space.s4) { ForEach(caps, id: \.self) { Keycap($0) } }
+    private func command(_ c: Keymap.Command) -> some View {
+        SettingsRow(label: c.title) {
+            ShortcutRecorder(caps: shortcuts.keys(c).caps,
+                             record: { e in Keymap.Keys(event: e).map { shortcuts.set($0, for: c) } ?? false },
+                             clear: { shortcuts.reset(c) })  // false: its preset keys are taken
         }
-        .accessibilityLabel("\(c.title): \(caps.joined(separator: " "))")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(c.title)
     }
 
     private func keys(_ label: String, _ caps: String...) -> some View {
-        SettingsRow(label: label) {
-            HStack(spacing: Space.s4) { ForEach(caps, id: \.self) { Keycap($0) } }
-        }
-        .accessibilityLabel("\(label): \(caps.joined(separator: " "))")
+        SettingsRow(label: label) { KeycapRow(caps) }
+            .accessibilityLabel("\(label): \(caps.joined(separator: " "))")
     }
 }
 
