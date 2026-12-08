@@ -410,8 +410,12 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             Ok(DaemonMsg::Done)
         }
         ClientMsg::ChatAttach { session } => {
-            if daemon.borrow().store.session(&session).is_none() {
-                return Err(format!("no session {session}"));
+            let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
+            // First look since this daemon started: what came before is in Claude's transcript.
+            // ponytail: read on the event loop (capped at 16 MB); move to spawn_blocking if it shows up in latency.
+            if s.agent == Agent::Claude && !daemon.borrow().chats.contains_key(&session) {
+                let cwd = daemon.borrow().store.folder(s.folder).map(|f| f.path.clone()).unwrap_or_default();
+                daemon.borrow_mut().chats.insert(session.clone(), Chat::from_transcript(&chat::transcript(&cwd, &session)));
             }
             daemon.borrow_mut().chats.entry(session.clone()).or_default().follow(&session, conn, out.clone());
             Ok(DaemonMsg::Done)
@@ -487,6 +491,10 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 return Err(format!("{} is busy. Switch once it’s done.", s.title));
             }
             let changed = daemon.borrow_mut().store.update(&session, |s| s.chat = chat).ok_or(format!("no session {session}"))?;
+            if chat {
+                // Its terminal turns never passed through here: the chat reloads from Claude's transcript.
+                daemon.borrow_mut().chats.remove(&session);
+            }
             broadcast(daemon, DaemonMsg::SessionChanged { session: changed.clone() });
             if let Some(t) = live {
                 daemon.borrow_mut().relaunch.insert(session.clone());
@@ -566,6 +574,7 @@ fn ended(daemon: &Shared, session: &str, id: u32) {
 fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>, cwd: String, env: Vec<(String, String)>, prompt: Option<&str>) -> std::io::Result<u32> {
     use std::process::Stdio;
     use tokio::io::AsyncBufReadExt;
+    let cwd_for_history = cwd.clone();
     let mut child = tokio::process::Command::new(program)
         .args(args)
         .current_dir(cwd)
@@ -585,7 +594,9 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
         d.procs.insert(id, Proc { input: input.clone(), kill: kill.clone() });
         id
     };
-    daemon.borrow_mut().chats.entry(session.to_string()).or_default();
+    // A chat this daemon hasn't kept (it restarted, or the session was in the terminal) starts from the transcript.
+    let transcript = chat::transcript(&cwd_for_history, session);
+    daemon.borrow_mut().chats.entry(session.to_string()).or_insert_with(|| Chat::from_transcript(&transcript));
     let _ = input.send(chat::initialize());
     if let Some(p) = prompt {
         let _ = input.send(chat::user_line(p));
