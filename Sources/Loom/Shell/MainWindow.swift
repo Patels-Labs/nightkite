@@ -16,10 +16,13 @@ struct MainWindow: View {
                 stage
                 if !daemon.folders.isEmpty { Toolbar(daemon: daemon, workspace: workspace) }
             }
+            if let folder = filesFolder {
+                FilesPanel(daemon: daemon, folder: folder).frame(width: 240)
+            }
         }
         .background(WindowGlass())
         .ignoresSafeArea()
-        .frame(minWidth: 880, minHeight: 520)
+        .frame(minWidth: 1120, minHeight: 520)
         .task { await daemon.start() }
         .onChange(of: daemon.sessions) { if daemon.loaded { workspace.prune(to: daemon.sessions) } }
         .background {
@@ -44,6 +47,11 @@ struct MainWindow: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    /// The Files panel answers the session in front; with none, the first folder.
+    private var filesFolder: Folder? {
+        daemon.folders.first { $0.id == front?.folder } ?? daemon.folders.first
     }
 
     private var front: Session? {

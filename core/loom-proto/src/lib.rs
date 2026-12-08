@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 4; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 5; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -132,6 +132,9 @@ pub enum ClientMsg {
     /// Stops the session's process; the session stays, ended.
     EndSession { id: String },
     DeleteSession { id: String },
+    /// Replies `Files` now, then sends `Files` again whenever the folder changes on disk, until `UnwatchFiles`.
+    WatchFiles { folder: u32 },
+    UnwatchFiles { folder: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -147,8 +150,27 @@ pub enum DaemonMsg {
     FolderRemoved { id: u32 },
     SessionChanged { session: Session },
     SessionRemoved { id: String },
+    /// A folder's files (what `.gitignore` doesn't hide) and its git branch, when it's a repository.
+    Files {
+        folder: u32,
+        branch: Option<String>,
+        files: Vec<FileEntry>,
+        /// The folder has more than the list holds.
+        truncated: bool,
+    },
     /// A request that needs no other answer succeeded.
     Done,
+}
+
+/// A path in a folder, relative to it, `/`-separated. `status` is git's, one letter: M, A, D, U (untracked), C (conflict).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileEntry {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dir: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 /// What runs in a session.

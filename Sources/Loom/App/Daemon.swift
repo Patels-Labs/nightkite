@@ -54,6 +54,15 @@ final class Daemon {
     private(set) var connection = 0
     /// The first `state` has arrived: folders and sessions are real, not just empty.
     private(set) var loaded = false
+    /// Files of the folders someone is looking at (`watch`), kept current by the daemon.
+    private(set) var files: [UInt32: FolderFiles] = [:]
+    @ObservationIgnored private var watched: [UInt32: Int] = [:]
+
+    struct FolderFiles {
+        var branch: String?
+        var tree: FileTree  // built once per listing, not per redraw
+        var truncated: Bool
+    }
 
     @ObservationIgnored private var connecting: Task<DaemonConnection, any Error>?
     @ObservationIgnored private var conn: DaemonConnection?
@@ -98,6 +107,20 @@ final class Daemon {
         }
     }
 
+    /// Keeps `files[folder]` current until a matching `unwatch`. Counted, so two views can watch one folder.
+    func watch(_ folder: UInt32) {
+        watched[folder, default: 0] += 1
+        if watched[folder] == 1 { Task { await request(.watchFiles(folder: folder)) } }
+    }
+
+    func unwatch(_ folder: UInt32) {
+        guard let n = watched[folder] else { return }
+        if n > 1 { watched[folder] = n - 1; return }
+        watched[folder] = nil
+        files[folder] = nil
+        conn?.send(.unwatchFiles(folder: folder))
+    }
+
     /// Stops a terminal's screens coming to this app (it keeps running).
     func detach(_ id: UInt32) {
         terminals[id] = nil
@@ -127,6 +150,7 @@ final class Daemon {
                     }
                 }, onClose: { DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.closed() } } })
                 c.send(ClientMsg.subscribe.frame(req: 0))  // req 0: the state snapshot, handled like an event
+                for folder in watched.keys { c.send(ClientMsg.watchFiles(folder: folder).frame(req: 0)) }  // after a reconnect
             }
             return c
         } catch {
@@ -172,6 +196,10 @@ final class Daemon {
             if let i = folders.firstIndex(where: { $0.id == f.id }) { folders[i] = f } else { folders.append(f) }
         case let .folderRemoved(id):
             folders.removeAll { $0.id == id }
+            files[id] = nil
+            watched[id] = nil
+        case let .files(folder, branch, entries, truncated):
+            if watched[folder] != nil { files[folder] = FolderFiles(branch: branch, tree: FileTree(entries), truncated: truncated) }
         case let .sessionChanged(s):
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }
         case let .sessionRemoved(id):
