@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 5
+    public static let protocolVersion: UInt32 = 6
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12

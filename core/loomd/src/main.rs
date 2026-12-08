@@ -64,11 +64,18 @@ fn main() -> ExitCode {
         unsafe { libc::signal(sig, libc::SIG_DFL) };
     }
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--self-test") {
-        return selftest::run();
-    }
     if args.get(1).is_some_and(|a| a == "hook") {
         return hooks::run();
+    }
+    // Started from inside a Claude Code session (a terminal in one, say), we'd hand its markers to every agent,
+    // and Claude would think it's a child session: no transcript, so no resume.
+    for (k, _) in std::env::vars_os() {
+        if k.to_string_lossy().starts_with("CLAUDE_CODE_") || k == "CLAUDECODE" {
+            unsafe { std::env::remove_var(&k) }; // single-threaded here, before the runtime starts
+        }
+    }
+    if args.iter().any(|a| a == "--self-test") {
+        return selftest::run();
     }
     let socket = match args.iter().position(|a| a == "--socket") {
         Some(i) => match args.get(i + 1) {

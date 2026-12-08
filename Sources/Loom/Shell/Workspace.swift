@@ -29,6 +29,14 @@ final class Workspace {
         save()
     }
 
+    /// ⌘J: the next session that needs you, oldest question first, cycling past the one in front.
+    func nextNeedingYou(in sessions: [Session]) {
+        let waiting = sessions.filter { $0.state == .needsYou && !$0.archived }.sorted { $0.active < $1.active }
+        guard !waiting.isEmpty else { NSSound.beep(); return }
+        let after = waiting.firstIndex { $0.id == selected }.map { $0 + 1 } ?? 0
+        open(waiting[after % waiting.count].id)
+    }
+
     /// Drops tabs whose session is gone or archived; the session in front always has a tab.
     func prune(to sessions: [Session]) {
         let live = Set(sessions.filter { !$0.archived }.map(\.id))
