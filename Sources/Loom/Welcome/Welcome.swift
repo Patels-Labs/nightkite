@@ -97,7 +97,7 @@ import SwiftUI
                     if first == nil { first = f.id }
                 }
             }
-            if let first, Workspace.shared.folder == nil || Workspace.shared.selected == nil { Workspace.shared.folder = first }
+            if let first, Workspace.shared.folder == nil { Workspace.shared.folder = first }
         }
     }
 
