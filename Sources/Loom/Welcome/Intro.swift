@@ -172,9 +172,11 @@ import SwiftUI
     private func finish(early: Bool = true) {
         guard phase == .playing else { return }
         phase = .done
-        if let sound, early {
-            sound.setVolume(0, fadeDuration: 0.2)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { sound.stop() }
+        if let sound {
+            // Held until it's done: releasing a playing player stops it. Cut short it fades; else its tail rings on.
+            if early { sound.setVolume(0, fadeDuration: 0.2) }
+            let left = early ? 0.25 : max(0, sound.duration - sound.currentTime) + 0.1
+            DispatchQueue.main.asyncAfter(deadline: .now() + left) { sound.stop() }
         }
         sound = nil
         timer?.invalidate()
