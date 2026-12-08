@@ -36,15 +36,24 @@ final class Daemon {
     enum Event { case draw(Grid, appliedAt: CFTimeInterval), exited, disconnected }
     typealias Handler = (Event) -> Void
 
+    /// Where Loom keeps its daemon and looks for other editors' records: your home, or `LOOM_HOME` (a stand-in
+    /// home, for demos and recordings that mustn't show your own folders).
+    nonisolated static let home: URL = ProcessInfo.processInfo.environment["LOOM_HOME"]
+        .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+        ?? FileManager.default.homeDirectoryForCurrentUser
+
     /// Where this build's daemon lives. Debug and the bench get their own, so they never touch your real sessions.
     nonisolated static let socket: String = {
-        let support = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Loom")
+        let support = home.appending(path: "Library/Application Support/Loom")
         if Bench.latencyRequested { return FileManager.default.temporaryDirectory.appending(path: "loom-bench-\(getpid())/loomd.sock").path }
         #if DEBUG
-        return support.appending(path: "loomd-dev.sock").path
+        let path = support.appending(path: "loomd-dev.sock").path
         #else
-        return support.appending(path: "loomd.sock").path
+        let path = support.appending(path: "loomd.sock").path
         #endif
+        // A Unix socket's path is at most 103 bytes; a deep LOOM_HOME passes that and the daemon can't be reached.
+        if path.utf8.count > 103 { print("Loom: LOOM_HOME is too long for the daemon's socket (\(path.utf8.count) bytes, max 103): \(path)") }
+        return path
     }()
 
     private(set) var folders: [Folder] = []
