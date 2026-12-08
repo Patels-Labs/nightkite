@@ -140,17 +140,32 @@ public enum DaemonLauncher {
     }
 
     /// Connects to a running daemon, or spawns `helper` detached (its own session) and waits for it.
-    public static func connect(socket: String, helper: URL, timeout: TimeInterval = 3) throws -> DaemonConnection {
-        do { return try DaemonConnection(socket: socket) } catch let ShuttleError.versionMismatch(_, pid) {
-            stop(pid: pid)  // an older (or newer) daemon on our socket: replace it
+    /// A daemon speaking another protocol, or one `replace` picks (a stale build), is replaced by a new one that takes
+    /// over its terminals (`--takeover`), so updating doesn't end anyone's agents.
+    public static func connect(socket: String, helper: URL, timeout: TimeInterval = 5,
+                               replace: (Int32) -> Bool = { _ in false }) throws -> DaemonConnection {
+        var old: Int32 = 0
+        do {
+            let c = try DaemonConnection(socket: socket)
+            guard replace(c.daemonPID) else { return c }
+            old = c.daemonPID
+            c.close()
+        } catch let ShuttleError.versionMismatch(_, pid) {
+            old = pid
         } catch {}
-        try spawn(helper: helper, socket: socket)
-        let deadline = Date().addingTimeInterval(timeout)
+        try spawn(helper: helper, socket: socket, takeover: old != 0)
+        // A handover can take a while (each terminal parks, the old daemon waits for the ack).
+        let deadline = Date().addingTimeInterval(old != 0 ? max(timeout, 20) : timeout)
         while true {
-            do { return try DaemonConnection(socket: socket) } catch {
+            do {
+                let c = try DaemonConnection(socket: socket)
+                if c.daemonPID != old { return c }
+                c.close()  // still the old one, mid-handover
+            } catch {
                 if Date() > deadline { throw error }
-                usleep(20_000)
             }
+            if Date() > deadline { throw ShuttleError.daemon("the old daemon didn't hand over") }
+            usleep(20_000)
         }
     }
 
@@ -162,7 +177,7 @@ public enum DaemonLauncher {
     }
 
     /// `posix_spawn` with `POSIX_SPAWN_SETSID`, stdio to /dev/null and stderr to ~/Library/Logs/Loom/loomd.log.
-    public static func spawn(helper: URL, socket: String) throws {
+    public static func spawn(helper: URL, socket: String, takeover: Bool = false) throws {
         let logs = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Loom")
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         var actions: posix_spawn_file_actions_t?
@@ -178,7 +193,7 @@ public enum DaemonLauncher {
         sigfillset(&all); sigemptyset(&empty)
         posix_spawnattr_setsigdefault(&attr, &all)
         posix_spawnattr_setsigmask(&attr, &empty)
-        let args = [helper.path, "--socket", socket].map { strdup($0) } + [nil]
+        let args = ([helper.path, "--socket", socket] + (takeover ? ["--takeover"] : [])).map { strdup($0) } + [nil]
         defer { args.forEach { free($0) } }
         var pid: pid_t = 0
         let rc = posix_spawn(&pid, helper.path, &actions, &attr, args, environ)

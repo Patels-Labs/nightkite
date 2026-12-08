@@ -387,11 +387,10 @@ final class Daemon {
         let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/loomd")
         #if DEBUG
         // Replace a dev daemon older than the loomd just built, so Rust changes take effect.
-        if let old = try? DaemonConnection(socket: socket), isStale(pid: old.daemonPID, helper: helper) {
-            DaemonLauncher.stop(pid: old.daemonPID)
-        }
-        #endif
+        return try DaemonLauncher.connect(socket: socket, helper: helper) { isStale(pid: $0, helper: helper) }
+        #else
         return try DaemonLauncher.connect(socket: socket, helper: helper)
+        #endif
     }
 
     nonisolated private static func isStale(pid: Int32, helper: URL) -> Bool {

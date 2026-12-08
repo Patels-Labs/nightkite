@@ -3,6 +3,7 @@
 
 mod chat;
 mod files;
+mod handover;
 mod highlight;
 mod hooks;
 mod limits;
@@ -53,6 +54,11 @@ struct Daemon {
     /// Prompts each terminal session's agent has taken (its UserPromptSubmit hooks), so a check that outlives a
     /// turn can tell.
     turns: HashMap<String, u64>,
+    /// The socket's lock and listener, for a handover.
+    lock_fd: i32,
+    /// Handing over to a new daemon: new clients are turned away (they retry and reach the new one).
+    handing_over: bool,
+    listener_fd: i32,
 }
 
 struct Proc {
@@ -71,21 +77,25 @@ struct Watch {
 type Shared = Rc<RefCell<Daemon>>;
 
 impl Daemon {
-    fn new(socket: &Path, changed: mpsc::UnboundedSender<u32>) -> Daemon {
+    /// `adopted`: terminals a daemon before this one handed over, whose sessions carry on.
+    fn new(socket: &Path, changed: mpsc::UnboundedSender<u32>, adopted: &HashSet<u32>) -> Daemon {
         Daemon {
             watches: HashMap::new(),
             changed,
             socket: socket.to_path_buf(),
             terms: HashMap::new(),
-            next_term: 0,
+            next_term: adopted.iter().copied().max().unwrap_or(0),
             next_conn: 0,
-            store: Store::load(socket.with_extension("json")),
+            store: Store::load_keeping(socket.with_extension("json"), adopted),
             subscribers: HashMap::new(),
             chats: HashMap::new(),
             procs: HashMap::new(),
             relaunch: HashSet::new(),
             edits: HashMap::new(),
             turns: HashMap::new(),
+            lock_fd: -1,
+            handing_over: false,
+            listener_fd: -1,
         }
     }
 }
@@ -130,7 +140,7 @@ fn main() -> ExitCode {
         },
         None => default_socket(),
     };
-    match serve(&socket) {
+    match serve(&socket, args.iter().any(|a| a == "--takeover")) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(&format!("{}: {e}", socket.display())),
     }
@@ -146,28 +156,72 @@ fn default_socket() -> PathBuf {
     Path::new(&home).join("Library/Application Support/Loom/loomd.sock")
 }
 
-fn serve(socket: &Path) -> std::io::Result<()> {
+/// `takeover`: a daemon already on `socket` hands over its terminals (or, one too old to, is stopped) and this one
+/// carries on in its place. Without it, a running daemon wins and this one exits.
+fn serve(socket: &Path, takeover: bool) -> std::io::Result<()> {
     let dir = socket.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    let locked = |f: &File| unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
 
     // One daemon per socket. The lock, not a probe, decides: unlinking a live daemon's socket would orphan its agents.
-    let lock = File::create(socket.with_extension("lock"))?;
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        eprintln!("loomd: already running on {}", socket.display());
-        return Ok(());
+    let mut lock = File::create(socket.with_extension("lock"))?;
+    let mut taken = None;
+    if !locked(&lock) {
+        if !takeover {
+            eprintln!("loomd: already running on {}", socket.display());
+            return Ok(());
+        }
+        match handover::take(socket) {
+            Ok(Some(t)) => taken = Some(t),
+            // It knows handovers but this one failed: it carries on with its terminals, and this daemon goes.
+            Err(e) => return Err(std::io::Error::other(format!("handover failed: {e}"))),
+            Ok(None) => {
+                eprintln!("loomd: the daemon there can't hand over; stopping it");
+                handover::stop(socket);
+                if !(0..150).any(|_| locked(&lock) || { std::thread::sleep(std::time::Duration::from_millis(20)); false }) {
+                    return Err(std::io::Error::other("the daemon there didn't stop"));
+                }
+            }
+        }
     }
-    let _ = fs::remove_file(socket);
     unsafe { libc::umask(0o077) };
+    // The old daemon's listener, already bound (clients queue on it through the switch), and its lock, held.
+    let listener = match &mut taken {
+        Some(t) => {
+            lock = File::from(t.lock.try_clone()?);
+            std::os::unix::net::UnixListener::from(t.listener.try_clone()?)
+        }
+        None => {
+            let _ = fs::remove_file(socket);
+            let l = std::os::unix::net::UnixListener::bind(socket)?;
+            fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+            l
+        }
+    };
+    listener.set_nonblocking(true)?;
+    let adopted: HashSet<u32> = taken.iter().flat_map(|t| t.terminals.iter().map(|(h, _)| h.id)).collect();
 
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let local = tokio::task::LocalSet::new();
     local.block_on(&rt, async {
-        let listener = UnixListener::bind(socket)?;
-        fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+        let (lock_fd, listener_fd) = (lock.as_raw_fd(), listener.as_raw_fd());
+        let listener = UnixListener::from_std(listener)?;
         eprintln!("loomd {} (protocol {PROTOCOL_VERSION}) listening on {}", env!("CARGO_PKG_VERSION"), socket.display());
         let (changed, changes) = mpsc::unbounded_channel();
-        let daemon: Shared = Rc::new(RefCell::new(Daemon::new(socket, changed)));
+        let daemon: Shared = Rc::new(RefCell::new(Daemon::new(socket, changed, &adopted)));
+        {
+            let mut d = daemon.borrow_mut();
+            (d.lock_fd, d.listener_fd) = (lock_fd, listener_fd);
+        }
+        if let Some(mut t) = taken {
+            for (h, fd) in std::mem::take(&mut t.terminals) {
+                let session = daemon.borrow().store.sessions.iter().find(|s| s.terminal == Some(h.id)).map(|s| s.id.clone());
+                run_terminal(&daemon, h.id, Terminal::adopt(h.id, fd, h.pid, &h.restore), session);
+            }
+            eprintln!("loomd: took over {} terminals", adopted.len());
+            t.ack();
+        }
         tokio::task::spawn_local(relist_changed(changes, daemon.clone()));
         tokio::task::spawn_local(archive_quiet(daemon.clone()));
         let uid = unsafe { libc::getuid() };
@@ -219,6 +273,11 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
             };
             buf.drain(..used);
             match frame.kind {
+                KIND_CONTROL if !hello && frame.payload == handover::MAGIC => {
+                    let sock = rd.as_ref().as_raw_fd();
+                    handover::give(&daemon, sock, &mut rd).await;
+                    break 'conn;
+                }
                 KIND_CONTROL => {
                     let Request { req, msg } = match serde_json::from_slice::<Request>(&frame.payload) {
                         Ok(m) => m,
@@ -231,6 +290,10 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                     };
                     if !hello {
                         match msg {
+                            ClientMsg::Hello { .. } if daemon.borrow().handing_over => {
+                                let _ = out.send(error("handing over to a new loomd; try again")).await;
+                                break 'conn;
+                            }
                             ClientMsg::Hello { version } => {
                                 // Always answer with our version and pid, so a newer app can replace an older daemon.
                                 let pid = std::process::id();
@@ -678,6 +741,12 @@ fn start_terminal(
         d.next_term
     };
     let term = Terminal::start(id, program, args, cwd, cols, rows, env)?;
+    run_terminal(daemon, id, term, session);
+    Ok(id)
+}
+
+/// Runs terminal `id` until it ends, then ends its session.
+fn run_terminal(daemon: &Shared, id: u32, term: Terminal, session: Option<String>) {
     let (tx, rx) = mpsc::unbounded_channel();
     daemon.borrow_mut().terms.insert(id, tx);
     let d = daemon.clone();
@@ -688,7 +757,6 @@ fn start_terminal(
             ended(&d, &s, id, not_found(&last));
         }
     });
-    Ok(id)
 }
 
 /// A session's process (`id`) has gone: the session has ended, unless it was switching views.

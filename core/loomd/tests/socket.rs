@@ -525,3 +525,64 @@ fn a_chat_session_streams_asks_and_resumes() {
     assert!(!t.chat);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// The pid a shell prints after `pid-`, once it's on screen.
+fn shell_pid(c: &mut Client, t: u32) -> String {
+    c.type_text(t, "printf 'p%sd-%s-\\n' i $$\n"); // prints pid-…, which the typed line doesn't contain
+    c.wait_text(t, "pid-", 10);
+    let line = c.grids[&t].2.iter().find(|l| l.starts_with("pid-")).unwrap().clone();
+    line.trim_start_matches("pid-").split('-').next().unwrap().to_string()
+}
+
+#[test]
+fn a_takeover_keeps_terminals_running_with_the_same_program() {
+    let mut d = Daemon::start();
+    let dir = d.socket.parent().unwrap().to_path_buf();
+    let (s, pid) = {
+        let mut c = d.client();
+        let (_, s) = folder_and_shell(&mut c, &dir);
+        let pid = shell_pid(&mut c, s.terminal.unwrap());
+        (s, pid)
+    };
+    let new = Command::new(env!("CARGO_BIN_EXE_loomd")).arg("--socket").arg(&d.socket).arg("--takeover").stderr(Stdio::null()).spawn().unwrap();
+    // The old daemon goes once it has handed over.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while d.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the old daemon never left");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    d.child = new;
+
+    let mut c = d.client();
+    let DaemonMsg::State { sessions, .. } = c.request(1, ClientMsg::Subscribe) else { panic!("no state") };
+    let kept = sessions.iter().find(|x| x.id == s.id).unwrap();
+    assert_eq!(kept.terminal, s.terminal, "still in its terminal");
+    assert_ne!(kept.state, SessionState::Ended);
+    let t = s.terminal.unwrap();
+    assert_eq!(c.request(2, ClientMsg::Attach { id: t }), DaemonMsg::Attached { id: t });
+    c.wait_text(t, &format!("pid-{pid}-"), 10); // the screen came across
+    c.type_text(t, "printf 'again-%s-\\n' $$\n");
+    c.wait_text(t, &format!("again-{pid}-"), 10); // the same shell, still taking input
+
+    // New terminals don't reuse its id.
+    let other = c.open_sh();
+    assert!(other > t);
+}
+
+#[test]
+fn a_handover_that_is_never_acked_changes_nothing() {
+    let d = Daemon::start();
+    let mut c = d.client();
+    let t = c.open_sh();
+    {
+        let mut s = UnixStream::connect(&d.socket).unwrap();
+        s.write_all(&encode_frame(KIND_CONTROL, 0, b"loom-handover-1")).unwrap();
+        let mut head = [0u8; 9];
+        s.read_exact(&mut head).unwrap(); // the manifest is on its way
+    } // and then the new daemon is gone
+    std::thread::sleep(Duration::from_millis(300));
+    c.type_text(t, MARK);
+    c.wait_text(t, "loom-ok", 10);
+    let mut again = d.client();
+    again.open_sh();
+}
