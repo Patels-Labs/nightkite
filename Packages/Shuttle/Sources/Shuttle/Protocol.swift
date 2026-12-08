@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 4
+    public static let protocolVersion: UInt32 = 5
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -55,6 +55,26 @@ public struct Folder: Codable, Sendable, Equatable, Identifiable {
     public let name: String
 }
 
+/// A path in a folder, relative and `/`-separated. `status`: git's one letter (M, A, D, U untracked, C conflict).
+public struct FileEntry: Codable, Sendable, Equatable {
+    public let path: String
+    public let dir: Bool
+    public let status: String?
+
+    public init(path: String, dir: Bool = false, status: String? = nil) {
+        self.path = path
+        self.dir = dir
+        self.status = status
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode(String.self, forKey: .path)
+        dir = try c.decodeIfPresent(Bool.self, forKey: .dir) ?? false
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+    }
+}
+
 public enum SessionState: String, Codable, Sendable { case starting, working, needsYou, idle, ended }
 
 public struct Session: Codable, Sendable, Equatable, Identifiable {
@@ -85,6 +105,8 @@ public enum ClientMsg: Sendable, Equatable {
     case updateSession(id: String, title: String? = nil, archived: Bool? = nil)
     case endSession(id: String)
     case deleteSession(id: String)
+    case watchFiles(folder: UInt32)
+    case unwatchFiles(folder: UInt32)
 
     var json: [String: Any] {
         let null = NSNull()
@@ -106,6 +128,8 @@ public enum ClientMsg: Sendable, Equatable {
             ["type": "updateSession", "id": id, "title": title as Any? ?? null, "archived": archived as Any? ?? null]
         case let .endSession(id): ["type": "endSession", "id": id]
         case let .deleteSession(id): ["type": "deleteSession", "id": id]
+        case let .watchFiles(folder): ["type": "watchFiles", "folder": folder]
+        case let .unwatchFiles(folder): ["type": "unwatchFiles", "folder": folder]
         }
     }
 
@@ -131,9 +155,10 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case folderRemoved(id: UInt32)
     case sessionChanged(Session)
     case sessionRemoved(id: String)
+    case files(folder: UInt32, branch: String?, files: [FileEntry], truncated: Bool)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -148,6 +173,9 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
         case "folderRemoved": self = .folderRemoved(id: try c.decode(UInt32.self, forKey: .id))
         case "sessionChanged": self = .sessionChanged(try c.decode(Session.self, forKey: .session))
         case "sessionRemoved": self = .sessionRemoved(id: try c.decode(String.self, forKey: .id))
+        case "files":
+            self = .files(folder: try c.decode(UInt32.self, forKey: .folder), branch: try c.decodeIfPresent(String.self, forKey: .branch),
+                          files: try c.decode([FileEntry].self, forKey: .files), truncated: try c.decode(Bool.self, forKey: .truncated))
         case "done": self = .done
         case let t: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message \(t)")
         }

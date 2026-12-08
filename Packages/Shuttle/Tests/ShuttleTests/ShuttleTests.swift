@@ -150,4 +150,18 @@ private final class Mutex: @unchecked Sendable {
     // The subscriber also heard about the session as an event.
     let heard = wait { replies.read { _, m in m.contains { if case let .sessionChanged(x) = $0 { x.id == s.id } else { false } } ? true : nil } }
     #expect(heard == true)
+    // Watching the folder sends its files as an event (the socket's own files are there).
+    guard case .done = ask(5, .watchFiles(folder: folder.id)) else { Issue.record("watch failed"); return }
+    let files = wait { replies.read { _, m in m.lazy.compactMap { if case let .files(f, _, list, _) = $0, f == folder.id { list } else { nil } }.first } }
+    #expect(files?.contains { $0.path == "loomd.sock" && !$0.dir } == true)
+}
+
+@Test func fileTreeOrdersFoldersFirstAndOpensOnlyExpanded() {
+    let tree = FileTree([FileEntry(path: "b.txt"), FileEntry(path: "src", dir: true), FileEntry(path: "src/z.rs"),
+                         FileEntry(path: "src/a", dir: true), FileEntry(path: "src/a/x.rs", status: "M"), FileEntry(path: "A.md")])
+    #expect(tree.rows(expanded: []).map(\.name) == ["src", "A.md", "b.txt"])
+    let open = tree.rows(expanded: ["src", "src/a"])
+    #expect(open.map(\.name) == ["src", "a", "x.rs", "z.rs", "A.md", "b.txt"])
+    #expect(open.map(\.depth) == [0, 1, 2, 1, 0, 0])
+    #expect(FileTree.ancestors(of: "src/a/x.rs") == ["src/a", "src"])
 }
