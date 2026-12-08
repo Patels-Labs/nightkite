@@ -66,6 +66,11 @@ final class Daemon {
     /// Asks for a terminal's text; it arrives in `peeks`.
     func peek(_ terminal: UInt32) { conn?.send(.peek(id: terminal)) }
 
+    /// Days before a quiet session that isn't running is archived; 0: never. The daemon keeps it.
+    private(set) var archiveAfter: UInt32 = 7
+    /// The running daemon's process id, for Settings → About.
+    private(set) var pid: Int32?
+
     /// What was searched for: the query, and archived sessions only (true), the rest (false) or all (nil).
     struct SearchKey: Equatable {
         var query: String
@@ -179,6 +184,7 @@ final class Daemon {
             if conn !== c {
                 conn = c
                 connected = true
+                pid = c.daemonPID
                 connection += 1
                 let screens = screens
                 c.start(onFrame: { f in
@@ -254,6 +260,8 @@ final class Daemon {
         case let .peek(id, lines):
             // A reply that outlived its terminal is dropped.
             if peeks[id] != lines, sessions.contains(where: { $0.terminal == id }) { peeks[id] = lines }
+        case let .prefs(days):
+            archiveAfter = days
         case let .found(query, archived, hits):
             let key = SearchKey(query: query, archived: archived)
             if key == searching { found = (key, hits) }
@@ -285,6 +293,7 @@ final class Daemon {
     private func closed() {
         peeks = [:]
         conn = nil
+        pid = nil
         connecting = nil
         connected = false
         pending.values.forEach { $0.reply.resume(returning: .error("Loom’s core stopped")) }

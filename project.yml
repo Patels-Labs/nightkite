@@ -58,6 +58,9 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Loom
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
+        # Every icon ships, so Settings → General can switch between them.
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Loom LoomPreview LoomDev"
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
       configs:
         Debug:
           ASSETCATALOG_COMPILER_APPICON_NAME: LoomDev

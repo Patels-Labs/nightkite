@@ -1,0 +1,347 @@
+{
+ "crates": [
+  {
+   "name": "aho-corasick",
+   "version": "1.1.5",
+   "license": "Unlicense OR MIT",
+   "url": "https://github.com/BurntSushi/aho-corasick",
+   "direct": false
+  },
+  {
+   "name": "alacritty_terminal",
+   "version": "0.26.0",
+   "license": "Apache-2.0",
+   "url": "https://github.com/alacritty/alacritty",
+   "direct": true
+  },
+  {
+   "name": "arrayvec",
+   "version": "0.7.9",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/bluss/arrayvec",
+   "direct": false
+  },
+  {
+   "name": "base64",
+   "version": "0.22.1",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/marshallpierce/rust-base64",
+   "direct": false
+  },
+  {
+   "name": "bitflags",
+   "version": "2.13.2",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/bitflags/bitflags",
+   "direct": false
+  },
+  {
+   "name": "bstr",
+   "version": "1.14.0",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/BurntSushi/bstr",
+   "direct": false
+  },
+  {
+   "name": "bytes",
+   "version": "1.12.2",
+   "license": "MIT",
+   "url": "https://github.com/tokio-rs/bytes",
+   "direct": false
+  },
+  {
+   "name": "cfg-if",
+   "version": "1.0.5",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/rust-lang/cfg-if",
+   "direct": false
+  },
+  {
+   "name": "crossbeam-deque",
+   "version": "0.8.8",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/crossbeam-rs/crossbeam",
+   "direct": false
+  },
+  {
+   "name": "crossbeam-epoch",
+   "version": "0.9.21",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/crossbeam-rs/crossbeam",
+   "direct": false
+  },
+  {
+   "name": "crossbeam-utils",
+   "version": "0.8.23",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/crossbeam-rs/crossbeam",
+   "direct": false
+  },
+  {
+   "name": "cursor-icon",
+   "version": "1.2.0",
+   "license": "MIT OR Apache-2.0 OR Zlib",
+   "url": "https://github.com/rust-windowing/cursor-icon",
+   "direct": false
+  },
+  {
+   "name": "errno",
+   "version": "0.3.15",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/lambda-fairy/rust-errno",
+   "direct": false
+  },
+  {
+   "name": "globset",
+   "version": "0.4.22",
+   "license": "Unlicense OR MIT",
+   "url": "https://github.com/BurntSushi/ripgrep/tree/master/crates/globset",
+   "direct": false
+  },
+  {
+   "name": "home",
+   "version": "0.5.12",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/rust-lang/cargo",
+   "direct": false
+  },
+  {
+   "name": "ignore",
+   "version": "0.4.35",
+   "license": "Unlicense OR MIT",
+   "url": "https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore",
+   "direct": true
+  },
+  {
+   "name": "itoa",
+   "version": "1.0.19",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/dtolnay/itoa",
+   "direct": false
+  },
+  {
+   "name": "libc",
+   "version": "0.2.191",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/rust-lang/libc",
+   "direct": true
+  },
+  {
+   "name": "lock_api",
+   "version": "0.4.14",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/Amanieu/parking_lot",
+   "direct": false
+  },
+  {
+   "name": "log",
+   "version": "0.4.35",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/rust-lang/log",
+   "direct": false
+  },
+  {
+   "name": "memchr",
+   "version": "2.8.4",
+   "license": "Unlicense OR MIT",
+   "url": "https://github.com/BurntSushi/memchr",
+   "direct": false
+  },
+  {
+   "name": "mio",
+   "version": "1.2.5",
+   "license": "MIT",
+   "url": "https://github.com/tokio-rs/mio",
+   "direct": false
+  },
+  {
+   "name": "notify",
+   "version": "9.0.0",
+   "license": "CC0-1.0",
+   "url": "https://github.com/notify-rs/notify.git",
+   "direct": true
+  },
+  {
+   "name": "notify-types",
+   "version": "2.3.1",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/notify-rs/notify.git",
+   "direct": false
+  },
+  {
+   "name": "objc2-core-foundation",
+   "version": "0.3.2",
+   "license": "Zlib OR Apache-2.0 OR MIT",
+   "url": "https://github.com/madsmtm/objc2",
+   "direct": false
+  },
+  {
+   "name": "objc2-core-services",
+   "version": "0.3.2",
+   "license": "Zlib OR Apache-2.0 OR MIT",
+   "url": "https://github.com/madsmtm/objc2",
+   "direct": false
+  },
+  {
+   "name": "parking_lot",
+   "version": "0.12.5",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/Amanieu/parking_lot",
+   "direct": false
+  },
+  {
+   "name": "parking_lot_core",
+   "version": "0.9.12",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/Amanieu/parking_lot",
+   "direct": false
+  },
+  {
+   "name": "pin-project-lite",
+   "version": "0.2.19",
+   "license": "Apache-2.0 OR MIT",
+   "url": "https://github.com/taiki-e/pin-project-lite",
+   "direct": false
+  },
+  {
+   "name": "polling",
+   "version": "3.12.0",
+   "license": "Apache-2.0 OR MIT",
+   "url": "https://github.com/smol-rs/polling",
+   "direct": false
+  },
+  {
+   "name": "regex-automata",
+   "version": "0.4.19",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/rust-lang/regex",
+   "direct": false
+  },
+  {
+   "name": "regex-syntax",
+   "version": "0.8.12",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/rust-lang/regex",
+   "direct": false
+  },
+  {
+   "name": "rustix",
+   "version": "1.1.6",
+   "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+   "url": "https://github.com/bytecodealliance/rustix",
+   "direct": false
+  },
+  {
+   "name": "rustix-openpty",
+   "version": "0.2.0",
+   "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+   "url": "https://github.com/sunfishcode/rustix-openpty",
+   "direct": false
+  },
+  {
+   "name": "same-file",
+   "version": "1.0.6",
+   "license": "Unlicense/MIT",
+   "url": "https://github.com/BurntSushi/same-file",
+   "direct": false
+  },
+  {
+   "name": "scopeguard",
+   "version": "1.2.0",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/bluss/scopeguard",
+   "direct": false
+  },
+  {
+   "name": "serde",
+   "version": "1.0.229",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/serde-rs/serde",
+   "direct": true
+  },
+  {
+   "name": "serde_core",
+   "version": "1.0.229",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/serde-rs/serde",
+   "direct": false
+  },
+  {
+   "name": "serde_json",
+   "version": "1.0.157",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/serde-rs/json",
+   "direct": true
+  },
+  {
+   "name": "signal-hook",
+   "version": "0.4.6",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/vorner/signal-hook",
+   "direct": false
+  },
+  {
+   "name": "signal-hook-registry",
+   "version": "1.4.9",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/vorner/signal-hook",
+   "direct": false
+  },
+  {
+   "name": "smallvec",
+   "version": "1.16.6",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/smallvec/smallvec",
+   "direct": false
+  },
+  {
+   "name": "socket2",
+   "version": "0.6.5",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/rust-lang/socket2",
+   "direct": false
+  },
+  {
+   "name": "tokio",
+   "version": "1.54.1",
+   "license": "MIT",
+   "url": "https://github.com/tokio-rs/tokio",
+   "direct": true
+  },
+  {
+   "name": "unicode-width",
+   "version": "0.2.3",
+   "license": "MIT OR Apache-2.0",
+   "url": "https://github.com/unicode-rs/unicode-width",
+   "direct": false
+  },
+  {
+   "name": "vte",
+   "version": "0.15.0",
+   "license": "Apache-2.0 OR MIT",
+   "url": "https://github.com/alacritty/vte",
+   "direct": false
+  },
+  {
+   "name": "walkdir",
+   "version": "2.5.1",
+   "license": "Unlicense/MIT",
+   "url": "https://github.com/BurntSushi/walkdir",
+   "direct": false
+  },
+  {
+   "name": "xxhash-rust",
+   "version": "0.8.21",
+   "license": "BSL-1.0",
+   "url": "https://github.com/DoumanAsh/xxhash-rust",
+   "direct": false
+  },
+  {
+   "name": "zmij",
+   "version": "1.0.23",
+   "license": "MIT",
+   "url": "https://github.com/dtolnay/zmij",
+   "direct": false
+  }
+ ]
+}

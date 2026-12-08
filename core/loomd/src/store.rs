@@ -9,16 +9,30 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use loom_proto::{Agent, Folder, Session, SessionState};
 use serde::{Deserialize, Serialize};
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Saved {
     folders: Vec<Folder>,
     sessions: Vec<Session>,
+    #[serde(default = "week")]
+    archive_after: u32,
+}
+
+fn week() -> u32 {
+    7
+}
+
+impl Default for Saved {
+    fn default() -> Saved {
+        Saved { folders: vec![], sessions: vec![], archive_after: week() }
+    }
 }
 
 pub struct Store {
     path: PathBuf,
     pub folders: Vec<Folder>,
     pub sessions: Vec<Session>,
+    /// Days without activity before a session that isn't running is archived; 0: never.
+    pub archive_after: u32,
 }
 
 impl Store {
@@ -34,7 +48,7 @@ impl Store {
                 Saved::default()
             }),
         };
-        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions };
+        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after };
         for s in &mut store.sessions {
             if s.terminal.take().is_some() || s.state != SessionState::Ended {
                 s.state = SessionState::Ended;
@@ -46,7 +60,7 @@ impl Store {
 
     /// Writes atomically (temp file + rename), so a crash mid-write never loses the list.
     pub fn save(&self) {
-        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone() };
+        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after };
         let tmp = self.path.with_extension("json.tmp");
         let ok = serde_json::to_vec_pretty(&saved).map_err(io::Error::other).and_then(|b| {
             let mut f = fs::File::create(&tmp)?;

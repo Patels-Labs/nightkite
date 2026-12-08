@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 9; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 10; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -112,6 +112,9 @@ pub enum ClientMsg {
         archived: Option<bool>,
     },
 
+    /// Archive sessions that aren't running after this many days without activity; 0: never. Sends `Prefs` to all.
+    SetArchiveAfter { days: u32 },
+
     /// Get every folder and session now (`State`), then a message whenever one changes.
     Subscribe,
     /// Replies `FolderChanged`.
@@ -196,6 +199,12 @@ pub enum DaemonMsg {
         #[serde(default)]
         archived: Option<bool>,
         hits: Vec<SearchHit>,
+    },
+    /// The daemon's settings: sent on `Subscribe` (not necessarily after its `State`), and to every subscriber when
+    /// one changes.
+    Prefs {
+        #[serde(rename = "archiveAfter")]
+        archive_after: u32,
     },
     /// A request that needs no other answer succeeded.
     Done,

@@ -6,6 +6,8 @@ import ScreenCaptureKit
 /// For checking the UI against the design from a script or a reviewer with no screen access.
 enum Snapshot {
     static var path: String? { argument("--snapshot") }
+    /// `--snapshot-settings General|Agents|Shortcuts|About[/Acknowledgements|/Made for Loom]`: snapshot Settings instead.
+    static var settings: String? { argument("--snapshot-settings") }
 
     @MainActor static func runIfRequested() {
         guard let path else { return }
@@ -15,7 +17,7 @@ enum Snapshot {
             try? await Task.sleep(for: .seconds(delay))
             do {
                 let content = try await SCShareableContent.currentProcess
-                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
+                guard let window = target,
                       let sc = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) })
                 else { throw CocoaError(.fileNoSuchFile) }
                 let config = SCStreamConfiguration()
@@ -29,7 +31,7 @@ enum Snapshot {
                 exit(0)
             } catch {
                 // Without capture rights, draw the view tree instead: layout and text, but no glass or Metal.
-                if let view = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain })?.contentView,
+                if let view = target?.contentView,
                    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                     view.cacheDisplay(in: view.bounds, to: rep)
                     if (try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))) != nil {
@@ -42,6 +44,11 @@ enum Snapshot {
                 exit(1)
             }
         }
+    }
+
+    /// The window to capture: the main one, or Settings.
+    @MainActor private static var target: NSWindow? {
+        NSApp.windows.first { $0.isVisible && (settings == nil ? $0.canBecomeMain : $0.identifier?.rawValue.contains("settings") == true) }
     }
 
     private static func argument(_ name: String) -> String? {

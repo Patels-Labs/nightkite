@@ -6,6 +6,7 @@ import SwiftUI
 struct MainWindow: View {
     @State private var daemon = Daemon.shared
     @State private var workspace = Workspace.shared
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         HStack(spacing: 0) {
@@ -23,7 +24,10 @@ struct MainWindow: View {
         .background(WindowGlass())
         .ignoresSafeArea()
         .frame(minWidth: 1120, minHeight: 520)
-        .task { await daemon.start() }
+        .task {
+            if Snapshot.settings != nil { openWindow(id: "settings") }
+            await daemon.start()
+        }
         .onChange(of: front?.folder) { if let f = front?.folder { workspace.folder = f } }
         .onChange(of: daemon.folders) { if daemon.loaded, !daemon.folders.contains(where: { $0.id == workspace.folder }) { workspace.folder = daemon.folders.first?.id } }
         .onChange(of: daemon.sessions) {

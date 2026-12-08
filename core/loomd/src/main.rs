@@ -53,7 +53,10 @@ struct Proc {
 }
 
 struct Watch {
-    _watcher: notify::RecommendedWatcher,
+    /// Set once it's watching: starting one can block (macOS may be asking whether loomd may read the folder).
+    _watcher: Option<notify::RecommendedWatcher>,
+    /// Which start this entry belongs to, so a slow start that outlived an unwatch can't land in a newer entry.
+    generation: u64,
     conns: HashMap<u64, Out>,
 }
 type Shared = Rc<RefCell<Daemon>>;
@@ -333,16 +336,54 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let path = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)).ok_or(format!("no folder {folder}"))?;
             let mut d = daemon.borrow_mut();
             if !d.watches.contains_key(&folder) {
+                static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                d.watches.insert(folder, Watch { _watcher: None, generation, conns: HashMap::new() });
                 let tx = d.changed.clone();
-                let (root, ignored) = (path.clone(), files::gitignore(&path));
-                let mut watcher = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
-                    if e.is_ok_and(|e| files::matters(&root, &ignored, &e.paths)) {
-                        let _ = tx.send(folder);
+                let daemon = daemon.clone();
+                // Off the event loop: opening the folder can wait on a macOS privacy prompt, and that must not stop
+                // every other client.
+                tokio::task::spawn_local(async move {
+                    let made = tokio::task::spawn_blocking(move || {
+                        let ignored = files::gitignore(&path);
+                        let root = path.clone();
+                        let mut w = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
+                            if e.is_ok_and(|e| files::matters(&root, &ignored, &e.paths)) {
+                                let _ = tx.send(folder);
+                            }
+                        })?;
+                        notify::Watcher::watch(&mut w, &path, notify::RecursiveMode::Recursive).map(|_| w)
+                    })
+                    .await;
+                    let mut d = daemon.borrow_mut();
+                    // Still wanted (nobody unwatched, or rewatched, while it started)?
+                    if d.watches.get(&folder).is_none_or(|w| w.generation != generation) {
+                        return;
                     }
-                })
-                .map_err(|e| format!("can't watch {}: {e}", path.display()))?;
-                notify::Watcher::watch(&mut watcher, &path, notify::RecursiveMode::Recursive).map_err(|e| format!("can't watch {}: {e}", path.display()))?;
-                d.watches.insert(folder, Watch { _watcher: watcher, conns: HashMap::new() });
+                    match made {
+                        Ok(Ok(w)) => {
+                            d.watches.get_mut(&folder).unwrap()._watcher = Some(w);
+                            // List again: what was there while it started (perhaps behind a privacy prompt) is stale.
+                            let _ = d.changed.send(folder);
+                        }
+                        failed => {
+                            // Drop the entry, so the next WatchFiles tries again, and tell whoever was waiting.
+                            let why = match failed {
+                                Ok(Err(e)) => e.to_string(),
+                                _ => "the watcher stopped".into(),
+                            };
+                            let msg = format!("Can’t follow changes in {}: {why}", d.store.folder(folder).map(|f| f.path.as_str()).unwrap_or("the folder"));
+                            let conns: Vec<Out> = d.watches.remove(&folder).map(|w| w.conns.into_values().collect()).unwrap_or_default();
+                            drop(d);
+                            for out in conns {
+                                let frame = reply(None, DaemonMsg::Error { message: msg.clone() });
+                                tokio::task::spawn_local(async move {
+                                    let _ = out.send(frame).await;
+                                });
+                            }
+                        }
+                    }
+                });
             }
             d.watches.get_mut(&folder).unwrap().conns.insert(conn, out.clone());
             drop(d);
@@ -363,7 +404,21 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         ClientMsg::Subscribe => {
             let mut d = daemon.borrow_mut();
             d.subscribers.insert(conn, out.clone());
+            let (prefs, out) = (reply(None, DaemonMsg::Prefs { archive_after: d.store.archive_after }), out.clone());
+            tokio::task::spawn_local(async move {
+                let _ = out.send(prefs).await;
+            });
             Ok(DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() })
+        }
+        ClientMsg::SetArchiveAfter { days } => {
+            {
+                let mut d = daemon.borrow_mut();
+                d.store.archive_after = days;
+                d.store.save();
+            }
+            broadcast(daemon, DaemonMsg::Prefs { archive_after: days });
+            archive_now(daemon);
+            Ok(DaemonMsg::Done)
         }
         ClientMsg::AddFolder { path } => {
             let folder = daemon.borrow_mut().store.add_folder(&path).map_err(|e| format!("{path}: {e}"))?;
@@ -886,32 +941,41 @@ fn broadcast(daemon: &Shared, msg: DaemonMsg) {
         if out.try_send(frame.clone()).is_err() {
             let d = daemon.clone();
             tokio::task::spawn_local(async move {
-                let state = {
+                let (state, prefs) = {
                     let d = d.borrow();
-                    DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }
+                    (DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }, DaemonMsg::Prefs { archive_after: d.store.archive_after })
                 };
+                // The whole picture, in place of whatever was dropped (a Prefs among it).
+                // ponytail: a broadcast that try_sends while this waits can arrive first and be rolled back by this
+                // older snapshot; queue the snapshot in order (or drop and resubscribe) if that ever shows.
                 let _ = out.send(reply(None, state)).await;
+                let _ = out.send(reply(None, prefs)).await;
             });
         }
     }
 }
 
-/// Sessions not running and quiet this long move to the archive. They're never deleted unless you do it.
-// ponytail: fixed at 7 days; Settings → General sets it once Settings exists.
-const ARCHIVE_AFTER: u64 = 7 * 24 * 3600;
+/// Archives sessions that aren't running and have been quiet for the set number of days. Never deletes one.
+fn archive_now(daemon: &Shared) {
+    let days = daemon.borrow().store.archive_after;
+    if days == 0 {
+        return;
+    }
+    let cutoff = store::now().saturating_sub(u64::from(days) * 24 * 3600);
+    let quiet: Vec<String> =
+        daemon.borrow().store.sessions.iter().filter(|s| !s.archived && s.terminal.is_none() && s.active < cutoff).map(|s| s.id.clone()).collect();
+    for id in quiet {
+        let changed = daemon.borrow_mut().store.update(&id, |s| s.archived = true);
+        if let Some(session) = changed {
+            broadcast(daemon, DaemonMsg::SessionChanged { session });
+        }
+    }
+}
 
 /// Archives quiet sessions now and every hour.
 async fn archive_quiet(daemon: Shared) {
     loop {
-        let cutoff = store::now().saturating_sub(ARCHIVE_AFTER);
-        let quiet: Vec<String> =
-            daemon.borrow().store.sessions.iter().filter(|s| !s.archived && s.terminal.is_none() && s.active < cutoff).map(|s| s.id.clone()).collect();
-        for id in quiet {
-            let changed = daemon.borrow_mut().store.update(&id, |s| s.archived = true);
-            if let Some(session) = changed {
-                broadcast(&daemon, DaemonMsg::SessionChanged { session });
-            }
-        }
+        archive_now(&daemon);
         tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
     }
 }
