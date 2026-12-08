@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 6; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 7; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -117,6 +117,9 @@ pub enum ClientMsg {
         /// The first thing to tell the agent. Also names the session when there's no title.
         #[serde(default)]
         prompt: Option<String>,
+        /// Talk to it in chat rather than its terminal (Claude only, in a folder Claude already trusts).
+        #[serde(default)]
+        chat: bool,
         cols: u16,
         rows: u16,
     },
@@ -137,6 +140,18 @@ pub enum ClientMsg {
     UnwatchFiles { folder: u32 },
     /// An agent's hook event (Claude Code's JSON, as its hook received it), from `loomd hook`. Replies `Done`.
     Hook { session: String, event: serde_json::Value },
+    /// Follow a chat session's conversation: `Chat` with every item now (`reset`), then as items change.
+    ChatAttach { session: String },
+    ChatDetach { session: String },
+    /// Tell the agent something. It must be idle (between turns).
+    ChatSend { session: String, text: String },
+    /// Answer a permission it asked for (`ChatKind::Ask`).
+    ChatAnswer { session: String, request: String, allow: bool },
+    /// Stop its turn.
+    ChatInterrupt { session: String },
+    /// Switch the session between chat and terminal. A running session restarts in the other, picking up its
+    /// conversation; it must be idle. Replies `SessionChanged`.
+    SetView { session: String, chat: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,8 +175,52 @@ pub enum DaemonMsg {
         /// The folder has more than the list holds.
         truncated: bool,
     },
+    /// A chat's items: all of them when `reset` (possibly over several messages, the first with `reset`),
+    /// else the ones that changed or are new. Items are ordered by `id`.
+    Chat { session: String, items: Vec<ChatItem>, reset: bool },
     /// A request that needs no other answer succeeded.
     Done,
+}
+
+/// One thing in a chat. Text is capped so any item fits a frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatItem {
+    pub id: u32,
+    #[serde(flatten)]
+    pub kind: ChatKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ChatKind {
+    User { text: String },
+    /// The agent's words; grows while it streams.
+    Text { text: String },
+    /// A tool call. `arg` is what it's called on (a command, a file); `result` its outcome in a line, once done.
+    #[serde(rename_all = "camelCase")]
+    Tool {
+        tool: String,
+        arg: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        failed: bool,
+        /// For edits: the lines taken out ("-") and put in ("+"), capped.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        diff: Vec<String>,
+    },
+    /// The agent asks to use a tool. `allowed` once answered.
+    Ask {
+        request: String,
+        tool: String,
+        title: String,
+        arg: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allowed: Option<bool>,
+    },
+    /// A note between turns: how long it worked, or what went wrong.
+    Meta { text: String },
 }
 
 /// A path in a folder, relative to it, `/`-separated. `status` is git's, one letter: M, A, D, U (untracked), C (conflict).
@@ -226,6 +285,9 @@ pub struct Session {
     pub active: u64,
     #[serde(default)]
     pub archived: bool,
+    /// Shown as chat (its process speaks JSON) rather than a terminal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chat: bool,
 }
 
 // ---- screens ------------------------------------------------------------------------------------

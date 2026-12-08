@@ -1,6 +1,7 @@
 //! loomd: Loom's daemon. Owns terminals (and later agents) so they outlive any window.
 //! Usage: loomd [--socket PATH] | loomd --self-test
 
+mod chat;
 mod files;
 mod hooks;
 mod selftest;
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
 
+use chat::Chat;
 use loom_proto::{Agent, ClientMsg, DaemonMsg, Reply, Request, Session, SessionState, KIND_CONTROL, KIND_INPUT, PROTOCOL_VERSION};
 use store::Store;
 use terminal::{Cmd, Out, Terminal};
@@ -35,6 +37,18 @@ struct Daemon {
     watches: HashMap<u32, Watch>,
     /// FSEvents (on notify's thread) name the folder that changed here.
     changed: mpsc::UnboundedSender<u32>,
+    /// Chat sessions' conversations, by session id.
+    chats: HashMap<String, Chat>,
+    /// Running chat processes, numbered with the terminals (a session's `terminal` names either).
+    procs: HashMap<u32, Proc>,
+    /// Sessions to start again, in their other view, once their process has ended.
+    relaunch: HashSet<String>,
+}
+
+struct Proc {
+    /// Lines for its stdin.
+    input: mpsc::UnboundedSender<String>,
+    kill: Rc<tokio::sync::Notify>,
 }
 
 struct Watch {
@@ -54,6 +68,9 @@ impl Daemon {
             next_conn: 0,
             store: Store::load(socket.with_extension("json")),
             subscribers: HashMap::new(),
+            chats: HashMap::new(),
+            procs: HashMap::new(),
+            relaunch: HashSet::new(),
         }
     }
 }
@@ -223,6 +240,9 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
     }
     let mut d = daemon.borrow_mut();
     d.subscribers.remove(&conn);
+    for c in d.chats.values_mut() {
+        c.unfollow(conn);
+    }
     d.watches.retain(|_, w| {
         w.conns.remove(&conn);
         !w.conns.is_empty()
@@ -334,22 +354,25 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             Ok(DaemonMsg::Done)
         }
-        ClientMsg::NewSession { folder, agent, title, prompt, cols, rows } => {
-            if daemon.borrow().store.folder(folder).is_none() {
+        ClientMsg::NewSession { folder, agent, title, prompt, chat, cols, rows } => {
+            let Some(path) = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)) else {
                 return Err(format!("no folder {folder}"));
-            }
+            };
+            // Where Claude hasn't been trusted yet, the terminal asks first (print mode wouldn't).
+            let chat = chat && agent == Agent::Claude && chat::trusted(&path);
             let prompt = prompt.map(|p| p.replace('\0', "")).filter(|p| !p.trim().is_empty());
             let title = title.map(|t| t.replace('\0', "")).filter(|t| !t.trim().is_empty()).or_else(|| prompt.as_deref().map(title_from));
             let id = daemon.borrow_mut().store.new_session(folder, agent, title).id;
-            launch(daemon, &id, false, prompt.as_deref(), cols, rows, conn, out, attached)
+            daemon.borrow_mut().store.update(&id, |s| s.chat = chat);
+            launch(daemon, &id, false, prompt.as_deref(), cols, rows, Some((conn, out, attached)))
         }
         ClientMsg::ResumeSession { id, cols, rows } => {
             let session = daemon.borrow().store.session(&id).cloned().ok_or(format!("no session {id}"))?;
-            // A terminal whose process just exited may not be removed yet; then launch afresh.
-            if session.terminal.is_some_and(|t| attach(daemon, t, conn, out, attached)) {
+            // A process that just exited may not be removed yet; then launch afresh.
+            if session.terminal.is_some_and(|t| daemon.borrow().procs.contains_key(&t) || attach(daemon, t, conn, out, attached)) {
                 return Ok(DaemonMsg::SessionChanged { session });
             }
-            launch(daemon, &id, true, None, cols, rows, conn, out, attached)
+            launch(daemon, &id, true, None, cols, rows, Some((conn, out, attached)))
         }
         ClientMsg::UpdateSession { id, title, archived } => {
             let session = daemon
@@ -374,9 +397,80 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         ClientMsg::EndSession { id } => {
             let terminal = daemon.borrow().store.session(&id).ok_or(format!("no session {id}"))?.terminal;
             if let Some(t) = terminal {
-                send(daemon, t, Cmd::Close); // its exit marks the session ended
+                close(daemon, t); // its exit marks the session ended
             }
             Ok(DaemonMsg::Done)
+        }
+        ClientMsg::ChatAttach { session } => {
+            if daemon.borrow().store.session(&session).is_none() {
+                return Err(format!("no session {session}"));
+            }
+            daemon.borrow_mut().chats.entry(session.clone()).or_default().follow(&session, conn, out.clone());
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::ChatDetach { session } => {
+            if let Some(c) = daemon.borrow_mut().chats.get_mut(&session) {
+                c.unfollow(conn);
+            }
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::ChatSend { session, text } => {
+            let text = text.replace('\0', "");
+            if text.trim().is_empty() {
+                return Err("nothing to send".into());
+            }
+            let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
+            if !s.chat {
+                return Err(format!("{} isn’t a chat", s.title));
+            }
+            let Some(p) = running(daemon, &s) else {
+                // Ended: start it again with this as its next message.
+                return launch(daemon, &session, true, Some(&text), 100, 30, None);
+            };
+            let _ = p.send(chat::user_line(&text));
+            daemon.borrow_mut().chats.entry(session.clone()).or_default().user(&text);
+            flush_soon(daemon, &session);
+            set_state(daemon, &session, s.terminal, SessionState::Working, "Thinking".into());
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::ChatAnswer { session, request, allow } => {
+            let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
+            let p = running(daemon, &s).ok_or(format!("{} has ended", s.title))?;
+            let line = daemon.borrow_mut().chats.get_mut(&session).and_then(|c| c.answer(&request, allow)).ok_or("that question was already answered")?;
+            let _ = p.send(line);
+            flush_soon(daemon, &session);
+            set_state(daemon, &session, s.terminal, SessionState::Working, "Thinking".into());
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::ChatInterrupt { session } => {
+            let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
+            let p = running(daemon, &s).ok_or(format!("{} has ended", s.title))?;
+            let _ = p.send(chat::interrupt_line(&store::uuid()));
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::SetView { session, chat } => {
+            let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
+            if s.chat == chat {
+                return Ok(DaemonMsg::SessionChanged { session: s });
+            }
+            if chat && s.agent != Agent::Claude {
+                return Err("Only Claude Code has a chat view for now".into());
+            }
+            let path = daemon.borrow().store.folder(s.folder).map(|f| PathBuf::from(&f.path)).ok_or("the session's folder is gone")?;
+            if chat && !chat::trusted(&path) {
+                return Err("Claude hasn’t been trusted in this folder yet. Answer it in the terminal first.".into());
+            }
+            let live = s.terminal.filter(|_| s.state != SessionState::Ended);
+            if live.is_some() && s.state != SessionState::Idle {
+                return Err(format!("{} is busy. Switch once it’s done.", s.title));
+            }
+            let changed = daemon.borrow_mut().store.update(&session, |s| s.chat = chat).ok_or(format!("no session {session}"))?;
+            broadcast(daemon, DaemonMsg::SessionChanged { session: changed.clone() });
+            if let Some(t) = live {
+                daemon.borrow_mut().relaunch.insert(session.clone());
+                close(daemon, t); // and when it has gone, it starts again in the other view
+            }
+            Ok(DaemonMsg::SessionChanged { session: changed })
         }
         ClientMsg::DeleteSession { id } => {
             delete_session(daemon, &id);
@@ -418,60 +512,207 @@ fn start_terminal(
         term.run(rx).await;
         d.borrow_mut().terms.remove(&id);
         if let Some(s) = session {
-            let changed = d.borrow_mut().store.update(&s, |s| {
-                if s.terminal == Some(id) {
-                    s.terminal = None;
-                    s.state = SessionState::Ended;
-                    s.detail = "Ended".into();
-                }
-            });
-            if let Some(session) = changed {
-                broadcast(&d, DaemonMsg::SessionChanged { session });
-            }
+            ended(&d, &s, id);
         }
     });
     Ok(id)
 }
 
+/// A session's process (`id`) has gone: the session has ended, unless it was switching views.
+fn ended(daemon: &Shared, session: &str, id: u32) {
+    let changed = daemon.borrow_mut().store.update(session, |s| {
+        if s.terminal == Some(id) {
+            s.terminal = None;
+            s.state = SessionState::Ended;
+            s.detail = "Ended".into();
+        }
+    });
+    if let Some(session) = changed {
+        broadcast(daemon, DaemonMsg::SessionChanged { session });
+    }
+    if daemon.borrow_mut().relaunch.remove(session) {
+        let _ = launch(daemon, session, true, None, 100, 30, None);
+    }
+}
+
+/// Starts a chat session's agent with pipes, and the tasks that feed it and read it.
+fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>, cwd: String, env: Vec<(String, String)>, prompt: Option<&str>) -> std::io::Result<u32> {
+    use std::process::Stdio;
+    use tokio::io::AsyncBufReadExt;
+    let mut child = tokio::process::Command::new(program)
+        .args(args)
+        .current_dir(cwd)
+        .envs(env)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let (mut stdin, stdout, stderr) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let (input, mut lines) = mpsc::unbounded_channel::<String>();
+    let kill = Rc::new(tokio::sync::Notify::new());
+    let id = {
+        let mut d = daemon.borrow_mut();
+        d.next_term += 1;
+        let id = d.next_term;
+        d.procs.insert(id, Proc { input: input.clone(), kill: kill.clone() });
+        id
+    };
+    let _ = input.send(chat::initialize());
+    if let Some(p) = prompt {
+        let _ = input.send(chat::user_line(p));
+        daemon.borrow_mut().chats.entry(session.to_string()).or_default().user(p);
+        flush_soon(daemon, session);
+    }
+    tokio::task::spawn_local(async move {
+        while let Some(l) = lines.recv().await {
+            if stdin.write_all(format!("{l}\n").as_bytes()).await.is_err() {
+                break;
+            }
+        }
+    });
+    // The last thing it said on stderr, for when it fails (earlier lines are mostly the shell's).
+    let tail = Rc::new(RefCell::new(String::new()));
+    let t = tail.clone();
+    tokio::task::spawn_local(async move {
+        let mut r = tokio::io::BufReader::new(stderr).lines();
+        while let Ok(Some(l)) = r.next_line().await {
+            if !l.trim().is_empty() {
+                *t.borrow_mut() = l.trim().chars().take(300).collect();
+            }
+        }
+    });
+    let (d, session) = (daemon.clone(), session.to_string());
+    tokio::task::spawn_local(async move {
+        let mut r = tokio::io::BufReader::new(stdout);
+        let mut line = Vec::new();
+        let mut killed = false;
+        loop {
+            line.clear();
+            tokio::select! {
+                _ = kill.notified() => { killed = true; let _ = child.start_kill(); }
+                n = r.read_until(b'\n', &mut line) => match n {
+                    Ok(0) | Err(_) => break,
+                    // Lines that aren't JSON (a shell's greeting) are skipped.
+                    Ok(_) => if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&line) {
+                        let state = d.borrow_mut().chats.entry(session.clone()).or_default().apply(&v);
+                        flush_soon(&d, &session);
+                        if let Some((state, detail)) = state {
+                            set_state(&d, &session, Some(id), state, detail);
+                        }
+                    },
+                },
+            }
+        }
+        let status = child.wait().await;
+        d.borrow_mut().procs.remove(&id);
+        {
+            let mut dm = d.borrow_mut();
+            let c = dm.chats.entry(session.clone()).or_default();
+            c.drop_asks();
+            let tail = tail.borrow().clone();
+            if !killed && !status.is_ok_and(|s| s.success()) && !tail.is_empty() {
+                c.note(format!("Claude stopped: {tail}"));
+            }
+        }
+        flush_soon(&d, &session);
+        ended(&d, &session, id);
+    });
+    Ok(id)
+}
+
+/// The input of a session's running chat process.
+fn running(daemon: &Shared, s: &Session) -> Option<mpsc::UnboundedSender<String>> {
+    daemon.borrow().procs.get(&s.terminal?).map(|p| p.input.clone())
+}
+
+/// Moves a session's state, if `process` is still the one running it.
+fn set_state(daemon: &Shared, session: &str, process: Option<u32>, state: SessionState, detail: String) {
+    let changed = daemon.borrow_mut().store.update(session, |s| {
+        if s.terminal.is_some() && s.terminal == process {
+            s.state = state;
+            s.detail = detail;
+        }
+    });
+    if let Some(session) = changed {
+        broadcast(daemon, DaemonMsg::SessionChanged { session });
+    }
+}
+
+/// Sends a chat's changes to its followers shortly, so a burst of deltas goes out as one message.
+fn flush_soon(daemon: &Shared, session: &str) {
+    let mut d = daemon.borrow_mut();
+    let Some(c) = d.chats.get_mut(session) else { return };
+    if c.flush_pending || !c.dirty() {
+        return;
+    }
+    c.flush_pending = true;
+    let (d, session) = (daemon.clone(), session.to_string());
+    tokio::task::spawn_local(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        if let Some(c) = d.borrow_mut().chats.get_mut(&session) {
+            c.flush(&session);
+        }
+    });
+}
+
+/// Ends a terminal or a chat process.
+fn close(daemon: &Shared, id: u32) {
+    if !send(daemon, id, Cmd::Close)
+        && let Some(p) = daemon.borrow().procs.get(&id)
+    {
+        p.kill.notify_one();
+    }
+}
+
 /// Runs a session's agent in its folder, through the user's interactive login shell so their PATH and setup
 /// apply (zsh reads `.zshrc`, where most people put PATH, only when interactive).
 #[allow(clippy::too_many_arguments)]
-fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u16, rows: u16, conn: u64, out: &Out, attached: &mut HashSet<u32>) -> Result<DaemonMsg, String> {
+fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u16, rows: u16, attach_to: Option<(u64, &Out, &mut HashSet<u32>)>) -> Result<DaemonMsg, String> {
     let (session, cwd, socket) = {
         let d = daemon.borrow();
         let s = d.store.session(id).cloned().ok_or(format!("no session {id}"))?;
         let cwd = d.store.folder(s.folder).map(|f| f.path.clone()).ok_or("the session's folder is gone")?;
         (s, cwd, d.socket.to_string_lossy().into_owned())
     };
-    let (program, args) = match agent_command(&session, resume, prompt) {
-        None => (None, vec![]),
-        Some(cmd) => (Some(login_shell()), vec!["-l".into(), "-i".into(), "-c".into(), cmd]),
-    };
+    let chat = session.chat && session.agent == Agent::Claude;
     let mut env = vec![("LOOM_SESSION".into(), session.id.clone()), ("LOOM_SOCKET".into(), socket)];
-    if let Some(p) = prompt {
-        env.push(("LOOM_PROMPT".into(), p.to_string()));
-    }
-    if session.agent == Agent::Claude {
-        let loomd = std::env::current_exe().map_err(|e| format!("can't find loomd: {e}"))?;
-        env.push(("LOOM_SETTINGS".into(), hooks::settings(&loomd)));
-    }
-    let started = start_terminal(daemon, program, args, Some(cwd), cols, rows, env, Some(session.id.clone()));
-    let session = daemon
-        .borrow_mut()
-        .store
-        .update(id, |s| match &started {
-            Ok(t) => {
-                s.terminal = Some(*t);
-                // Claude reports through hooks; a shell and Codex (no hooks yet) are simply ready.
-                s.state = if s.agent == Agent::Claude { SessionState::Starting } else { SessionState::Idle };
-                s.detail.clear();
-            }
-            Err(e) => {
-                s.state = SessionState::Ended;
-                s.detail = format!("Couldn’t start: {e}");
-            }
-        })
-        .ok_or("session vanished")?;
+    let started = if chat {
+        // Chat reports through its own output, and takes the prompt as its first message.
+        let args = vec!["-l".into(), "-i".into(), "-c".into(), chat::command(&session.id, resume)];
+        start_chat(daemon, &session.id, login_shell(), args, cwd, env, prompt)
+    } else {
+        let (program, args) = match agent_command(&session, resume, prompt) {
+            None => (None, vec![]),
+            Some(cmd) => (Some(login_shell()), vec!["-l".into(), "-i".into(), "-c".into(), cmd]),
+        };
+        if let Some(p) = prompt {
+            env.push(("LOOM_PROMPT".into(), p.to_string()));
+        }
+        if session.agent == Agent::Claude {
+            let loomd = std::env::current_exe().map_err(|e| format!("can't find loomd: {e}"))?;
+            env.push(("LOOM_SETTINGS".into(), hooks::settings(&loomd)));
+        }
+        start_terminal(daemon, program, args, Some(cwd), cols, rows, env, Some(session.id.clone()))
+    };
+    daemon.borrow_mut().store.update(id, |s| match &started {
+        Ok(t) => {
+            s.terminal = Some(*t);
+            // Claude in a terminal reports through hooks; in chat it's ready, or working on its prompt.
+            s.state = match (s.agent, chat, prompt.is_some()) {
+                (Agent::Claude, false, _) => SessionState::Starting,
+                (_, true, true) => SessionState::Working,
+                _ => SessionState::Idle,
+            };
+            s.detail = if s.state == SessionState::Working { "Thinking".into() } else { String::new() };
+        }
+        Err(e) => {
+            s.state = SessionState::Ended;
+            s.detail = format!("Couldn’t start: {e}");
+        }
+    });
+    // Unchanged (it failed the same way again) is still an answer.
+    let session = daemon.borrow().store.session(id).cloned().ok_or("session vanished")?;
     broadcast(daemon, DaemonMsg::SessionChanged { session: session.clone() });
     if session.state == SessionState::Starting {
         // No hook yet after a while: Claude is asking something in the terminal (trusting the folder, signing in)
@@ -491,7 +732,9 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         });
     }
     let t = started.map_err(|e| format!("could not start {}: {e}", session.title))?;
-    attach(daemon, t, conn, out, attached);
+    if let (false, Some((conn, out, attached))) = (chat, attach_to) {
+        attach(daemon, t, conn, out, attached);
+    }
     Ok(DaemonMsg::SessionChanged { session })
 }
 
@@ -502,8 +745,8 @@ fn agent_command(s: &Session, resume: bool, prompt: Option<&str>) -> Option<Stri
     let prompt = if prompt.is_some() { " -- \"$LOOM_PROMPT\"" } else { "" };
     match (s.agent, resume) {
         (Agent::Shell, _) => None,
-        (Agent::Claude, false) => Some(format!("exec claude --settings \"$LOOM_SETTINGS\" --session-id {}{prompt}", s.id)),
-        (Agent::Claude, true) => Some(format!("exec claude --settings \"$LOOM_SETTINGS\" --resume {}", s.id)),
+        (Agent::Claude, false) => Some(format!("exec \"${{LOOM_CLAUDE:-claude}}\" --settings \"$LOOM_SETTINGS\" --session-id {}{prompt}", s.id)),
+        (Agent::Claude, true) => Some(format!("exec \"${{LOOM_CLAUDE:-claude}}\" --settings \"$LOOM_SETTINGS\" --resume {}", s.id)),
         (Agent::Codex, false) => Some(format!("exec codex{prompt}")),
         (Agent::Codex, true) => Some("exec codex resume --last".into()),
     }
@@ -526,8 +769,8 @@ mod tests {
     #[test]
     fn prompts_travel_in_the_environment_and_name_the_session() {
         let s = store::Store::load(std::env::temp_dir().join("never-saved.json")).new_session(1, Agent::Claude, None);
-        assert_eq!(agent_command(&s, false, Some("it's $HOME")).unwrap(), format!("exec claude --settings \"$LOOM_SETTINGS\" --session-id {} -- \"$LOOM_PROMPT\"", s.id));
-        assert_eq!(agent_command(&s, true, None).unwrap(), format!("exec claude --settings \"$LOOM_SETTINGS\" --resume {}", s.id));
+        assert_eq!(agent_command(&s, false, Some("it's $HOME")).unwrap(), format!("exec \"${{LOOM_CLAUDE:-claude}}\" --settings \"$LOOM_SETTINGS\" --session-id {} -- \"$LOOM_PROMPT\"", s.id));
+        assert_eq!(agent_command(&s, true, None).unwrap(), format!("exec \"${{LOOM_CLAUDE:-claude}}\" --settings \"$LOOM_SETTINGS\" --resume {}", s.id));
         assert_eq!(title_from("  Fix the login bug\nmore detail"), "Fix the login bug");
         let long = "Add a dark mode toggle to the Settings page using the existing theme tokens please";
         assert_eq!(title_from(long), "Add a dark mode toggle to the Settings page using the…");
@@ -544,10 +787,12 @@ fn delete_session(daemon: &Shared, id: &str) {
         let Some(pos) = d.store.sessions.iter().position(|s| s.id == id) else { return };
         let s = d.store.sessions.remove(pos);
         d.store.save();
+        d.chats.remove(id);
+        d.relaunch.remove(id);
         s.terminal
     };
     if let Some(t) = terminal {
-        send(daemon, t, Cmd::Close);
+        close(daemon, t);
     }
     broadcast(daemon, DaemonMsg::SessionRemoved { id: id.to_string() });
 }

@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 6
+    public static let protocolVersion: UInt32 = 7
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -88,6 +88,77 @@ public struct Session: Codable, Sendable, Equatable, Identifiable {
     public let created: UInt64
     public var active: UInt64
     public var archived: Bool
+    /// Shown as chat rather than its terminal.
+    public var chat: Bool
+
+    private enum K: String, CodingKey { case id, folder, agent, title, state, detail, terminal, created, active, archived, chat }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        folder = try c.decode(UInt32.self, forKey: .folder)
+        agent = try c.decode(Agent.self, forKey: .agent)
+        title = try c.decode(String.self, forKey: .title)
+        state = try c.decode(SessionState.self, forKey: .state)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        terminal = try c.decodeIfPresent(UInt32.self, forKey: .terminal)
+        created = try c.decode(UInt64.self, forKey: .created)
+        active = try c.decode(UInt64.self, forKey: .active)
+        archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        chat = try c.decodeIfPresent(Bool.self, forKey: .chat) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: K.self)
+        try c.encode(id, forKey: .id); try c.encode(folder, forKey: .folder); try c.encode(agent, forKey: .agent)
+        try c.encode(title, forKey: .title); try c.encode(state, forKey: .state); try c.encode(detail, forKey: .detail)
+        try c.encodeIfPresent(terminal, forKey: .terminal); try c.encode(created, forKey: .created)
+        try c.encode(active, forKey: .active); try c.encode(archived, forKey: .archived); try c.encode(chat, forKey: .chat)
+    }
+}
+
+/// One thing in a chat (core/loom-proto `ChatItem`).
+public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
+    public let id: UInt32
+    public let kind: Kind
+
+    public enum Kind: Sendable, Equatable {
+        case user(String)
+        /// The agent's words; grows while it streams.
+        case text(String)
+        /// `arg`: what it's called on. `result` once done. `diff`: an edit's lines, each "-" or "+" first.
+        case tool(tool: String, arg: String, result: String?, failed: Bool, diff: [String])
+        /// It asks to use a tool; `allowed` once answered.
+        case ask(request: String, tool: String, title: String, arg: String, allowed: Bool?)
+        case meta(String)
+    }
+
+    public init(id: UInt32, kind: Kind) {
+        self.id = id
+        self.kind = kind
+    }
+
+    private enum K: String, CodingKey { case id, kind, text, tool, arg, result, failed, diff, request, title, allowed }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        id = try c.decode(UInt32.self, forKey: .id)
+        let text = { try c.decodeIfPresent(String.self, forKey: .text) ?? "" }
+        switch try c.decode(String.self, forKey: .kind) {
+        case "user": kind = .user(try text())
+        case "text": kind = .text(try text())
+        case "tool":
+            kind = .tool(tool: try c.decode(String.self, forKey: .tool), arg: try c.decodeIfPresent(String.self, forKey: .arg) ?? "",
+                         result: try c.decodeIfPresent(String.self, forKey: .result), failed: try c.decodeIfPresent(Bool.self, forKey: .failed) ?? false,
+                         diff: try c.decodeIfPresent([String].self, forKey: .diff) ?? [])
+        case "ask":
+            kind = .ask(request: try c.decode(String.self, forKey: .request), tool: try c.decode(String.self, forKey: .tool),
+                        title: try c.decode(String.self, forKey: .title), arg: try c.decodeIfPresent(String.self, forKey: .arg) ?? "",
+                        allowed: try c.decodeIfPresent(Bool.self, forKey: .allowed))
+        case "meta": kind = .meta(try text())
+        default: kind = .meta("")  // a newer daemon's kind of item: shown as nothing
+        }
+    }
 }
 
 public enum ClientMsg: Sendable, Equatable {
@@ -100,13 +171,19 @@ public enum ClientMsg: Sendable, Equatable {
     case subscribe
     case addFolder(path: String)
     case removeFolder(id: UInt32)
-    case newSession(folder: UInt32, agent: Agent, title: String? = nil, prompt: String? = nil, cols: UInt16, rows: UInt16)
+    case newSession(folder: UInt32, agent: Agent, title: String? = nil, prompt: String? = nil, chat: Bool = false, cols: UInt16, rows: UInt16)
     case resumeSession(id: String, cols: UInt16, rows: UInt16)
     case updateSession(id: String, title: String? = nil, archived: Bool? = nil)
     case endSession(id: String)
     case deleteSession(id: String)
     case watchFiles(folder: UInt32)
     case unwatchFiles(folder: UInt32)
+    case chatAttach(session: String)
+    case chatDetach(session: String)
+    case chatSend(session: String, text: String)
+    case chatAnswer(session: String, request: String, allow: Bool)
+    case chatInterrupt(session: String)
+    case setView(session: String, chat: Bool)
 
     var json: [String: Any] {
         let null = NSNull()
@@ -121,8 +198,9 @@ public enum ClientMsg: Sendable, Equatable {
         case .subscribe: ["type": "subscribe"]
         case let .addFolder(path): ["type": "addFolder", "path": path]
         case let .removeFolder(id): ["type": "removeFolder", "id": id]
-        case let .newSession(folder, agent, title, prompt, cols, rows):
-            ["type": "newSession", "folder": folder, "agent": agent.rawValue, "title": title as Any? ?? null, "prompt": prompt as Any? ?? null, "cols": cols, "rows": rows]
+        case let .newSession(folder, agent, title, prompt, chat, cols, rows):
+            ["type": "newSession", "folder": folder, "agent": agent.rawValue, "title": title as Any? ?? null, "prompt": prompt as Any? ?? null,
+             "chat": chat, "cols": cols, "rows": rows]
         case let .resumeSession(id, cols, rows): ["type": "resumeSession", "id": id, "cols": cols, "rows": rows]
         case let .updateSession(id, title, archived):
             ["type": "updateSession", "id": id, "title": title as Any? ?? null, "archived": archived as Any? ?? null]
@@ -130,6 +208,12 @@ public enum ClientMsg: Sendable, Equatable {
         case let .deleteSession(id): ["type": "deleteSession", "id": id]
         case let .watchFiles(folder): ["type": "watchFiles", "folder": folder]
         case let .unwatchFiles(folder): ["type": "unwatchFiles", "folder": folder]
+        case let .chatAttach(session): ["type": "chatAttach", "session": session]
+        case let .chatDetach(session): ["type": "chatDetach", "session": session]
+        case let .chatSend(session, text): ["type": "chatSend", "session": session, "text": text]
+        case let .chatAnswer(session, request, allow): ["type": "chatAnswer", "session": session, "request": request, "allow": allow]
+        case let .chatInterrupt(session): ["type": "chatInterrupt", "session": session]
+        case let .setView(session, chat): ["type": "setView", "session": session, "chat": chat]
         }
     }
 
@@ -156,9 +240,11 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case sessionChanged(Session)
     case sessionRemoved(id: String)
     case files(folder: UInt32, branch: String?, files: [FileEntry], truncated: Bool)
+    /// A chat's items: all of them when `reset`, else the changed and new ones.
+    case chat(session: String, items: [ChatItem], reset: Bool)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, items, reset }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -176,6 +262,9 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
         case "files":
             self = .files(folder: try c.decode(UInt32.self, forKey: .folder), branch: try c.decodeIfPresent(String.self, forKey: .branch),
                           files: try c.decode([FileEntry].self, forKey: .files), truncated: try c.decode(Bool.self, forKey: .truncated))
+        case "chat":
+            self = .chat(session: try c.decode(String.self, forKey: .session), items: try c.decode([ChatItem].self, forKey: .items),
+                         reset: try c.decode(Bool.self, forKey: .reset))
         case "done": self = .done
         case let t: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message \(t)")
         }

@@ -165,3 +165,16 @@ private final class Mutex: @unchecked Sendable {
     #expect(open.map(\.depth) == [0, 1, 2, 1, 0, 0])
     #expect(FileTree.ancestors(of: "src/a/x.rs") == ["src/a", "src"])
 }
+
+@Test func chatItemsDecodeAsTheDaemonSendsThem() throws {
+    let json = #"{"type":"chat","session":"s1","reset":true,"items":[{"id":1,"kind":"user","text":"hi"},{"id":2,"kind":"tool","tool":"Edit","arg":"a.rs","diff":["-x","+y"]},{"id":3,"kind":"ask","request":"r1","tool":"Bash","title":"Allow?","arg":"ls","allowed":true},{"id":4,"kind":"sparkle"}]}"#
+    let m = try #require(DaemonMsg(json: Data(json.utf8)))
+    #expect(m == .chat(session: "s1", items: [
+        ChatItem(id: 1, kind: .user("hi")),
+        ChatItem(id: 2, kind: .tool(tool: "Edit", arg: "a.rs", result: nil, failed: false, diff: ["-x", "+y"])),
+        ChatItem(id: 3, kind: .ask(request: "r1", tool: "Bash", title: "Allow?", arg: "ls", allowed: true)),
+        ChatItem(id: 4, kind: .meta("")),
+    ], reset: true))
+    let s = try JSONDecoder().decode(Session.self, from: Data(#"{"id":"a","folder":1,"agent":"claude","title":"t","state":"idle","created":1,"active":2}"#.utf8))
+    #expect(!s.chat && !s.archived && s.detail.isEmpty)
+}
