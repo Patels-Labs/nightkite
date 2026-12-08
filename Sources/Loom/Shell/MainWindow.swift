@@ -25,13 +25,16 @@ struct MainWindow: View {
                 FilesPanel(daemon: daemon, folder: folder).frame(width: 240)
             }
         }
-        // Under the welcome, nothing takes a click, a shortcut or VoiceOver's focus.
+        // Under the welcome, nothing takes a click, a shortcut or VoiceOver's focus. As it leaves, the app rises
+        // into place (`scale.appear`) while the welcome's sky lifts away over it (`Welcome.leave`).
         .disabled(welcome.shown)
         .accessibilityHidden(welcome.shown)
+        .scaleEffect(welcome.shown && !Motion.reduced ? Scale.appear : 1)
+        .opacity(welcome.shown ? 0 : 1)
         .overlay {
             if welcome.shown {
                 WelcomeView(daemon: daemon)
-                    .transition(.scale(scale: Scale.press).combined(with: .opacity))
+                    .transition(Motion.reduced ? .opacity : .scale(scale: 1.04).combined(with: .opacity))
             }
         }
         .background(WindowGlass())

@@ -40,6 +40,10 @@ import SwiftUI
         DispatchQueue.main.async { withAnimation(Motion.smooth.animation) { self.step = to } }
     }
 
+    /// Leaving for the app: as unhurried as the opening that began it. The sky lifts away while the app rises into
+    /// place beneath it (MainWindow), rather than a quick cut from the bright sky to the dark app.
+    static var leave: Animation { Motion.reduced ? Motion.quick.animation : .spring(duration: 0.9, bounce: 0) }
+
     func next() {
         guard !still else { return }
         if step == .bring { bringPicked() }
@@ -55,7 +59,7 @@ import SwiftUI
     func finish() {
         guard !still else { return }
         UserDefaults.standard.set(true, forKey: Self.key)
-        withAnimation(Motion.quick.animation) { shown = false }
+        withAnimation(Self.leave) { shown = false }
     }
 
     /// Looks once, off the main thread. What's listed is each editor's newest six, a folder only under the first
@@ -151,12 +155,16 @@ struct WelcomeView: View {
         }
     }
 
-    /// Forward, the next page comes from the trailing side and the last leaves to the leading; back, the reverse.
+    /// `page.switch`: the old page out in 60 ms, the new one in over 180 ms (ease-out), drifting from the side
+    /// you're heading to, so the motion says which way you went. Its parts then arrive in order (`arrive`).
     private var slide: AnyTransition {
         if reduceMotion { return .opacity }
-        let ahead = AnyTransition.offset(x: Space.s24).combined(with: .opacity)
-        let behind = AnyTransition.offset(x: -Space.s24).combined(with: .opacity)
-        return .asymmetric(insertion: welcome.forward ? ahead : behind, removal: welcome.forward ? behind : ahead)
+        let drift = Space.s12
+        let insertion = AnyTransition.offset(x: welcome.forward ? drift : -drift).combined(with: .opacity)
+            .animation(.easeOut(duration: 0.18))
+        let removal = AnyTransition.offset(x: welcome.forward ? -drift : drift).combined(with: .opacity)
+            .animation(.easeOut(duration: 0.06))
+        return .asymmetric(insertion: insertion, removal: removal)
     }
 
     private var footer: some View {
@@ -241,19 +249,41 @@ private struct Dashes: View {
     }
 }
 
-/// A step's heading: title, then a line on it.
+/// A step's heading: the title writes itself in, as the welcome's did; then the line on it arrives.
 private struct StepHead: View {
     let title: String
     let line: String
+    @State private var shown = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s8) {
-            Text(title).loomText(.title)
-            Text(line).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            WrittenText(title, shown: shown).loomText(.title)
+            Text(line).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).arrive(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, Space.s8)
+        .onAppear { shown = true }
     }
+}
+
+/// A page's parts arriving in order as it comes in (`page.switch`, `delay.stagger`): each rises 8 pt and fades in
+/// over 180 ms (ease-out), 20 ms after the one before, at most 6 steps. Under Reduce Motion they just fade.
+private struct Arrive: ViewModifier {
+    let order: Int
+    @State private var here = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(here ? 1 : 0)
+            .offset(y: here || Motion.reduced ? 0 : 8)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.18).delay(Motion.reduced ? 0 : Double(min(order, 6)) * 0.02)) { here = true }
+            }
+    }
+}
+
+private extension View {
+    func arrive(_ order: Int) -> some View { modifier(Arrive(order: order)) }
 }
 
 // MARK: - Hello
@@ -365,8 +395,8 @@ private struct BringStep: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
-                            ForEach(sources) { source in
-                                group(source, source.folders)
+                            ForEach(Array(sources.enumerated()), id: \.element.id) { i, source in
+                                group(source, source.folders).arrive(2 + i)
                             }
                         }
                     }
@@ -379,6 +409,7 @@ private struct BringStep: View {
                     ProgressView().controlSize(.small)
                     Text("Looking…").foregroundStyle(.secondary)
                 }
+                .arrive(2)
             }
         }
         .onAppear { welcome.look(open: daemon.folders.map(\.path)) }
@@ -427,6 +458,7 @@ private struct KeysStep: View {
             HStack(spacing: Space.s8) {
                 ForEach(Keymap.allCases) { k in tile(k, on: k == keymap) }
             }
+            .arrive(2)
             SettingsGroup {
                 ForEach([Keymap.Command.palette, .review, .search, .newAgent], id: \.self) { c in
                     let caps = keymap.keys(c).caps
@@ -442,6 +474,7 @@ private struct KeysStep: View {
                 }
             }
             .animation(Motion.bouncy.animation, value: keymapName)
+            .arrive(3)
         }
     }
 
@@ -500,6 +533,7 @@ private struct AgentsStep: View {
                     }
                 }
             }
+            .arrive(2)
         }
         .task {
             await withTaskGroup(of: (Agent, AgentsPage.Found?).self) { group in
@@ -541,6 +575,7 @@ private struct LookStep: View {
                 }
                 .padding(.vertical, Space.s8)
             }
+            .arrive(2)
         }
         .onChange(of: theme) { Appearance.apply() }
         .onChange(of: icon) { AppIcon.apply() }
@@ -556,7 +591,7 @@ private struct StartStep: View {
         VStack(alignment: .leading, spacing: Space.s12) {
             StepHead(title: "Pick a folder", line: "Agents work in folders. Open one to start; add more from the sidebar whenever you like.")
             if daemon.folders.isEmpty {
-                Button("Open Folder…") { Workspace.shared.openFolder() }.buttonStyle(ProminentButtonStyle())
+                Button("Open Folder…") { Workspace.shared.openFolder() }.buttonStyle(ProminentButtonStyle()).arrive(2)
             } else {
                 SettingsGroup(title: "Open in Loom") {
                     ForEach(daemon.folders.prefix(4)) { f in
@@ -565,7 +600,8 @@ private struct StartStep: View {
                         }
                     }
                 }
-                Button("Open Another Folder…") { Workspace.shared.openFolder() }.buttonStyle(QuietCapsuleButtonStyle())
+                .arrive(2)
+                Button("Open Another Folder…") { Workspace.shared.openFolder() }.buttonStyle(QuietCapsuleButtonStyle()).arrive(3)
             }
         }
     }

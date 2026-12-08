@@ -15,7 +15,7 @@ enum Importers {
     /// Every editor found with at least one recent folder, in a fixed order (VS Code's family, Zed, JetBrains).
     /// Zed's query needs its current schema (`remote_connection_id`); an older one just finds nothing.
     static func scan() -> [EditorProjects] {
-        let support = URL.homeDirectory.appending(path: "Library/Application Support")
+        let support = Daemon.home.appending(path: "Library/Application Support")
         var found: [EditorProjects] = []
 
         // VS Code and its forks keep the same records.
@@ -57,7 +57,7 @@ enum Importers {
             for dir in dirs where dir.hasPrefix(prefix) && dir.dropFirst(prefix.count).first?.isNumber == true {
                 let xml = jb.appending(path: "\(dir)/options/recentProjects.xml")
                 if let data = try? Data(contentsOf: xml) {
-                    let folders = jetbrains(data, home: NSHomeDirectory())
+                    let folders = jetbrains(data, home: Daemon.home.path)
                     if !folders.isEmpty { found.append(EditorProjects(id: name, bundleID: bundle, folders: folders)); break }
                 }
             }
@@ -117,7 +117,7 @@ enum Importers {
     /// Folders macOS asks about before an app reads them (Desktop, Documents, Downloads, iCloud Drive, other cloud
     /// drives) or that may be slow or gone (other volumes): never picked for you.
     static func asks(_ path: String) -> Bool {
-        let home = NSHomeDirectory()
+        let home = Daemon.home.path
         return path.hasPrefix("/Volumes/")
             || ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"]
                 .contains { path == "\(home)/\($0)" || path.hasPrefix("\(home)/\($0)/") }
