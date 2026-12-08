@@ -48,7 +48,7 @@ struct SearchView: View {
         }
         .scrollIndicators(.never)
         .task(id: key) {
-            guard !key.query.isEmpty, daemon.found?.key != key else { return }
+            guard !key.query.isEmpty else { return }
             guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }  // once typing pauses
             daemon.search(key)
         }

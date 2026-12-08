@@ -25,7 +25,11 @@ final class Workspace {
     /// The search tab's filter: archived sessions only (true), the rest (false), or all (nil).
     var searchArchived: Bool?
     /// What the search tab is looking for.
-    var searchKey: Daemon.SearchKey { .init(query: String(query.trimmingCharacters(in: .whitespaces).prefix(200)), archived: searchArchived) }
+    var searchKey: Daemon.SearchKey {
+        // Capped as the daemon caps it (Unicode scalars), so its answer carries the same query.
+        let q = query.trimmingCharacters(in: .whitespaces).unicodeScalars.prefix(200)
+        return .init(query: String(String.UnicodeScalarView(q)), archived: searchArchived)
+    }
 
     private init() {
         let saved = UserDefaults.standard.dictionary(forKey: Self.key)

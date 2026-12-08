@@ -63,7 +63,8 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
 }
 
 /// What Claude Code wraps around its own additions (command output, reminders), not what anyone said.
-const WRAPPERS: [&str; 6] = ["<command-", "<local-command", "<system-reminder", "<user-prompt-submit-hook", "<bash-", "<task-notification"];
+const WRAPPERS: [&str; 8] =
+    ["<command-", "<local-command", "<system-reminder", "<user-prompt-submit-hook", "<bash-", "<task-notification", "<ide_opened_file", "<ide_selection"];
 
 /// The last thing said in a transcript that contains `q` (already lowercase), with some words either side.
 fn last_mention(path: &PathBuf, q: &str, raw: &[u8]) -> Option<SearchHit> {
