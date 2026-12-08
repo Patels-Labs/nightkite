@@ -56,7 +56,9 @@ import SwiftUI
 
     private func eligible(replay: Bool) -> Bool {
         guard Self.override != "0", !Self.automated, !Motion.reduced, !NSApp.isHidden else { return false }
-        return replay || Self.override == "1" || !UserDefaults.standard.bool(forKey: Self.seenKey)
+        // The threads land on the welcome's icon: no welcome to come (it's been done), no opening.
+        return replay || Self.override == "1"
+            || (!UserDefaults.standard.bool(forKey: Self.seenKey) && !UserDefaults.standard.bool(forKey: Welcome.key))
     }
 
     /// The main window, as it joins the screen: held clear before its first frame if the opening will play.
@@ -79,7 +81,8 @@ import SwiftUI
         time = 0
         light = 1
         shownYet = false
-        window.alphaValue = 0
+        // At once, cancelling a fade-in still running from an opening just ended.
+        NSAnimationContext.runAnimationGroup { $0.duration = 0; window.animator().alphaValue = 0 }
         window.ignoresMouseEvents = true
         // If the window never reaches the screen, give it back rather than leave it clear.
         let dog = DispatchWorkItem { [weak self] in if self?.startedAt == nil { self?.finish() } }
