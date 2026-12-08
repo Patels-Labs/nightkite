@@ -21,12 +21,17 @@ struct MainWindow: View {
         .ignoresSafeArea()
         .frame(minWidth: 880, minHeight: 520)
         .task { await daemon.start() }
+        .onChange(of: daemon.sessions) { if daemon.loaded { workspace.prune(to: daemon.sessions) } }
+        .background {
+            // ⌘N with no folder yet: there's nowhere to start an agent, so open one first.
+            if daemon.folders.isEmpty { Button("") { workspace.openFolder() }.keyboardShortcut("n").hidden() }
+        }
     }
 
     @ViewBuilder private var stage: some View {
         if let s = front {
-            TerminalPane(session: s.id)
-                .id("\(s.id)/\(s.terminal ?? 0)")  // a resumed session has a new terminal: attach afresh
+            TerminalPane(session: s.id, terminal: s.terminal, connection: daemon.connection)
+                .id(s.id)
                 .padding(EdgeInsets(top: 84, leading: Space.s12, bottom: Space.s12, trailing: Space.s12))
             if s.state == .ended { EndedBar(session: s, daemon: daemon) }
         } else if daemon.connected && daemon.folders.isEmpty {

@@ -107,7 +107,7 @@ private struct NewAgentForm: View {
         starting = true
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
-            let reply = await daemon.request(.newSession(folder: folder, agent: agent, prompt: text.isEmpty ? nil : text, cols: 100, rows: 30))
+            let reply = await daemon.request(.newSession(folder: folder, agent: agent, prompt: text.isEmpty || agent == .shell ? nil : text, cols: 100, rows: 30))
             starting = false
             switch reply {
             case let .sessionChanged(s):

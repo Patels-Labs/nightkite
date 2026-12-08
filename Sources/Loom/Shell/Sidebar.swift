@@ -41,7 +41,10 @@ struct Sidebar: View {
                             .padding(.top, i == 0 ? 0 : Space.s16)
                             .help(folder.path)
                         ForEach(sessions(in: folder)) { s in
-                            SessionRow(session: s, selected: s.id == workspace.selected, ns: ns) { workspace.open(s.id) }
+                            SessionRow(session: s, selected: s.id == workspace.selected, ns: ns) {
+                                NSApp.keyWindow?.makeFirstResponder(nil)  // leave the search field: keys go to the terminal
+                                workspace.open(s.id)
+                            }
                                 .contextMenu { menu(for: s) }
                         }
                     }

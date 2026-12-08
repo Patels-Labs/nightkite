@@ -29,6 +29,15 @@ final class Workspace {
         save()
     }
 
+    /// Drops tabs whose session is gone or archived; the session in front always has a tab.
+    func prune(to sessions: [Session]) {
+        let live = Set(sessions.filter { !$0.archived }.map(\.id))
+        let kept = tabs.filter(live.contains)
+        if kept != tabs { tabs = kept }
+        if let s = selected, !live.contains(s) { selected = tabs.last } else if let s = selected, !tabs.contains(s) { tabs.append(s) }
+        save()
+    }
+
     /// Tabs whose session still exists, in tab order.
     func openSessions(in d: Daemon) -> [Session] {
         tabs.compactMap { id in d.sessions.first { $0.id == id } }
@@ -44,6 +53,7 @@ final class Workspace {
         Task {
             if case let .folderChanged(f) = await Daemon.shared.request(.addFolder(path: url.path)) {
                 newAgentFolder = f.id
+                try? await Task.sleep(for: .milliseconds(100))  // the toolbar (the popover's anchor) appears with the first folder
                 newAgentShown = true
             }
         }

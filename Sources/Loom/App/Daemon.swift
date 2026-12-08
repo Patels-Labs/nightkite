@@ -50,6 +50,10 @@ final class Daemon {
     private(set) var folders: [Folder] = []
     private(set) var sessions: [Session] = []
     private(set) var connected = false
+    /// Counts connections, so views know to reattach after a reconnect.
+    private(set) var connection = 0
+    /// The first `state` has arrived: folders and sessions are real, not just empty.
+    private(set) var loaded = false
 
     @ObservationIgnored private var connecting: Task<DaemonConnection, any Error>?
     @ObservationIgnored private var conn: DaemonConnection?
@@ -84,6 +88,23 @@ final class Daemon {
     /// Connects (spawning loomd if needed) and subscribes, so the mirror fills.
     func start() async { _ = await connection() }
 
+    /// After losing the daemon: try again, backing off to every 5 s, until a connection holds.
+    private func reconnect() async {
+        var wait = 0.5
+        while !connected {
+            try? await Task.sleep(for: .seconds(wait))
+            await start()
+            wait = min(wait * 2, 5)
+        }
+    }
+
+    /// Stops a terminal's screens coming to this app (it keeps running).
+    func detach(_ id: UInt32) {
+        terminals[id] = nil
+        screens.remove(id)
+        conn?.send(.detach(id: id))
+    }
+
     func input(_ bytes: Data, to id: UInt32) { conn?.input(bytes, to: id) }
     func resize(_ id: UInt32, cols: UInt16, rows: UInt16) { conn?.send(.resize(id: id, cols: cols, rows: rows)) }
 
@@ -95,6 +116,7 @@ final class Daemon {
             if conn !== c {
                 conn = c
                 connected = true
+                connection += 1
                 let screens = screens
                 c.start(onFrame: { f in
                     if f.kind == Wire.Kind.screen.rawValue {
@@ -145,6 +167,7 @@ final class Daemon {
         case let .state(f, s):
             folders = f
             sessions = s
+            loaded = true
         case let .folderChanged(f):
             if let i = folders.firstIndex(where: { $0.id == f.id }) { folders[i] = f } else { folders.append(f) }
         case let .folderRemoved(id):
@@ -172,7 +195,7 @@ final class Daemon {
         let gone = terminals
         terminals = [:]
         gone.values.forEach { $0(.disconnected) }
-        Task { try? await Task.sleep(for: .milliseconds(500)); await start() }  // a new daemon, and a fresh mirror
+        Task { await reconnect() }
     }
 
     nonisolated private static func connect() throws -> DaemonConnection {
