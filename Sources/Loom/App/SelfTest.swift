@@ -15,12 +15,22 @@ enum SelfTest {
             "render": MainActor.assumeIsolated { renders() },
             "fuzzy": Fuzzy.score("main", "Sources/Main.swift")! > Fuzzy.score("main", "Sources/ermaxinon.swift") ?? 0
                 && Fuzzy.score("zz", "MainWindow") == nil && Fuzzy.score("", "x") != nil,
+            "notebookRoundTrip": MainActor.assumeIsolated { notebook() },
+            "markdown": MarkdownView.blocks("# A\n\nOne\ntwo\n\n- x\n2. y\n```\ncode\n```") == [.heading(1, "A"), .paragraph("One two"), .item("•", "x"), .item("2.", "y"), .code("code")],
+            "changedLines": FileDoc.changedLines(from: "a\nb\nc", to: "a\nB\nc\nd") == [1, 3],
             "diffLines": DiffPane.parse(["@@ -3,2 +3,2 @@ f", " a", "-b", "+c"]).map { "\($0.sign)\($0.number)" } == ["@0", " 3", "-4", "+4"],
         ]
         let ok = checks.values.allSatisfy { $0 }
         let json = try! JSONSerialization.data(withJSONObject: ["ok": ok, "checks": checks], options: [.sortedKeys])
         print(String(decoding: json, as: UTF8.self))
         exit(ok ? 0 : 1)
+    }
+
+    /// A notebook as Jupyter writes it comes back byte for byte after a parse and a save.
+    @MainActor private static func notebook() -> Bool {
+        let jupyter = "{\n \"cells\": [\n  {\n   \"cell_type\": \"markdown\",\n   \"metadata\": {},\n   \"source\": [\n    \"# Export latency\\n\",\n    \"Median ms\"\n   ]\n  },\n  {\n   \"cell_type\": \"code\",\n   \"execution_count\": 1,\n   \"metadata\": {\n    \"B\": 0.1,\n    \"a\": 1.0,\n    \"b\": 1e-07,\n    \"tags\": [],\n    \"é\": \"café \\u0001\"\n   },\n   \"outputs\": [\n    {\n     \"name\": \"stdout\",\n     \"output_type\": \"stream\",\n     \"text\": [\n      \"100 412\\n\"\n     ]\n    }\n   ],\n   \"source\": [\n    \"import pandas as pd\\n\",\n    \"df = pd.read_csv(\\\"bench/exports.csv\\\")  # a/b : c\"\n   ]\n  }\n ],\n \"metadata\": {\n  \"kernelspec\": {\n   \"display_name\": \"Python 3\",\n   \"language\": \"python\",\n   \"name\": \"python3\"\n  }\n },\n \"nbformat\": 4,\n \"nbformat_minor\": 5\n}\n"
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(jupyter.utf8)) else { return false }
+        return NotebookView.serialize(obj) == jupyter && NotebookView.lines("a\nb\n") == ["a\n", "b\n"] && NotebookView.lines("a\nb") == ["a\n", "b"]
     }
 
     /// Draws "W" in red at (0,0) with the cursor at (1,0), offscreen, and checks the pixels.

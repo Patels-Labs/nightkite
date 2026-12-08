@@ -290,7 +290,7 @@ private struct EditCard: View {
                 Text(shown).font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                 Text("+\(added) −\(removed)").font(.system(size: 11, design: .monospaced)).foregroundStyle(failed ? Diff.removed : Diff.added)
                 Spacer(minLength: 0)
-                Button("Open in Editor") { NSWorkspace.shared.open(URL(fileURLWithPath: file)) }
+                Button("Open in Editor") { Workspace.shared.openFile(at: file) }
                     .buttonStyle(QuietCapsuleButtonStyle.small)
                     .font(.system(size: 12))
             }

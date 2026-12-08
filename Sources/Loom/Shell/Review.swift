@@ -198,7 +198,7 @@ struct DiffPane: View {
                 if shown != nil { Text("+\(added) −\(removed)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Diff.added) }
                 Spacer(minLength: 0)
                 if entry.status != "D" {
-                    Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: folder.path).appending(path: entry.path)) }
+                    Button("Edit") { workspace.openFile(folder.id, entry.path) }
                         .buttonStyle(QuietCapsuleButtonStyle.small)
                 }
             }
