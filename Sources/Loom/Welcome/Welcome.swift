@@ -58,27 +58,46 @@ import SwiftUI
         withAnimation(Motion.quick.animation) { shown = false }
     }
 
-    /// Looks once, off the main thread; picks the newest few from the editor used most recently, leaving out
-    /// folders macOS would ask about (Desktop, Documents, Downloads) and ones already open.
+    /// Looks once, off the main thread. What's listed is each editor's newest six, a folder only under the first
+    /// editor that has it; the newest three listed are picked, leaving out folders macOS would ask about
+    /// (Desktop, Documents, Downloads, cloud drives, other volumes) and ones already open.
     func look(open: [String]) {
-        guard sources == nil else { return }
+        guard sources == nil, !looking else { return }
+        looking = true
         Task {
             let found = await Task.detached { Importers.scan() }.value
-            sources = found
-            if picked.isEmpty, let first = found.first {
-                picked = Array(first.folders.filter { !Importers.asks($0) && !open.contains($0) }.prefix(3))
+            var seen = Set<String>()
+            sources = found.compactMap { s in
+                let shown = s.folders.filter { !seen.contains($0) }.prefix(6)
+                shown.forEach { seen.insert($0) }
+                return shown.isEmpty ? nil : EditorProjects(id: s.id, bundleID: s.bundleID, folders: Array(shown))
+            }
+            looking = false
+            if picked.isEmpty {
+                picked = Array((sources ?? []).flatMap(\.folders).filter { !Importers.asks($0) && !open.contains($0) }.prefix(3))
             }
         }
     }
+    private var looking = false
+    private var bringing = false
 
-    /// Opens what was picked, in order; a folder that's gone is passed over.
+    /// Opens what was picked, in order, and shows the first; a folder that's gone (or a file) is passed over.
+    /// Each stays picked until it's open, so going back shows what didn't make it.
     private func bringPicked() {
-        let paths = picked
-        picked = []
+        guard !bringing else { return }
+        bringing = true
         Task {
-            for path in paths where FileManager.default.fileExists(atPath: path) {
-                _ = await Daemon.shared.request(.addFolder(path: path))
+            defer { bringing = false }
+            var first: UInt32?
+            for path in picked {
+                var dir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: path, isDirectory: &dir), dir.boolValue else { continue }
+                if case let .folderChanged(f) = await Daemon.shared.request(.addFolder(path: path)) {
+                    picked.removeAll { $0 == path }
+                    if first == nil { first = f.id }
+                }
             }
+            if let first, Workspace.shared.folder == nil || Workspace.shared.selected == nil { Workspace.shared.folder = first }
         }
     }
 
@@ -293,8 +312,8 @@ private struct BringStep: View {
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 18) {
-                            ForEach(listed(sources), id: \.0.id) { source, folders in
-                                group(source, folders)
+                            ForEach(sources) { source in
+                                group(source, source.folders)
                             }
                         }
                     }
@@ -310,14 +329,6 @@ private struct BringStep: View {
             }
         }
         .onAppear { welcome.look(open: daemon.folders.map(\.path)) }
-    }
-
-    private func listed(_ sources: [EditorProjects]) -> [(EditorProjects, [String])] {
-        var seen = Set<String>()
-        return sources.compactMap { s in
-            let folders = s.folders.filter { seen.insert($0).inserted }.prefix(6)
-            return folders.isEmpty ? nil : (s, Array(folders))
-        }
     }
 
     private func group(_ source: EditorProjects, _ folders: [String]) -> some View {

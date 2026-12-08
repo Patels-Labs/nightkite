@@ -12,7 +12,8 @@ struct EditorProjects: Identifiable, Sendable {
 }
 
 enum Importers {
-    /// Every editor found with at least one recent folder, in a fixed order.
+    /// Every editor found with at least one recent folder, in a fixed order (VS Code's family, Zed, JetBrains).
+    /// Zed's query needs its current schema (`remote_connection_id`); an older one just finds nothing.
     static func scan() -> [EditorProjects] {
         let support = URL.homeDirectory.appending(path: "Library/Application Support")
         var found: [EditorProjects] = []
@@ -113,10 +114,13 @@ enum Importers {
         return unique(sorted.map { $0.element.path.replacingOccurrences(of: "$USER_HOME$", with: home) }.filter { $0.hasPrefix("/") })
     }
 
-    /// Folders macOS asks before an app reads (Desktop, Documents, Downloads, iCloud Drive): never picked for you.
+    /// Folders macOS asks about before an app reads them (Desktop, Documents, Downloads, iCloud Drive, other cloud
+    /// drives) or that may be slow or gone (other volumes): never picked for you.
     static func asks(_ path: String) -> Bool {
         let home = NSHomeDirectory()
-        return ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].contains { path == "\(home)/\($0)" || path.hasPrefix("\(home)/\($0)/") }
+        return path.hasPrefix("/Volumes/")
+            || ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"]
+                .contains { path == "\(home)/\($0)" || path.hasPrefix("\(home)/\($0)/") }
     }
 
     private static func unique(_ paths: [String]) -> [String] {
