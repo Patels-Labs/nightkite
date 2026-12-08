@@ -1,0 +1,3 @@
+[submodule "Packages/LoomKit"]
+	path = Packages/LoomKit
+	url = https://github.com/Patels-Labs/LoomKit.git

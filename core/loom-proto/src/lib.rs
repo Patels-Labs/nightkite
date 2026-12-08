@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 3; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 4; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -114,6 +114,9 @@ pub enum ClientMsg {
         agent: Agent,
         #[serde(default)]
         title: Option<String>,
+        /// The first thing to tell the agent. Also names the session when there's no title.
+        #[serde(default)]
+        prompt: Option<String>,
         cols: u16,
         rows: u16,
     },

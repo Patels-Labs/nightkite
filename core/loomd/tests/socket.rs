@@ -266,7 +266,7 @@ impl Client {
 
 fn folder_and_shell(c: &mut Client, dir: &std::path::Path) -> (u32, Session) {
     let DaemonMsg::FolderChanged { folder } = c.request(1, ClientMsg::AddFolder { path: dir.to_string_lossy().into() }) else { panic!("no folder") };
-    let DaemonMsg::SessionChanged { session } = c.request(2, ClientMsg::NewSession { folder: folder.id, agent: Agent::Shell, title: None, cols: 80, rows: 24 }) else { panic!("no session") };
+    let DaemonMsg::SessionChanged { session } = c.request(2, ClientMsg::NewSession { folder: folder.id, agent: Agent::Shell, title: None, prompt: None, cols: 80, rows: 24 }) else { panic!("no session") };
     (folder.id, session)
 }
 
@@ -320,7 +320,7 @@ fn sessions_survive_a_daemon_restart_ended_and_resume() {
 fn errors_answer_the_request_that_caused_them() {
     let d = Daemon::start();
     let mut c = d.client();
-    assert!(matches!(c.request(7, ClientMsg::NewSession { folder: 99, agent: Agent::Shell, title: None, cols: 80, rows: 24 }), DaemonMsg::Error { .. }));
+    assert!(matches!(c.request(7, ClientMsg::NewSession { folder: 99, agent: Agent::Shell, title: None, prompt: None, cols: 80, rows: 24 }), DaemonMsg::Error { .. }));
     assert!(matches!(c.request(8, ClientMsg::AddFolder { path: "/definitely/not/here".into() }), DaemonMsg::Error { .. }));
     assert!(matches!(c.request(9, ClientMsg::Attach { id: 1234 }), DaemonMsg::Error { .. }));
 }

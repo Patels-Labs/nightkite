@@ -7,15 +7,20 @@ struct LoomApp: App {
     init() { SelfTest.runIfRequested() }
 
     var body: some Scene {
-        // One window, one terminal for milestone 1. Closing it quits; the shell lives on in loomd.
+        // One window. Closing it quits; sessions live on in loomd.
         Window("Loom", id: "main") {
-            TerminalPane()
-                .frame(minWidth: 480, minHeight: 280)
+            if Bench.latencyRequested {
+                TerminalPane(session: nil).frame(minWidth: 480, minHeight: 280)
+            } else {
+                MainWindow()
+            }
         }
-        .defaultSize(width: 1440, height: 900)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1360, height: 820)
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) { Snapshot.runIfRequested() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }

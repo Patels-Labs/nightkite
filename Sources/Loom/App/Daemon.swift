@@ -81,6 +81,9 @@ final class Daemon {
         draw(terminal)
     }
 
+    /// Connects (spawning loomd if needed) and subscribes, so the mirror fills.
+    func start() async { _ = await connection() }
+
     func input(_ bytes: Data, to id: UInt32) { conn?.input(bytes, to: id) }
     func resize(_ id: UInt32, cols: UInt16, rows: UInt16) { conn?.send(.resize(id: id, cols: cols, rows: rows)) }
 
@@ -169,6 +172,7 @@ final class Daemon {
         let gone = terminals
         terminals = [:]
         gone.values.forEach { $0(.disconnected) }
+        Task { try? await Task.sleep(for: .milliseconds(500)); await start() }  // a new daemon, and a fresh mirror
     }
 
     nonisolated private static func connect() throws -> DaemonConnection {

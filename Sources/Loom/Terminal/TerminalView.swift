@@ -3,8 +3,10 @@ import Shuttle
 import QuartzCore
 import SwiftUI
 
+/// A session's terminal (nil: the latency bench's `cat`).
 struct TerminalPane: NSViewRepresentable {
-    func makeNSView(context: Context) -> TerminalView { TerminalView() }
+    let session: String?
+    func makeNSView(context: Context) -> TerminalView { TerminalView(session: session) }
     func updateNSView(_ view: TerminalView, context: Context) {}
 }
 
@@ -12,8 +14,7 @@ struct TerminalPane: NSViewRepresentable {
 @MainActor
 final class TerminalView: NSView {
     static let padding: CGFloat = 12          // spacing token
-    /// Reattached on the next launch (the shell outlives the app). Per socket: Debug and Release daemons number apart.
-    static let savedKey = "session:" + Daemon.socket
+    let session: String?
 
     private let metal = CAMetalLayer()
     private var renderer: Renderer?
@@ -26,7 +27,8 @@ final class TerminalView: NSView {
     /// When the frame being drawn was applied, for the bench.
     private(set) var lastFrameAt: CFTimeInterval = 0
 
-    init() {
+    init(session: String?) {
+        self.session = session
         super.init(frame: .zero)
         metal.pixelFormat = .bgra8Unorm
         metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
@@ -43,6 +45,7 @@ final class TerminalView: NSView {
     override var wantsUpdateLayer: Bool { true }   // the layer is ours; AppKit must not paint over it
     override func updateLayer() { draw() }
     override var acceptsFirstResponder: Bool { true }
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
 
     override func viewDidMoveToWindow() {
         guard let window else { return }
@@ -102,17 +105,11 @@ final class TerminalView: NSView {
             Bench.latency(self)
             return
         }
-        // This window's session: the last one (running, or resumed), else a new shell in the home folder.
-        if let saved = UserDefaults.standard.string(forKey: Self.savedKey),
-           case let .sessionChanged(s) = await d.request(.resumeSession(id: saved, cols: cols, rows: rows), handler: handler),
-           let t = s.terminal {
-            id = t
-        } else if case let .folderChanged(home) = await d.request(.addFolder(path: NSHomeDirectory())),
-                  case let .sessionChanged(s) = await d.request(.newSession(folder: home.id, agent: .shell, cols: cols, rows: rows), handler: handler),
-                  let t = s.terminal {
-            id = t
-            UserDefaults.standard.set(s.id, forKey: Self.savedKey)
-        }
+        // Attach to the session's running terminal. An ended one stays ended until someone resumes it.
+        guard let session, d.sessions.first(where: { $0.id == session })?.terminal != nil,
+              case let .sessionChanged(s) = await d.request(.resumeSession(id: session, cols: cols, rows: rows), handler: handler),
+              let t = s.terminal else { return }
+        id = t
         sendSize()
     }
 
@@ -124,7 +121,7 @@ final class TerminalView: NSView {
             draw(onPresented: onPresent)
             onPresent = nil
         case .exited:
-            window?.close()  // the session is kept, ended; the next launch resumes it
+            id = nil  // the session turns ended; the window offers to resume it
         case .disconnected:
             // The daemon died or was replaced; a new one is spawned and the shell reattached if it survived.
             Task { try? await Task.sleep(for: .milliseconds(500)); await start() }
