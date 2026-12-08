@@ -66,6 +66,17 @@ final class Daemon {
     /// Asks for a terminal's text; it arrives in `peeks`.
     func peek(_ terminal: UInt32) { conn?.send(.peek(id: terminal)) }
 
+    /// The latest search's answer: nil while it's being looked for.
+    private(set) var found: (query: String, hits: [SearchHit])?
+    @ObservationIgnored private var searching = ""
+
+    /// Searches every session; the answer arrives in `found`. An answer to an older query is dropped.
+    func search(_ query: String) {
+        searching = query
+        found = nil
+        conn?.send(.search(query: query))
+    }
+
     struct FolderFiles {
         var branch: String?
         var tree: FileTree  // built once per listing, not per redraw
@@ -238,6 +249,8 @@ final class Daemon {
         case let .peek(id, lines):
             // A reply that outlived its terminal is dropped.
             if peeks[id] != lines, sessions.contains(where: { $0.terminal == id }) { peeks[id] = lines }
+        case let .found(query, hits):
+            if query == searching { found = (query, hits) }
         case let .chat(session, items, reset):
             guard followed[session] != nil else { return }
             var list = reset ? [] : chats[session] ?? []

@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 8; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 9; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -104,6 +104,9 @@ pub enum ClientMsg {
     /// A glance at a terminal: replies `Done`, then sends `Peek` with its last lines as text.
     Peek { id: u32 },
 
+    /// Search every session, archived too: replies `Done`, then sends `Found` for this query.
+    Search { query: String },
+
     /// Get every folder and session now (`State`), then a message whenever one changes.
     Subscribe,
     /// Replies `FolderChanged`.
@@ -182,6 +185,8 @@ pub enum DaemonMsg {
     Chat { session: String, items: Vec<ChatItem>, reset: bool },
     /// A terminal's visible lines as text, up to its last non-blank one: at most 24, from the bottom.
     Peek { id: u32, lines: Vec<String> },
+    /// The sessions that mention a `Search`'s query, most recently active first.
+    Found { query: String, hits: Vec<SearchHit> },
     /// A request that needs no other answer succeeded.
     Done,
 }
@@ -234,6 +239,17 @@ pub enum ChatKind {
     },
     /// A note between turns: how long it worked, or what went wrong.
     Meta { text: String },
+}
+
+/// A session that mentions what was searched for: the words around the mention, or all empty when only its title
+/// does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub session: String,
+    pub before: String,
+    pub hit: String,
+    pub after: String,
 }
 
 /// A path in a folder, relative to it, `/`-separated. `status` is git's, one letter: M, A, D, U (untracked), C (conflict).
