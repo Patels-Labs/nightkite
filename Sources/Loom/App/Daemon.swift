@@ -57,6 +57,9 @@ final class Daemon {
     /// Files of the folders someone is looking at (`watch`), kept current by the daemon.
     private(set) var files: [UInt32: FolderFiles] = [:]
     @ObservationIgnored private var watched: [UInt32: Int] = [:]
+    /// Conversations of the chat sessions someone is looking at (`follow`), by session id, in item order.
+    private(set) var chats: [String: [ChatItem]] = [:]
+    @ObservationIgnored private var followed: [String: Int] = [:]
 
     struct FolderFiles {
         var branch: String?
@@ -121,6 +124,20 @@ final class Daemon {
         conn?.send(.unwatchFiles(folder: folder))
     }
 
+    /// Keeps `chats[session]` current until a matching `unfollow`. Counted, like `watch`.
+    func follow(_ session: String) {
+        followed[session, default: 0] += 1
+        if followed[session] == 1 { Task { await request(.chatAttach(session: session)) } }
+    }
+
+    func unfollow(_ session: String) {
+        guard let n = followed[session] else { return }
+        if n > 1 { followed[session] = n - 1; return }
+        followed[session] = nil
+        chats[session] = nil
+        conn?.send(.chatDetach(session: session))
+    }
+
     /// Stops a terminal's screens coming to this app (it keeps running).
     func detach(_ id: UInt32) {
         terminals[id] = nil
@@ -151,6 +168,7 @@ final class Daemon {
                 }, onClose: { DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.closed() } } })
                 c.send(ClientMsg.subscribe.frame(req: 0))  // req 0: the state snapshot, handled like an event
                 for folder in watched.keys { c.send(ClientMsg.watchFiles(folder: folder).frame(req: 0)) }  // after a reconnect
+                for session in followed.keys { c.send(ClientMsg.chatAttach(session: session).frame(req: 0)) }
             }
             return c
         } catch {
@@ -206,6 +224,15 @@ final class Daemon {
             Notifier.shared.changed(s, from: old)
         case let .sessionRemoved(id):
             sessions.removeAll { $0.id == id }
+            chats[id] = nil
+        case let .chat(session, items, reset):
+            guard followed[session] != nil else { return }
+            var list = reset ? [] : chats[session] ?? []
+            for item in items {
+                // Changed items are recent, so look from the end; new ones come in id order.
+                if let i = list.lastIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
+            }
+            chats[session] = list
         case let .exited(id):
             screens.remove(id)
             terminals.removeValue(forKey: id)?(.exited)

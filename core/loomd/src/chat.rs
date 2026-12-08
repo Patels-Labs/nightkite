@@ -259,7 +259,7 @@ fn arg(tool: &str, input: &Value) -> String {
     cap(a.lines().next().unwrap_or(""), MAX_LINE)
 }
 
-/// An edit's lines out and in, each prefixed "-" or "+".
+/// An edit's lines out and in, each prefixed "-" or "+"; lines both share at the start and end are context, " ".
 fn diff(tool: &str, input: &Value) -> Vec<String> {
     let get = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
     let (old, new) = match tool {
@@ -267,7 +267,19 @@ fn diff(tool: &str, input: &Value) -> Vec<String> {
         "Write" => ("", get("content")),
         _ => return vec![],
     };
-    old.lines().map(|l| format!("-{l}")).chain(new.lines().map(|l| format!("+{l}"))).take(MAX_DIFF_LINES).map(|l| cap(&l, MAX_LINE)).collect()
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let ctx = |l: &&str| format!(" {l}");
+    old[..head]
+        .iter()
+        .map(ctx)
+        .chain(old[head..old.len() - tail].iter().map(|l| format!("-{l}")))
+        .chain(new[head..new.len() - tail].iter().map(|l| format!("+{l}")))
+        .chain(new[new.len() - tail..].iter().map(ctx))
+        .take(MAX_DIFF_LINES)
+        .map(|l| cap(&l, MAX_LINE))
+        .collect()
 }
 
 /// A tool's result in a line: its first line, or how many lines it has.
@@ -391,6 +403,8 @@ mod tests {
         assert_eq!(frames("s", &[], true).len(), 1, "an empty chat still resets");
         assert_eq!(cap("héllo", 2), "h…");
         assert_eq!(cap("a\u{0}b\nc", 10), "ab\nc");
+        let edit = serde_json::json!({"old_string": "fn a() {\n    x\n}", "new_string": "fn a() {\n    y\n    z\n}"});
+        assert_eq!(diff("Edit", &edit), vec![" fn a() {", "-    x", "+    y", "+    z", " }"]);
         let sub = serde_json::json!({"type":"assistant","parent_tool_use_id":"t9","message":{"content":[{"type":"text","text":"inner"}]}});
         assert_eq!(c.apply(&sub), None);
     }

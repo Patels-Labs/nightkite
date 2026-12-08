@@ -28,6 +28,7 @@ private struct NewAgentForm: View {
     let daemon: Daemon
     let workspace: Workspace
     @AppStorage("newAgent.agent") private var agent: Agent = .claude
+    @AppStorage("newAgent.chat") private var chat = true
     @State private var prompt = ""
     @State private var folder: UInt32?
     @State private var starting = false
@@ -54,6 +55,17 @@ private struct NewAgentForm: View {
                     .controlSize(.small)
                     .fixedSize()
                 }
+                if agent == .claude {
+                    row("Open as") {
+                        Picker("Open as", selection: $chat) {
+                            Text("Chat").tag(true)
+                            Text("Terminal").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
+                }
                 row("Folder") {
                     Picker("Folder", selection: $folder) {
                         ForEach(daemon.folders) { Text($0.name).tag(Optional($0.id)) }
@@ -64,7 +76,7 @@ private struct NewAgentForm: View {
             }
             .labelsHidden()
             if let path = daemon.folders.first(where: { $0.id == folder })?.path {
-                Text(failure ?? "Runs in \((path as NSString).abbreviatingWithTildeInPath).")
+                Text(failure ?? "Runs in \((path as NSString).abbreviatingWithTildeInPath). You can switch between chat and terminal between turns; it’s the same session.")
                     .loomText(.footnote)
                     .foregroundStyle(failure == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
             }
@@ -107,7 +119,8 @@ private struct NewAgentForm: View {
         starting = true
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
-            let reply = await daemon.request(.newSession(folder: folder, agent: agent, prompt: text.isEmpty || agent == .shell ? nil : text, cols: 100, rows: 30))
+            let reply = await daemon.request(.newSession(folder: folder, agent: agent, prompt: text.isEmpty || agent == .shell ? nil : text,
+                                                         chat: agent == .claude && chat, cols: 100, rows: 30))
             starting = false
             switch reply {
             case let .sessionChanged(s):
