@@ -1,6 +1,6 @@
 # Loom architecture plan
 
-Status: plan in use. Milestones 1–3 done, 4 mostly (handover left). Date: 8 December 2026.
+Status: plan in use. Milestones 1–4 done. Date: 8 December 2026.
 
 Fixed constraints:
 - Rust core and a Swift UI (AppKit + SwiftUI).
@@ -63,7 +63,14 @@ Loom.app (Swift, AppKit + SwiftUI)          loomd (Rust, one per user)
 **Daemon lifecycle**
 - The app connects to the socket. If no daemon is there, it spawns `Contents/Helpers/loomd` detached with `posix_spawn` + `setsid`.
 - `loomd` exits on its own once it has had no agents and no clients for 10 minutes.
-- On update, the new app asks the old daemon to hand over: running PTY file descriptors are passed over the socket (`SCM_RIGHTS`) to the new daemon, the way Herdr does it, and agents never notice.
+- On update (a protocol change, or in debug builds a newer loomd), the app starts the new loomd with `--takeover` instead of stopping the old one (`core/loomd/src/handover.rs`):
+  - The new daemon sends the old one a fixed frame (`loom-handover-1`, checked before hello, so it never depends on the protocol). The old one parks its terminals, saves its store, and passes over its socket a JSON manifest (id, pid and a restore string per terminal), then its lock, its listening socket and each PTY master (`SCM_RIGHTS`, one per message).
+  - The new daemon adopts them (close-on-exec at once) and acks. The old one then `_exit`s without dropping anything, so no program is hung up. With no ack it un-parks and carries on.
+  - Nothing is unbound and the lock is never free, so clients queue on the same listener and reconnect. Programs keep their pid.
+  - The screen is replayed from the restore string: the visible text, the modes a program set (alternate screen, cursor keys, mouse, bracketed paste…) and the cursor. Scrollback stays behind. A resize and back makes the program redraw in colour.
+  - Sessions in adopted terminals carry on; the store doesn't end them.
+  - Not carried: chat sessions (their pipes close with the old daemon; they end as "Loom's core restarted" and continue with the next message, so a chat mid-turn loses that turn), and the in-memory edit attribution.
+  - A daemon from before handovers answers the frame with an error; the new one then stops it the old way. So the first update from such a daemon still ends running agents.
 - No LaunchAgent or SMAppService, so there's no login-item prompt.
 
 **Crash handling**
@@ -296,7 +303,7 @@ Loom works like the Claude Code app: you open a folder and agents run in it. The
      - Keyboard: printable text, control keys, cursor and editing keys, paste.
      - `--bench-latency` (Release, this Mac, five runs of 200 keys): **p50 4.5–6.3 ms, p99 10.9–14.2 ms** keystroke to present (target ≤ 6 / ≤ 12: met at p50, borderline at p99); 0.2 ms of that is the socket. Two drawables and no vsync wait got it from 51 ms. The bench runs its own daemon on a temp socket and counts any frame that was never presented.
    - **LoomKit** is a separate repo (`Patels-Labs/LoomKit`): the Glass & Motion UI components, shared with other apps. Loom depends on it from milestone 2.
-   - **Deferred, on purpose:** application cursor-key mode (DECCKM) and other terminal modes in the screen header, underline/strikeout drawing, colour emoji, `loom-hold` per-agent holders, exit after 10 idle minutes, the fd handover on update, combining marks (dropped for now), pacing screens to the client's display cadence (fixed 8 ms tick for now).
+   - **Deferred, on purpose:** application cursor-key mode (DECCKM) and other terminal modes in the screen header, underline/strikeout drawing, colour emoji, `loom-hold` per-agent holders, exit after 10 idle minutes, combining marks (dropped for now), pacing screens to the client's display cadence (fixed 8 ms tick for now).
 2. **Agents.** Folders, Claude Code and Codex in a folder as chat and terminal (one session, switchable), hooks plus state, the agents and Files panels, tabs and breadcrumbs, ⌘J to the next agent that needs you, the overview tab, notifications, permission prompts in chat and tiles.
    - **Done** (PRs 4–11): folders, Claude and Codex sessions as chat or terminal, hooks and state, the Agents and Files panels, tabs, ⌘J, the overview, notifications, permission prompts. Tried against a real Claude on 8 December: permission prompts in chat and terminal, interrupts in both, notifications. Codex is untested (not installed).
 3. **Editor and review.** Editor (code, Markdown, notebooks) with the agent-conflict banner, the folder's diffs with per-agent attribution, review notes, "Ask agent to commit", the palette.
@@ -305,7 +312,7 @@ Loom works like the Claude Code app: you open a folder and agents run in it. The
    - **Deferred:** syntax highlighting in diffs, a virtualised view for huge files, edit attribution surviving a daemon restart.
 4. **Sessions and polish.** Session search and archive, usage meters, Settings, empty and error states, all `--bench-*` passing, handover on update.
    - **Done** (PRs 12, 13, 16): search and archive, Settings (with acknowledgements and the icon changer), empty and error states (missing agent with Choose…, moved folder with Locate…, core restarted note, recent folders).
-   - **Left:** handover on update.
+   - **Done later:** usage meters (no token: Claude's own stream event and statusline), handover on update.
 5. **Relay.** The `loom-relay` repo and direct paths; Mac-to-Mac first, then the iOS companion, then push. The iOS SDK ships with Xcode, so the companion builds and runs on a real iPhone; simulator runtimes aren't installed and won't be (too large), so it's tested on device.
 
 **Permission prompts (verified against the docs, to test in milestone 1)**

@@ -2,8 +2,9 @@
 //! The terminal belongs to the daemon, not to a connection: clients attach and detach, the shell keeps running.
 
 use std::collections::BTreeSet;
+use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
@@ -17,7 +18,7 @@ use alacritty_terminal::vte::ansi::{Color, Processor};
 use alacritty_terminal::Term;
 use loom_proto::{flags, Cell, DaemonMsg, Screen, KIND_SCREEN};
 use tokio::io::unix::AsyncFd;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 /// A connection's outgoing frames. Small and bounded: a slow client gets the latest screen, not a queue.
 pub type Out = mpsc::Sender<Vec<u8>>;
@@ -29,7 +30,53 @@ pub enum Cmd {
     Detach(u64),
     /// Send `Peek` to this connection.
     Peek(Out),
+    /// Stop reading and hand over: what a new daemon needs goes to the first; the terminal waits on the second and
+    /// carries on when it resolves or is dropped (a handover that failed). After a handover the process exits instead.
+    Park(oneshot::Sender<Parked>, oneshot::Receiver<()>),
     Close,
+}
+
+/// A terminal stopped for a handover.
+pub struct Parked {
+    /// A copy of the PTY's master.
+    pub fd: OwnedFd,
+    pub pid: i32,
+    /// Escape sequences that put a fresh terminal where this one is: the screen's text, the modes, the cursor.
+    pub restore: String,
+}
+
+/// The PTY: one this daemon started, or one a daemon before it handed over (its program isn't our child).
+enum Tty {
+    Own(Pty),
+    Adopted { file: File, pid: i32 },
+}
+
+impl Tty {
+    fn file(&self) -> &File {
+        match self {
+            Tty::Own(p) => p.file(),
+            Tty::Adopted { file, .. } => file,
+        }
+    }
+
+    fn pid(&self) -> i32 {
+        match self {
+            Tty::Own(p) => p.child().id() as i32,
+            Tty::Adopted { pid, .. } => *pid,
+        }
+    }
+
+    fn resize(&mut self, w: WindowSize) {
+        match self {
+            Tty::Own(p) => p.on_resize(w),
+            Tty::Adopted { file, .. } => set_size(file.as_raw_fd(), w.num_cols, w.num_lines),
+        }
+    }
+}
+
+fn set_size(fd: RawFd, cols: u16, rows: u16) {
+    let ws = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+    unsafe { libc::ioctl(fd, libc::TIOCSWINSZ, &ws) };
 }
 
 /// Live grid kept in memory; older rows will spill to disk (architecture §2.1).
@@ -56,7 +103,7 @@ struct Sub {
 
 pub struct Terminal {
     id: u32,
-    pty: Pty,
+    pty: Tty,
     term: Term<Listener>,
     events: mpsc::UnboundedReceiver<Event>,
 }
@@ -75,11 +122,28 @@ impl Terminal {
                 .collect(),
             ..Default::default()
         };
-        let pty = tty::new(&opts, window(cols, rows), id as u64)?;
+        let pty = Tty::Own(tty::new(&opts, window(cols, rows), id as u64)?);
         let (tx, events) = mpsc::unbounded_channel();
         let config = Config { scrolling_history: SCROLLBACK, ..Default::default() };
         let term = Term::new(config, &TermSize::new(cols as usize, rows as usize), Listener(tx));
         Ok(Terminal { id, pty, term, events })
+    }
+
+    /// A terminal a daemon before this one handed over: its master `fd`, its program's `pid`, and `restore` to put
+    /// the screen back. Its scrollback stays behind; the program is nudged to redraw (a resize and back).
+    pub fn adopt(id: u32, fd: OwnedFd, pid: i32, restore: &str) -> Self {
+        let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+        unsafe { libc::ioctl(fd.as_raw_fd(), libc::TIOCGWINSZ, &mut ws) };
+        let (cols, rows) = loom_proto::clamp_size(ws.ws_col.max(2), ws.ws_row.max(2));
+        let (tx, events) = mpsc::unbounded_channel();
+        let config = Config { scrolling_history: SCROLLBACK, ..Default::default() };
+        let mut term = Term::new(config, &TermSize::new(cols as usize, rows as usize), Listener(tx));
+        let mut parser: Processor = Processor::new();
+        parser.advance(&mut term, restore.as_bytes());
+        let file = File::from(fd);
+        set_size(file.as_raw_fd(), cols, rows - 1);
+        set_size(file.as_raw_fd(), cols, rows);
+        Terminal { id, pty: Tty::Adopted { file, pid }, term, events }
     }
 
     /// Runs until the process exits or a client closes it. Returns when the terminal is gone, with its last lines.
@@ -139,7 +203,7 @@ impl Terminal {
                     Some(Cmd::Resize(cols, rows)) => {
                         let (cols, rows) = loom_proto::clamp_size(cols, rows);
                         self.term.resize(TermSize::new(cols as usize, rows as usize));
-                        self.pty.on_resize(window(cols, rows));
+                        self.pty.resize(window(cols, rows));
                         subs.iter_mut().for_each(|s| s.full = true);
                         dirty = true;
                     }
@@ -150,6 +214,11 @@ impl Terminal {
                     Some(Cmd::Detach(conn)) => subs.retain(|s| s.conn != conn),
                     Some(Cmd::Peek(out)) => {
                         let _ = out.try_send(loom_proto::control(&DaemonMsg::Peek { id: self.id, lines: peek(&self.term) }));
+                    }
+                    Some(Cmd::Park(give, resume)) => {
+                        let Ok(fd) = self.pty.file().try_clone().map(OwnedFd::from) else { continue };
+                        let _ = give.send(Parked { fd, pid: self.pty.pid(), restore: restore(&self.term) });
+                        let _ = resume.await;
                     }
                     Some(Cmd::Close) | None => break 'run,
                 } }
@@ -223,6 +292,53 @@ impl Terminal {
             }
         });
     }
+}
+
+/// Escape sequences that bring a fresh terminal to where `term` is: the alternate screen if it's on, the visible
+/// text (without colours: the program's redraw brings those back), the modes a program sets, and the cursor.
+/// Plain escape sequences, so any later daemon can replay them.
+pub fn restore<T>(term: &Term<T>) -> String {
+    let mode = *term.mode();
+    let mut out = String::new();
+    if mode.contains(TermMode::ALT_SCREEN) {
+        out.push_str("\x1b[?1049h");
+    }
+    out.push_str("\x1b[H\x1b[2J");
+    let grid = term.grid();
+    let lines: Vec<String> = (0..grid.screen_lines())
+        .map(|l| {
+            let row = &grid[Line(l as i32)];
+            (0..grid.columns()).map(|c| &row[Column(c)]).filter(|c| !c.flags.contains(Flags::WIDE_CHAR_SPACER)).map(|c| c.c).collect::<String>().trim_end().to_string()
+        })
+        .collect();
+    out.push_str(&lines.join("\r\n"));
+    let on = [
+        (TermMode::APP_CURSOR, 1),
+        (TermMode::MOUSE_REPORT_CLICK, 1000),
+        (TermMode::MOUSE_DRAG, 1002),
+        (TermMode::MOUSE_MOTION, 1003),
+        (TermMode::FOCUS_IN_OUT, 1004),
+        (TermMode::UTF8_MOUSE, 1005),
+        (TermMode::SGR_MOUSE, 1006),
+        (TermMode::BRACKETED_PASTE, 2004),
+    ];
+    for (flag, n) in on {
+        if mode.contains(flag) {
+            out.push_str(&format!("\x1b[?{n}h"));
+        }
+    }
+    if !mode.contains(TermMode::SHOW_CURSOR) {
+        out.push_str("\x1b[?25l");
+    }
+    if !mode.contains(TermMode::LINE_WRAP) {
+        out.push_str("\x1b[?7l");
+    }
+    if mode.contains(TermMode::APP_KEYPAD) {
+        out.push_str("\x1b=");
+    }
+    let at = grid.cursor.point;
+    out.push_str(&format!("\x1b[{};{}H", at.line.0 + 1, at.column.0 + 1));
+    out
 }
 
 /// The screen's text, up to its last non-blank line, at most the bottom 24 lines.

@@ -54,7 +54,13 @@ pub struct Store {
 
 impl Store {
     /// Loads `path` if it exists. Sessions that were running when the last daemon stopped are now ended.
+    #[cfg(test)]
     pub fn load(path: PathBuf) -> Store {
+        Self::load_keeping(path, &Default::default())
+    }
+
+    /// As `load`, but sessions in terminals of `adopted` (handed over by the last daemon) carry on.
+    pub fn load_keeping(path: PathBuf, adopted: &std::collections::HashSet<u32>) -> Store {
         let saved: Saved = match fs::read(&path) {
             Err(_) => Saved::default(),
             Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
@@ -69,6 +75,9 @@ impl Store {
         let next_folder = saved.next_folder.max(saved.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1);
         let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect(), next_folder, limits: saved.limits, limits_updated: saved.limits_updated };
         for s in &mut store.sessions {
+            if s.terminal.is_some_and(|t| adopted.contains(&t)) {
+                continue;
+            }
             if s.terminal.take().is_some() || s.state != SessionState::Ended {
                 s.state = SessionState::Ended;
                 s.detail = "Loom’s core restarted".into();
