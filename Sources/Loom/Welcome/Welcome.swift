@@ -121,32 +121,19 @@ struct WelcomeView: View {
     let daemon: Daemon
     @State private var welcome = Welcome.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         ZStack {
             WelcomeSky(progress: Double(Welcome.Step.allCases.firstIndex(of: welcome.step) ?? 0) / Double(Welcome.Step.allCases.count - 1))
-            // The pages are content, so they sit on a solid card (never glass), with the sky around it.
-            ZStack {
-                Surface.content
-                page
-                    .frame(width: 460)
-                    .id(welcome.step)
-                    .transition(slide)
-                VStack {
-                    Spacer()
-                    footer
-                }
+            // No card: the pages are written straight into the light, the whole window theirs.
+            page
+                .frame(width: 460)
+                .id(welcome.step)
+                .transition(slide)
+            VStack {
+                Spacer()
+                footer
             }
-            .clipShape(RoundedRectangle(cornerRadius: Radius.lgMax, style: .continuous))
-            .overlay {
-                if contrast == .increased {
-                    RoundedRectangle(cornerRadius: Radius.lgMax, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                }
-            }
-            .shadow(color: .black.opacity(0.25), radius: 30, y: 12)
-            .frame(maxWidth: 680, maxHeight: 640)
-            .padding(Space.s24 * 2)
         }
         .loomText(.body)
         .contentShape(Rectangle())  // nothing under it takes a click
@@ -195,8 +182,8 @@ struct WelcomeView: View {
 /// The welcome's sky: the opening's bloom settles into it. Abstract and in the icon's own colours: deep blue with
 /// the orange agent's warmth low in the middle at the first step, cooling to the pale warp blue by the last, as a
 /// dawn turns to day. It's the one place Loom shows its own colours (everywhere else, controls take the user's
-/// accent): a one-time welcome, not a tool. Hue moves; brightness stays in one range per appearance, so the card and
-/// its text read the same throughout. It drifts slowly, and holds still for Reduce Motion and snapshots.
+/// accent): a one-time welcome, not a tool. Hue moves; brightness stays in one range per appearance, so the text
+/// written on it reads the same throughout. It drifts slowly, and holds still for Reduce Motion and snapshots.
 private struct WelcomeSky: View {
     let progress: Double
     @Environment(\.colorScheme) private var scheme
