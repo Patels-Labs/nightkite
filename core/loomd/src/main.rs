@@ -239,7 +239,10 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                     let _ = out.send(reply(req, answer.unwrap_or_else(|message| DaemonMsg::Error { message }))).await;
                 }
                 KIND_INPUT if hello => {
-                    send(&daemon, frame.channel, Cmd::Input(frame.payload));
+                    let key = frame.payload.clone();
+                    if send(&daemon, frame.channel, Cmd::Input(frame.payload)) {
+                        interrupted_soon(&daemon, frame.channel, &key);
+                    }
                 }
                 _ => {}
             }
@@ -325,6 +328,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 }
             }
             if let Some((state, detail)) = hooks::state(&event) {
+                let detail = shown(daemon, &session, detail);
                 let changed = daemon.borrow_mut().store.update(&session, |s| {
                     // Only a running session moves; a late hook can't revive an ended one. While it waits on you, a
                     // parallel tool starting doesn't hide the question; finishing, stopping or a new prompt do.
@@ -587,6 +591,9 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         ClientMsg::ChatInterrupt { session } => {
             let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
             let p = running(daemon, &s).ok_or(format!("{} has ended", s.title))?;
+            if let Some(c) = daemon.borrow_mut().chats.get_mut(&session) {
+                c.stopping = true;
+            }
             let _ = p.send(chat::interrupt_line(&store::uuid()));
             Ok(DaemonMsg::Done)
         }
@@ -799,8 +806,43 @@ fn running(daemon: &Shared, s: &Session) -> Option<mpsc::UnboundedSender<String>
     daemon.borrow().procs.get(&s.terminal?).map(|p| p.input.clone())
 }
 
-/// Moves a session's state, if `process` is still the one running it.
+/// Claude sends no hook when you stop it in its terminal (Esc, or ⌃C), so a busy session would stay busy. After
+/// either key, look at the screen: Claude's "Interrupted" line means the turn is over.
+/// ponytail: reads Claude Code's wording; a change there leaves the state to the next hook, as before.
+fn interrupted_soon(daemon: &Shared, terminal: u32, key: &[u8]) {
+    if key != b"\x1b" && key != b"\x03" {
+        return;
+    }
+    let busy = move |d: &Daemon| {
+        d.store.sessions.iter().find(|s| s.terminal == Some(terminal) && !s.chat && s.agent == Agent::Claude
+            && matches!(s.state, SessionState::Working | SessionState::NeedsYou)).map(|s| s.id.clone())
+    };
+    if busy(&daemon.borrow()).is_none() {
+        return;
+    }
+    let daemon = daemon.clone();
+    tokio::task::spawn_local(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let (tx, mut rx) = mpsc::channel(1);
+        if !send(&daemon, terminal, Cmd::Peek(tx)) {
+            return;
+        }
+        let Some(frame) = rx.recv().await else { return };
+        let Ok(Some((frame, _))) = loom_proto::decode_frame(&frame) else { return };
+        let Ok(DaemonMsg::Peek { lines, .. }) = serde_json::from_slice(&frame.payload) else { return };
+        // Just above Claude's prompt box, not an old one further up.
+        let stopped = lines.iter().rev().take(8).any(|l| l.contains("Interrupted ·"));
+        let session = busy(&daemon.borrow()); // its own statement: the borrow ends before set_state's
+        if let (true, Some(session)) = (stopped, session) {
+            set_state(&daemon, &session, Some(terminal), SessionState::Idle, String::new());
+        }
+    });
+}
+
+/// Moves a session's state, if `process` is still the one running it. Paths in the detail are shown from the
+/// session's folder ("Wants to write src/app.js"), so a notification stays short.
 fn set_state(daemon: &Shared, session: &str, process: Option<u32>, state: SessionState, detail: String) {
+    let detail = shown(daemon, session, detail);
     let changed = daemon.borrow_mut().store.update(session, |s| {
         if s.terminal.is_some() && s.terminal == process {
             s.state = state;
@@ -810,6 +852,26 @@ fn set_state(daemon: &Shared, session: &str, process: Option<u32>, state: Sessio
     if let Some(session) = changed {
         broadcast(daemon, DaemonMsg::SessionChanged { session });
     }
+}
+
+/// A session's state detail with its paths shown from the session's folder.
+fn shown(daemon: &Shared, session: &str, detail: String) -> String {
+    let d = daemon.borrow();
+    match d.store.session(session).and_then(|s| d.store.folder(s.folder)) {
+        Some(f) => relative(&detail, &f.path),
+        None => detail,
+    }
+}
+
+/// `detail` with the folder's own path (as given, or with symlinks resolved: /tmp is /private/tmp) cut from its
+/// paths.
+fn relative(detail: &str, folder: &str) -> String {
+    let real = real(Path::new(folder)).to_string_lossy().into_owned();
+    let mut out = detail.to_string();
+    for f in [real.as_str(), folder] {
+        out = out.replace(&format!("{}/", f.trim_end_matches('/')), "");
+    }
+    out
 }
 
 /// Sends a chat's changes to its followers shortly, so a burst of deltas goes out as one message.
@@ -949,6 +1011,16 @@ fn title_from(prompt: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn details_name_paths_from_the_folder() {
+        assert_eq!(relative("Wants to write /p/site/css/a.css", "/p/site"), "Wants to write css/a.css");
+        assert_eq!(relative("Wants to write /p/site/a", "/p/site/"), "Wants to write a");
+        assert_eq!(relative("Wants to run ls /p/sitemap", "/p/site"), "Wants to run ls /p/sitemap");
+        let tmp = std::env::temp_dir(); // /var/folders/… is /private/var/folders/… once resolved
+        let shown = format!("Wants to write {}/x.txt", real(&tmp).display());
+        assert_eq!(relative(&shown, &tmp.to_string_lossy()), "Wants to write x.txt");
+    }
 
     #[test]
     fn prompts_travel_in_the_environment_and_name_the_session() {
