@@ -209,7 +209,7 @@ loom/
 │   │   └── Terminal/Terminal.metal                       # compiled to default.metallib at build time
 │   └── Shuttle/             # socket client, frames, generated Codable types (Package.swift of its own)
 ├── Resources/               # Loom.icon, LoomDev.icon, LoomPreview.icon (from design/icon/build.py), Loom.entitlements
-├── design/icon/             # icon source: build.py → the three .icon packages
+├── design/                  # local only (gitignored): design boards, icon source build.py → the three .icon packages
 ├── docs/                    # design-system link, research.md, architecture.md
 └── NOTICES.md               # Orca (MIT), Herdr (Apache-2.0), alacritty_terminal, tree-sitter grammars…
 ```

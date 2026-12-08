@@ -4,24 +4,31 @@ import ServiceManagement
 import Shuttle
 import SwiftUI
 
-/// Settings (⌘,): pages on the left, on glass; each page's groups of rows on the right.
+/// Settings (⌘,): LoomKit's settings window: pages on the left, on glass; each page's groups of rows on the right.
 struct SettingsView: View {
     @State private var daemon = Daemon.shared
     @State private var workspace = Workspace.shared
     @State private var page = Snapshot.settings.flatMap { Page(rawValue: String($0.split(separator: "/").first ?? "")) } ?? .general
     /// A page inside About (Acknowledgements, Made for Loom), or none.
     @State private var sub: Sub? = Snapshot.settings.flatMap { $0.split(separator: "/").dropFirst().first.flatMap { Sub(rawValue: String($0)) } }
-    @Namespace private var ns
 
-    enum Page: String, CaseIterable {
+    /// Opens it (⌘,), on a page if one was asked for (`Page/Sub`).
+    @MainActor static func show(_ page: String? = nil) {
+        if let page { Workspace.shared.settingsPage = page }
+        SettingsWindow.show(title: "Loom Settings") { SettingsView() }
+    }
+
+    enum Page: String, CaseIterable, SettingsPage {
         case general = "General", agents = "Agents", shortcuts = "Shortcuts", about = "About"
+
+        var title: String { rawValue }
 
         var symbol: String {
             switch self {
             case .general: "gearshape"
             case .agents: "terminal"
-            case .shortcuts: "keyboard"
-            case .about: "info"
+            case .shortcuts: "command"
+            case .about: "info.circle"
             }
         }
 
@@ -30,8 +37,8 @@ struct SettingsView: View {
             switch self {
             case .general: Color(nsColor: .systemGray)
             case .agents: Color(nsColor: .systemPurple)
-            case .shortcuts: Color(nsColor: .systemBlue)
-            case .about: Color(nsColor: .systemGray).opacity(0.85)
+            case .shortcuts: Color(nsColor: .systemPink)
+            case .about: Color(nsColor: .systemIndigo)
             }
         }
     }
@@ -39,35 +46,12 @@ struct SettingsView: View {
     enum Sub: String { case acknowledgements = "Acknowledgements", ours = "Made for Loom" }
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                ForEach(Page.allCases, id: \.self) { p in pageRow(p) }
-                Spacer(minLength: 0)
+        SettingsLayout(selection: Binding(get: { page }, set: { page = $0; sub = nil })) { p in
+            VStack(alignment: .leading, spacing: 18) {
+                header(p)
+                content(p)
             }
-            .padding(.top, 52)  // the traffic lights sit above
-            .padding(.horizontal, Space.s8)
-            .frame(width: 200)
-            .animation(Motion.follow.animation, value: page)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    header
-                    content
-                }
-                .padding(EdgeInsets(top: Space.s16, leading: Space.s20, bottom: Space.s20, trailing: Space.s20))
-                .id(sub?.rawValue ?? page.rawValue)
-                .transition(.opacity.combined(with: .offset(y: 8)))
-            }
-            .scrollIndicators(.never)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(Self.pageFill)
-            .animation(Motion.quick.animation, value: page)
-            .animation(Motion.quick.animation, value: sub)
         }
-        .loomText(.body)
-        .frame(width: 780, height: 580)
-        .background(WindowGlass())
-        .ignoresSafeArea()
         // Opened to a page from elsewhere (the core-restarted note's Details).
         .onChange(of: workspace.settingsPage, initial: true) {
             guard let want = workspace.settingsPage else { return }
@@ -78,118 +62,39 @@ struct SettingsView: View {
         }
     }
 
-    /// The page's own surface over the window's glass (light 246/246/248, dark 30/30/34, both at 45%).
-    private static let pageFill = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .vibrantDark]) != nil
-            ? NSColor(srgbRed: 30 / 255, green: 30 / 255, blue: 34 / 255, alpha: 0.45)
-            : NSColor(srgbRed: 246 / 255, green: 246 / 255, blue: 248 / 255, alpha: 0.45)
-    })
-
-    private func pageRow(_ p: Page) -> some View {
-        let on = page == p
-        return Button { select(p) } label: { HStack(spacing: Space.s8) {
-            Image(systemName: p.symbol)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
-                .background(p.tile, in: RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
-            Text(p.rawValue).fontWeight(on ? .semibold : .regular)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, Space.s8)
-        .frame(height: 34)
-        .background {
-            if on {
-                RoundedRectangle(cornerRadius: Radius.smMax, style: .continuous)
-                    .fill(Color.primary.opacity(0.1))
-                    .matchedGeometryEffect(id: "page", in: ns)
-            }
-        }
-        .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hoverFill(radius: Radius.smMax)
-        .accessibilityLabel(p.rawValue)
-        .accessibilityAddTraits(on ? [.isSelected] : [])
-    }
-
-    private func select(_ p: Page) {
-        page = p
-        sub = nil
-    }
-
-    private var header: some View {
-        HStack(spacing: Space.s4) {
-            if let sub {
-                Button { self.sub = nil } label: {
+    @ViewBuilder private func header(_ p: Page) -> some View {
+        if let sub, p == page {
+            SettingsTitle(sub.rawValue) {
+                Button { withAnimation(Motion.quick.animation) { self.sub = nil } } label: {
                     HStack(spacing: 2) {
                         Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
-                        Text(page.rawValue)
+                        Text(p.rawValue)
                     }
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("Back to \(page.rawValue)")
-                Text(sub.rawValue).font(.system(size: 15, weight: .semibold)).padding(.leading, Space.s4)
-            } else {
-                Text(page.rawValue).font(.system(size: 15, weight: .semibold))
+                .accessibilityLabel("Back to \(p.rawValue)")
+                .padding(.trailing, Space.s4)
             }
+        } else {
+            SettingsTitle(p.rawValue)
         }
-        .frame(height: Height.h24)
     }
 
-    @ViewBuilder private var content: some View {
-        switch (page, sub) {
+    @ViewBuilder private func content(_ p: Page) -> some View {
+        switch (p, p == page ? sub : nil) {
         case (.about, .acknowledgements?): AcknowledgementsPage()
         case (.about, .ours?): OursPage(daemon: daemon)
         case (.general, _): GeneralPage(daemon: daemon)
         case (.agents, _): AgentsPage()
         case (.shortcuts, _): ShortcutsPage()
-        case (.about, nil): AboutPage(daemon: daemon) { sub = $0 }
+        case (.about, nil): AboutPage(daemon: daemon) { s in withAnimation(Motion.quick.animation) { sub = s } }
         }
     }
 }
 
 // MARK: - Rows
-
-/// A titled group of rows on a faint fill, with an optional note under it.
-struct SettingsGroup<Content: View>: View {
-    let title: String
-    var foot: String = ""
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if !title.isEmpty { Text(title).loomText(.headline).padding(.horizontal, Space.s12) }
-            VStack(spacing: 0) { content }
-                .padding(.vertical, Space.s4)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-            if !foot.isEmpty { Text(foot).loomText(.footnote).lineSpacing(3).padding(.horizontal, Space.s12) }
-        }
-    }
-}
-
-/// One setting: what it is (and a line on it), then its control.
-struct SettingsRow<Control: View>: View {
-    let label: String
-    var detail: String = ""
-    @ViewBuilder let control: Control
-
-    var body: some View {
-        HStack(spacing: Space.s12) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(label)
-                if !detail.isEmpty { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            control
-        }
-        .padding(.horizontal, Space.s12)
-        .frame(minHeight: detail.isEmpty ? 34 : 42)
-        .accessibilityElement(children: .combine)
-    }
-}
 
 /// A value in the system mono, quiet: a path, a version.
 private func mono(_ s: String) -> some View {
@@ -246,6 +151,7 @@ private struct GeneralPage: View {
         // It can change in System Settings while this is open.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in login = SMAppService.mainApp.status }
         .onAppear { login = SMAppService.mainApp.status }
+        .onReceive(SettingsWindow.reopened) { _ in login = SMAppService.mainApp.status }  // changed in System Settings meanwhile
     }
 
     private func setLogin(_ on: Bool) {
@@ -356,6 +262,7 @@ struct AgentsPage: View {
             }
         }
         .task { if found.count < 2 { await detect() } }
+        .onReceive(SettingsWindow.reopened) { _ in Task { await detect() } }  // installed or moved meanwhile
     }
 
     private func detail(_ agent: Agent) -> String {
@@ -436,9 +343,11 @@ private struct ShortcutsPage: View {
             keys("Review changes", "⇧", "⌘", "R")
             keys("All agents in the folder", "⌘", "1")
             keys("Tabs", "⌘", "2–9")
-            keys("Send, or allow what an agent asks", "⌘", "↩")
+            keys("Send a message", "↩")
+            keys("Allow what an agent asks, or start one", "⌘", "↩")
         }
         SettingsGroup(title: "Window") {
+            keys("Close tab", "⌘", "W")
             keys("Open folder", "⌘", "O")
             keys("Settings", "⌘", ",")
         }
@@ -531,8 +440,7 @@ private struct AcknowledgementsPage: View {
             .frame(minHeight: compact ? 28 : 34)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .hoverFill(radius: Radius.sm)
+        .buttonStyle(HoverButtonStyle(radius: Radius.sm))
         .accessibilityLabel("\(name), \(detail)")
         .accessibilityHint("Opens its page in your browser")
     }

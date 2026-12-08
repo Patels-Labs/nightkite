@@ -65,6 +65,15 @@ impl Chat {
 
     /// Takes one line of Claude's output. Returns the session's new state, when it has one.
     pub fn apply(&mut self, v: &Value) -> Option<(SessionState, String)> {
+        let state = self.apply_line(v);
+        // While a question is still open (parallel tool calls: one answered, another waiting), it still needs you.
+        if self.asking() && state.as_ref().is_some_and(|(s, _)| *s == SessionState::Working) {
+            return None;
+        }
+        state
+    }
+
+    fn apply_line(&mut self, v: &Value) -> Option<(SessionState, String)> {
         let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         // ponytail: a sub-agent's own messages are skipped; its Task call shows as one tool.
         // (Never a permission request: a sub-agent's must still be answered.)

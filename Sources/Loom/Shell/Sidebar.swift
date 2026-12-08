@@ -62,6 +62,11 @@ struct Sidebar: View {
                             }
                             .accessibilityAddTraits(.isButton)
                             .accessibilityHint("Shows every agent in \(folder.name)")
+                            .contextMenu {
+                                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder.path)]) }
+                                Divider()
+                                Button("Remove Folder…") { remove(folder) }
+                            }
                         ForEach(sessions(in: folder)) { s in
                             SessionRow(session: s, selected: s.id == workspace.selected, ns: ns) {
                                 NSApp.keyWindow?.makeFirstResponder(nil)  // leave the search field: keys go to the terminal
@@ -122,17 +127,23 @@ struct Sidebar: View {
         daemon.sessions.filter { $0.folder == folder.id && !$0.archived }.sorted { $0.active > $1.active }
     }
 
+    /// Takes the folder out of Loom: its sessions end and go, its files stay where they are.
+    private func remove(_ folder: Folder) {
+        let n = daemon.sessions.count { $0.folder == folder.id }
+        let a = NSAlert()
+        a.messageText = "Remove “\(folder.name)” from Loom?"
+        a.informativeText = (n == 0 ? "" : "Its \(n == 1 ? "session ends and is" : "\(n) sessions end and are") deleted. ") + "The folder and its files stay on disk."
+        a.addButton(withTitle: "Remove")
+        a.addButton(withTitle: "Cancel")
+        a.buttons.first?.hasDestructiveAction = true
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        Task { await daemon.request(.removeFolder(id: folder.id)) }
+    }
+
     @ViewBuilder private func menu(for s: Session) -> some View {
         Button("Rename…") {
             newTitle = s.title
             renaming = s
-        }
-        if s.agent == .claude, s.state == .idle || s.state == .ended {
-            Button(s.chat ? "Open in Terminal" : "Open in Chat") {
-                Task {
-                    if case .sessionChanged = await daemon.request(.setView(session: s.id, chat: !s.chat)) { workspace.open(s.id) }
-                }
-            }
         }
         Divider()
         if s.state != .ended {

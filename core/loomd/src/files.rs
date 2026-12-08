@@ -38,14 +38,26 @@ pub fn gitignore(root: &Path) -> ignore::gitignore::Gitignore {
 }
 
 /// Blocking: walks the folder and asks git. Run it off the daemon's thread.
+/// Folders macOS guards with a privacy prompt. Opening one of them (or a folder in one) is fine: that's asked for.
+/// Walking into them from above (a home folder opened in Loom) isn't, and would ask on every build.
+fn guarded(root: &Path) -> Vec<std::path::PathBuf> {
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return vec![] };
+    ["Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public"]
+        .iter()
+        .map(|d| home.join(d))
+        .filter(|d| !root.starts_with(d))
+        .collect()
+}
+
 pub fn list(root: &Path) -> Listing {
     let (branch, mut status) = git_status(root);
+    let guarded = guarded(root);
     let mut files = Vec::new();
     let mut truncated = false;
     let mut bytes = 0;
     let walk = ignore::WalkBuilder::new(root)
         .hidden(false) // dotfiles show (.github, .env.example) …
-        .filter_entry(|e| e.file_name() != ".git") // … but not the repository itself
+        .filter_entry(move |e| e.file_name() != ".git" && !guarded.iter().any(|g| e.path() == g)) // … but not the repository itself, nor guarded folders
         .require_git(false)
         .sort_by_file_name(|a, b| a.cmp(b))
         .build();
@@ -135,7 +147,15 @@ fn git_status(root: &Path) -> (Option<String>, HashMap<String, String>) {
     let git = |args: &[&str]| {
         Command::new("git").arg("-C").arg(root).args(args).env("GIT_OPTIONAL_LOCKS", "0").output().ok().filter(|o| o.status.success()).map(|o| o.stdout)
     };
-    let Some(out) = git(&["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--no-renames", "--", "."]) else {
+    // Git would walk the guarded folders too (a home folder that's a repository): leave them out.
+    let excluded: Vec<String> = guarded(root)
+        .iter()
+        .filter_map(|g| g.strip_prefix(root).ok())
+        .map(|rel| format!(":(exclude,literal){}", rel.display()))
+        .collect();
+    let mut args = vec!["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--no-renames", "--", "."];
+    args.extend(excluded.iter().map(String::as_str));
+    let Some(out) = git(&args) else {
         return (None, HashMap::new());
     };
     // Status paths are relative to the repository; the folder may be inside it.

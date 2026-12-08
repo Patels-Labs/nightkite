@@ -106,8 +106,7 @@ private struct HitRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .hoverFill(radius: Radius.md)
+        .buttonStyle(HoverButtonStyle(radius: Radius.md))
         .accessibilityLabel("\(session.title), \(meta)\(hit.hit.isEmpty ? "" : ": \(hit.before)\(hit.hit)\(hit.after)")")
     }
 

@@ -170,12 +170,22 @@ impl Terminal {
             }
         }
 
-        // Dropping the Pty hangs up and reaps the child.
+        // What the program printed as it went (an error, a goodbye) still reaches the screen under the ended bar.
+        if dirty {
+            self.collect_damage(&mut subs);
+        }
+        self.flush(&mut subs);
         let exited = loom_proto::control(&DaemonMsg::Exited { id: self.id });
         for s in &subs {
             let _ = tokio::time::timeout(Duration::from_secs(1), s.out.send(exited.clone())).await;
         }
-        peek(&self.term)
+        let last = peek(&self.term);
+        // Dropping the Pty hangs up and waits for the child: on a thread of its own, so a child slow to go
+        // doesn't stall every other terminal and client.
+        drop(fd);  // registered on the pty's fd: deregister before that fd can close
+        let pty = self.pty;
+        tokio::task::spawn_blocking(move || drop(pty));
+        last
     }
 
     /// Damage is single-reader, so it is copied into every subscriber's pending set, then reset.

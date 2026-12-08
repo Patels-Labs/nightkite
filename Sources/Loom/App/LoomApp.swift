@@ -18,7 +18,7 @@ struct LoomApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandMenu("Agents") {
-                Button("Next Agent That Needs You") { Workspace.shared.nextNeedingYou(in: Daemon.shared.sessions) }
+                Button("Next Agent That Needs You") { Workspace.inMain { Workspace.shared.nextNeedingYou(in: Daemon.shared.sessions) } }
                     .keyboardShortcut("j")
                 Button("Command Palette…") { Workspace.inMain { Workspace.shared.paletteShown.toggle() } }
                     .keyboardShortcut("k")
@@ -36,22 +36,32 @@ struct LoomApp: App {
         .defaultSize(width: 1360, height: 820)
         .commands {
             CommandGroup(replacing: .appSettings) { SettingsCommand() }
+            // From the menu, so ⌘N works wherever the keyboard is (a terminal, a chat, the editor).
+            CommandGroup(replacing: .newItem) {
+                Button("New Agent…") {
+                    Workspace.inMain {
+                        // With no folder there's nowhere to start one: open a folder first.
+                        if Daemon.shared.folders.isEmpty { Workspace.shared.openFolder() } else { Workspace.shared.newAgentShown.toggle() }
+                    }
+                }
+                .keyboardShortcut("n")
+            }
+            // ⌘W closes the tab in front, not the window (closing the window quits).
+            CommandGroup(replacing: .saveItem) {
+                Button("Close Tab") {
+                    guard NSApp.keyWindow?.identifier?.rawValue.hasPrefix("main") == true else { NSApp.keyWindow?.performClose(nil); return }
+                    if let s = Workspace.shared.selected, s != Workspace.overview { Workspace.shared.close(s) }
+                }
+                .keyboardShortcut("w")
+            }
         }
-
-        Window("Settings", id: "settings") {
-            SettingsView()
-        }
-        .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
-        .restorationBehavior(.disabled)
     }
 }
 
 /// Loom ▸ Settings… (⌘,), opening Loom's own Settings window.
 private struct SettingsCommand: View {
-    @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Button("Settings…") { openWindow(id: "settings") }.keyboardShortcut(",")
+        Button("Settings…") { SettingsView.show() }.keyboardShortcut(",")
     }
 }
 
