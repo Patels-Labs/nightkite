@@ -2,15 +2,17 @@ import AppKit
 import LoomKit
 import SwiftUI
 
-/// Plain text in the code font, 20 pt lines, numbered in a gutter, never wrapped. Lines an agent changed are marked
+/// Code in the code font, 20 pt lines, numbered in a gutter, never wrapped, coloured by `loomd highlight` (as
+/// rendering attributes: the text, its undo and its saved state are untouched). Lines an agent changed are marked
 /// with a bar in the gutter. TextKit 2, so only what's on screen is laid out.
-/// ponytail: no highlighting yet (tree-sitter spans from loomd per the architecture); plain text until then.
 struct CodeEditor: NSViewRepresentable {
     @Binding var text: String
     /// 0-based lines the agent changed since you last looked.
     var marked: Set<Int>
     var editable = true
     var label = "Editor"
+    /// The file's extension, which picks the grammar.
+    var language = ""
     var cursor: (_ line: Int, _ column: Int) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -53,6 +55,7 @@ struct CodeEditor: NSViewRepresentable {
         scroll.rulersVisible = true
         gutter.marked = marked
         context.coordinator.gutter = gutter
+        context.coordinator.highlight(tv)
         tv.setAccessibilityLabel(label)
         // Take focus when the tab opens, not when a mode switch rebuilds it while you're typing elsewhere.
         DispatchQueue.main.async {
@@ -72,6 +75,7 @@ struct CodeEditor: NSViewRepresentable {
             tv.undoManager?.removeAllActions()  // its ranges were for the old text
             tv.setSelectedRange(NSRange(location: at, length: 0))
             context.coordinator.gutter?.reindex()
+            context.coordinator.highlight(tv)
         }
         tv.isEditable = editable
         if context.coordinator.gutter?.marked != marked {
@@ -82,15 +86,48 @@ struct CodeEditor: NSViewRepresentable {
 
     static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: CodeEditor
         weak var gutter: Gutter?
+        /// Bumped for every change, so only the reply for the text on screen is applied.
+        private var rev = 0
+        private var pending: DispatchWorkItem?
         init(_ parent: CodeEditor) { self.parent = parent }
 
         func textDidChange(_ note: Notification) {
             guard let tv = note.object as? NSTextView else { return }
             parent.text = tv.string
             gutter?.reindex()
+            highlight(tv, after: 0.15)
+        }
+
+        /// Colours the text once it has been still for `after` seconds.
+        func highlight(_ tv: NSTextView, after: TimeInterval = 0) {
+            rev += 1
+            pending?.cancel()
+            let rev = rev, language = parent.language
+            let work = DispatchWorkItem { [weak self, weak tv] in
+                guard let tv else { return }
+                Highlighter.shared.spans(ext: language, text: tv.string) { spans in
+                    guard let self, let spans, self.rev == rev else { return }
+                    Self.apply(spans, to: tv)
+                }
+            }
+            pending = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + after, execute: work)
+        }
+
+        private static func apply(_ spans: [Highlighter.Span], to tv: NSTextView) {
+            guard let tlm = tv.textLayoutManager, let tcm = tlm.textContentManager else { return }
+            let doc = tlm.documentRange, length = (tv.string as NSString).length
+            tlm.removeRenderingAttribute(.foregroundColor, for: doc)
+            for s in spans where NSMaxRange(s.range) <= length {
+                guard let kind = Syntax(rawValue: s.kind),
+                      let start = tcm.location(doc.location, offsetBy: s.range.location),
+                      let end = tcm.location(start, offsetBy: s.range.length),
+                      let range = NSTextRange(location: start, end: end) else { continue }
+                tlm.addRenderingAttribute(.foregroundColor, value: kind.color, for: range)
+            }
         }
 
         /// After the edit that moved it has been indexed (selection changes come first), and outside SwiftUI's update.
