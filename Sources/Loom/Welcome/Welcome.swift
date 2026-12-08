@@ -73,8 +73,9 @@ import SwiftUI
                 return shown.isEmpty ? nil : EditorProjects(id: s.id, bundleID: s.bundleID, folders: Array(shown))
             }
             looking = false
-            // Keys like the first editor projects were found in, unless you've already chosen.
-            if UserDefaults.standard.string(forKey: Keymap.key) == nil, let km = found.lazy.compactMap({ Keymap(editor: $0.id) }).first {
+            // Keys like the editor you came from, when there's just one kind, unless you've already chosen.
+            let kinds = Set(found.compactMap { Keymap(editor: $0.id) })
+            if UserDefaults.standard.string(forKey: Keymap.key) == nil, kinds.count == 1, let km = kinds.first {
                 UserDefaults.standard.set(km.rawValue, forKey: Keymap.key)
             }
             if picked.isEmpty {
