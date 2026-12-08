@@ -23,11 +23,12 @@ import SwiftUI
     private var shownYet = false
 
     static let seenKey = "introSeen"
-    /// The window comes in through the light over 300 ms; the dimmer lifts after it.
-    private static let revealStart = 3.2, revealLength = 0.3, end = 4.1
+    /// The window comes in under the cloth over 1.2 s, so its own edge is there before the light thins away; then
+    /// the dimmer lifts.
+    private static let revealStart = 2.5, revealLength = 1.2, end = 4.6
     private static let margin: CGFloat = 80
-    /// Tahoe's window corner, for the light's frame.
-    private static let corner: CGFloat = 26
+    /// The reach of a Tahoe window's continuous corner (measured; `Weave.metal` draws its curve).
+    private static let corner: CGFloat = 34
 
     @ObservationIgnored private weak var window: NSWindow?
     @ObservationIgnored private var carrier: NSWindow?
@@ -150,9 +151,9 @@ import SwiftUI
         time = t
         let shown = Self.smooth(Self.revealStart, Self.revealStart + Self.revealLength, t)
         window.alphaValue = shown
-        light = 1 - shown
-        if shown > 0, !shownYet { shownYet = true }
-        dimmer?.alphaValue = 0.72 * Self.smooth(0, 1, t) * (1 - Self.smooth(Self.revealStart + 0.1, Self.end, t))
+        light = 1 - Self.smooth(Self.revealStart + 0.9, Self.end - 0.1, t)
+        if shown > 0.3, !shownYet { shownYet = true }  // far enough in for the welcome to be seen
+        dimmer?.alphaValue = 0.72 * Self.smooth(0, 1, t) * (1 - Self.smooth(Self.revealStart + 1.0, Self.end, t))
         if t >= Self.end { finish() }
     }
 
