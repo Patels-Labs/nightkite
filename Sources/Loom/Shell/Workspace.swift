@@ -34,6 +34,8 @@ final class Workspace {
     }
     /// The folder the overview shows: that of the last session in front.
     var folder: UInt32? { didSet { if folder != oldValue { save() } } }
+    /// A Settings page to show when its window opens (`Page/Sub`, as `--snapshot-settings` spells it).
+    var settingsPage: String?
     /// Review's notes on changed lines, not yet sent to the agent that changed them.
     var notes: [ReviewNote] = []
     /// What you've typed to each chat and not sent yet, so it survives switching sessions and views.

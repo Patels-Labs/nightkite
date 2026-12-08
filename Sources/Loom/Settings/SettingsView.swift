@@ -7,6 +7,7 @@ import SwiftUI
 /// Settings (⌘,): pages on the left, on glass; each page's groups of rows on the right.
 struct SettingsView: View {
     @State private var daemon = Daemon.shared
+    @State private var workspace = Workspace.shared
     @State private var page = Snapshot.settings.flatMap { Page(rawValue: String($0.split(separator: "/").first ?? "")) } ?? .general
     /// A page inside About (Acknowledgements, Made for Loom), or none.
     @State private var sub: Sub? = Snapshot.settings.flatMap { $0.split(separator: "/").dropFirst().first.flatMap { Sub(rawValue: String($0)) } }
@@ -67,6 +68,14 @@ struct SettingsView: View {
         .frame(width: 780, height: 580)
         .background(WindowGlass())
         .ignoresSafeArea()
+        // Opened to a page from elsewhere (the core-restarted note's Details).
+        .onChange(of: workspace.settingsPage, initial: true) {
+            guard let want = workspace.settingsPage else { return }
+            let parts = want.split(separator: "/").map(String.init)
+            if let p = parts.first.flatMap(Page.init) { page = p }
+            sub = parts.dropFirst().first.flatMap(Sub.init)
+            workspace.settingsPage = nil
+        }
     }
 
     /// The page's own surface over the window's glass (light 246/246/248, dark 30/30/34, both at 45%).
@@ -322,7 +331,7 @@ private struct IconPicker: View {
 
 // MARK: - Agents
 
-private struct AgentsPage: View {
+struct AgentsPage: View {
     struct Found: Equatable, Sendable { let path: String; let version: String }
     /// What was found, kept while the app runs: looking means starting a login shell per agent.
     @MainActor private static var cache: [Agent: Found?] = [:]
@@ -331,8 +340,18 @@ private struct AgentsPage: View {
     var body: some View {
         SettingsGroup(title: "Installed", foot: "Loom finds agents on your PATH, as the shell it starts them in sees it. Each agent signs in and manages its own branches.") {
             ForEach([Agent.claude, .codex], id: \.self) { agent in
-                SettingsRow(label: agent.name, detail: detail(agent)) {
-                    if case let found?? = found[agent] { mono(found.version) }
+                if let chosen = Daemon.shared.agentPaths[agent] {
+                    SettingsRow(label: agent.name, detail: (chosen as NSString).abbreviatingWithTildeInPath + ", chosen") {
+                        Button("Use PATH") { Task { await Daemon.shared.request(.setAgentPath(agent: agent, path: nil)) } }
+                            .buttonStyle(QuietCapsuleButtonStyle.small)
+                    }
+                } else {
+                    SettingsRow(label: agent.name, detail: detail(agent)) {
+                        if case let found?? = found[agent] { mono(found.version) } else if case .some(nil) = found[agent] {
+                            Button("Choose…") { Task { _ = await Recovery.choose(agent) } }
+                                .buttonStyle(QuietCapsuleButtonStyle.small)
+                        }
+                    }
                 }
             }
         }
@@ -376,7 +395,7 @@ private struct AgentsPage: View {
 
     /// Runs `script` and gives its output; a shell that takes over 5 s (a profile waiting on something) is killed.
     /// Output goes to a file, not a pipe: something a profile starts in the background would hold a pipe open.
-    nonisolated private static func shell(_ script: String) async -> String {
+    nonisolated static func shell(_ script: String) async -> String {
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
                 let file = FileManager.default.temporaryDirectory.appending(path: "loom-agent-\(UUID().uuidString)")

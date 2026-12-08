@@ -346,54 +346,10 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let path = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)).ok_or(format!("no folder {folder}"))?;
             let mut d = daemon.borrow_mut();
             if !d.watches.contains_key(&folder) {
-                static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                d.watches.insert(folder, Watch { _watcher: None, generation, conns: HashMap::new() });
-                let tx = d.changed.clone();
-                let daemon = daemon.clone();
-                // Off the event loop: opening the folder can wait on a macOS privacy prompt, and that must not stop
-                // every other client.
-                tokio::task::spawn_local(async move {
-                    let made = tokio::task::spawn_blocking(move || {
-                        let ignored = files::gitignore(&path);
-                        let root = path.clone();
-                        let mut w = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
-                            if e.is_ok_and(|e| files::matters(&root, &ignored, &e.paths)) {
-                                let _ = tx.send(folder);
-                            }
-                        })?;
-                        notify::Watcher::watch(&mut w, &path, notify::RecursiveMode::Recursive).map(|_| w)
-                    })
-                    .await;
-                    let mut d = daemon.borrow_mut();
-                    // Still wanted (nobody unwatched, or rewatched, while it started)?
-                    if d.watches.get(&folder).is_none_or(|w| w.generation != generation) {
-                        return;
-                    }
-                    match made {
-                        Ok(Ok(w)) => {
-                            d.watches.get_mut(&folder).unwrap()._watcher = Some(w);
-                            // List again: what was there while it started (perhaps behind a privacy prompt) is stale.
-                            let _ = d.changed.send(folder);
-                        }
-                        failed => {
-                            // Drop the entry, so the next WatchFiles tries again, and tell whoever was waiting.
-                            let why = match failed {
-                                Ok(Err(e)) => e.to_string(),
-                                _ => "the watcher stopped".into(),
-                            };
-                            let msg = format!("Can’t follow changes in {}: {why}", d.store.folder(folder).map(|f| f.path.as_str()).unwrap_or("the folder"));
-                            let conns: Vec<Out> = d.watches.remove(&folder).map(|w| w.conns.into_values().collect()).unwrap_or_default();
-                            drop(d);
-                            for out in conns {
-                                let frame = reply(None, DaemonMsg::Error { message: msg.clone() });
-                                tokio::task::spawn_local(async move {
-                                    let _ = out.send(frame).await;
-                                });
-                            }
-                        }
-                    }
-                });
+                d.watches.insert(folder, Watch { _watcher: None, generation: 0, conns: HashMap::new() });
+                drop(d);
+                arm(daemon, folder, path);
+                d = daemon.borrow_mut();
             }
             d.watches.get_mut(&folder).unwrap().conns.insert(conn, out.clone());
             drop(d);
@@ -431,7 +387,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         ClientMsg::Subscribe => {
             let mut d = daemon.borrow_mut();
             d.subscribers.insert(conn, out.clone());
-            let (prefs, out) = (reply(None, DaemonMsg::Prefs { archive_after: d.store.archive_after }), out.clone());
+            let (prefs, out) = (reply(None, d.store.prefs()), out.clone());
             tokio::task::spawn_local(async move {
                 let _ = out.send(prefs).await;
             });
@@ -443,9 +399,33 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 d.store.archive_after = days;
                 d.store.save();
             }
-            broadcast(daemon, DaemonMsg::Prefs { archive_after: days });
+            let prefs = daemon.borrow().store.prefs();
+            broadcast(daemon, prefs);
             archive_now(daemon);
             Ok(DaemonMsg::Done)
+        }
+        ClientMsg::SetAgentPath { agent, path } => {
+            let prefs = {
+                let mut d = daemon.borrow_mut();
+                match path.filter(|p| !p.is_empty()) {
+                    Some(p) => d.store.agent_paths.insert(agent, p),
+                    None => d.store.agent_paths.remove(&agent),
+                };
+                d.store.save();
+                d.store.prefs()
+            };
+            broadcast(daemon, prefs);
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::MoveFolder { id, path } => {
+            let folder = daemon.borrow_mut().store.move_folder(id, &path).map_err(|e| format!("{path}: {e}"))?;
+            broadcast(daemon, DaemonMsg::FolderChanged { folder: folder.clone() });
+            // Whoever watches it now follows the new place.
+            if daemon.borrow().watches.contains_key(&id) {
+                arm(daemon, id, PathBuf::from(&folder.path));
+                let _ = daemon.borrow().changed.send(id);
+            }
+            Ok(DaemonMsg::FolderChanged { folder })
         }
         ClientMsg::AddFolder { path } => {
             let folder = daemon.borrow_mut().store.add_folder(&path).map_err(|e| format!("{path}: {e}"))?;
@@ -657,24 +637,25 @@ fn start_terminal(
     daemon.borrow_mut().terms.insert(id, tx);
     let d = daemon.clone();
     tokio::task::spawn_local(async move {
-        term.run(rx).await;
+        let last = term.run(rx).await;
         d.borrow_mut().terms.remove(&id);
         if let Some(s) = session {
-            ended(&d, &s, id);
+            ended(&d, &s, id, not_found(&last));
         }
     });
     Ok(id)
 }
 
 /// A session's process (`id`) has gone: the session has ended, unless it was switching views.
-fn ended(daemon: &Shared, session: &str, id: u32) {
+/// `missing`: the shell couldn't find the agent's program.
+fn ended(daemon: &Shared, session: &str, id: u32, missing: bool) {
     let mut current = false;
     let changed = daemon.borrow_mut().store.update(session, |s| {
         if s.terminal == Some(id) {
             current = true;
             s.terminal = None;
             s.state = SessionState::Ended;
-            s.detail = "Ended".into();
+            s.detail = if missing && s.agent != Agent::Shell { NOT_FOUND.into() } else { "Ended".into() };
         }
     });
     if let Some(session) = changed {
@@ -686,6 +667,15 @@ fn ended(daemon: &Shared, session: &str, id: u32) {
             eprintln!("loomd: switching {session}: {e}");
         }
     }
+}
+
+/// A session's detail when its agent's program wasn't found; the app offers to choose it.
+const NOT_FOUND: &str = "Couldn’t find it";
+
+/// Whether a dead process's last words are a shell failing to find the program: zsh, bash, fish, or a chosen path
+/// that isn't there any more.
+fn not_found(last: &[String]) -> bool {
+    last.iter().rev().take(4).any(|l| l.contains("command not found") || l.contains("Unknown command") || l.contains("no such file or directory"))
 }
 
 /// Starts a chat session's agent with pipes, and the tasks that feed it and read it.
@@ -775,7 +765,8 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
             }
         }
         flush_soon(&d, &session);
-        ended(&d, &session, id);
+        let missing = not_found(&[tail.borrow().clone()]);
+        ended(&d, &session, id, missing);
     });
     Ok(id)
 }
@@ -842,6 +833,11 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
     // Resuming a conversation Claude never saved fails; start it under its id instead.
     let resume = resume && (session.agent != Agent::Claude || chat::has_transcript(&cwd, &session.id));
     let mut env = vec![("LOOM_SESSION".into(), session.id.clone()), ("LOOM_SOCKET".into(), socket)];
+    for (agent, var) in [(Agent::Claude, "LOOM_CLAUDE"), (Agent::Codex, "LOOM_CODEX")] {
+        if let Some(p) = daemon.borrow().store.agent_paths.get(&agent) {
+            env.push((var.into(), p.clone()));
+        }
+    }
     let started = if chat {
         // Chat reports through its own output, and takes the prompt as its first message.
         let args = vec!["-l".into(), "-i".into(), "-c".into(), chat::command(&session.id, resume)];
@@ -912,8 +908,8 @@ fn agent_command(s: &Session, resume: bool, prompt: Option<&str>) -> Option<Stri
         (Agent::Shell, _) => None,
         (Agent::Claude, false) => Some(format!("exec \"${{LOOM_CLAUDE:-claude}}\" --settings \"$LOOM_SETTINGS\" --session-id {}{prompt}", s.id)),
         (Agent::Claude, true) => Some(format!("exec \"${{LOOM_CLAUDE:-claude}}\" --settings \"$LOOM_SETTINGS\" --resume {}", s.id)),
-        (Agent::Codex, false) => Some(format!("exec codex{prompt}")),
-        (Agent::Codex, true) => Some("exec codex resume --last".into()),
+        (Agent::Codex, false) => Some(format!("exec \"${{LOOM_CODEX:-codex}}\"{prompt}")),
+        (Agent::Codex, true) => Some("exec \"${LOOM_CODEX:-codex}\" resume --last".into()),
     }
 }
 
@@ -939,6 +935,9 @@ mod tests {
         assert_eq!(title_from("  Fix the login bug\nmore detail"), "Fix the login bug");
         let long = "Add a dark mode toggle to the Settings page using the existing theme tokens please";
         assert_eq!(title_from(long), "Add a dark mode toggle to the Settings page using the…");
+        assert!(not_found(&["zsh: command not found: codex".into()]));
+        assert!(not_found(&["bash: codex: command not found".into(), "".into()]));
+        assert!(!not_found(&["Bye".into()]));
     }
 }
 
@@ -973,7 +972,7 @@ fn broadcast(daemon: &Shared, msg: DaemonMsg) {
             tokio::task::spawn_local(async move {
                 let (state, prefs) = {
                     let d = d.borrow();
-                    (DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }, DaemonMsg::Prefs { archive_after: d.store.archive_after })
+                    (DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }, d.store.prefs())
                 };
                 // The whole picture, in place of whatever was dropped (a Prefs among it).
                 // ponytail: a broadcast that try_sends while this waits can arrive first and be rolled back by this
@@ -1008,6 +1007,61 @@ async fn archive_quiet(daemon: Shared) {
         archive_now(&daemon);
         tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
     }
+}
+
+/// Starts (or restarts, after the folder moved) the watcher of a watched folder, off the event loop.
+fn arm(daemon: &Shared, folder: u32, path: PathBuf) {
+    static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut d = daemon.borrow_mut();
+    let Some(w) = d.watches.get_mut(&folder) else { return };
+    w.generation = generation;
+    w._watcher = None;
+    let tx = d.changed.clone();
+    let daemon = daemon.clone();
+    // Off the event loop: opening the folder can wait on a macOS privacy prompt, and that must not stop
+    // every other client.
+    tokio::task::spawn_local(async move {
+        let made = tokio::task::spawn_blocking(move || {
+            let ignored = files::gitignore(&path);
+            let root = path.clone();
+            let mut w = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
+                if e.is_ok_and(|e| files::matters(&root, &ignored, &e.paths)) {
+                    let _ = tx.send(folder);
+                }
+            })?;
+            notify::Watcher::watch(&mut w, &path, notify::RecursiveMode::Recursive).map(|_| w)
+        })
+        .await;
+        let mut d = daemon.borrow_mut();
+        // Still wanted (nobody unwatched, or rewatched, while it started)?
+        if d.watches.get(&folder).is_none_or(|w| w.generation != generation) {
+            return;
+        }
+        match made {
+            Ok(Ok(w)) => {
+                d.watches.get_mut(&folder).unwrap()._watcher = Some(w);
+                // List again: what was there while it started (perhaps behind a privacy prompt) is stale.
+                let _ = d.changed.send(folder);
+            }
+            failed => {
+                // Drop the entry, so the next WatchFiles tries again, and tell whoever was waiting.
+                let why = match failed {
+                    Ok(Err(e)) => e.to_string(),
+                    _ => "the watcher stopped".into(),
+                };
+                let msg = format!("Can’t follow changes in {}: {why}", d.store.folder(folder).map(|f| f.path.as_str()).unwrap_or("the folder"));
+                let conns: Vec<Out> = d.watches.remove(&folder).map(|w| w.conns.into_values().collect()).unwrap_or_default();
+                drop(d);
+                for out in conns {
+                    let frame = reply(None, DaemonMsg::Error { message: msg.clone() });
+                    tokio::task::spawn_local(async move {
+                        let _ = out.send(frame).await;
+                    });
+                }
+            }
+        }
+    });
 }
 
 /// An agent in `session` edited `path` (absolute): remember it, and relist its folder so Review shows who.

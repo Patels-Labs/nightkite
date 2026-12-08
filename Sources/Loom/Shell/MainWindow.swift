@@ -58,6 +58,7 @@ struct MainWindow: View {
         } else if let s = front, s.chat {
             ChatPane(session: s, daemon: daemon, folder: daemon.folders.first { $0.id == s.folder })
                 .id(s.id)
+            if s.state == .ended, s.detail == Daemon.notFound { EndedBar(session: s, daemon: daemon) }
         } else if let s = front {
             TerminalPane(session: s.id, terminal: s.terminal, connection: daemon.connection)
                 .id(s.id)
@@ -210,6 +211,11 @@ private struct Breadcrumb: View {
                 Spacer(minLength: Space.s8)
                 if s.agent == .claude { viewSwitch(s) }
             }
+            if daemon.restarted != nil {
+                // The overview and a session's crumbs end in a spacer already.
+                if workspace.selected != Workspace.overview, !daemon.sessions.contains(where: { $0.id == workspace.selected }) { Spacer(minLength: Space.s8) }
+                RestartNote(daemon: daemon)
+            }
         }
         .loomText(.body)
         .lineLimit(1)
@@ -218,26 +224,73 @@ private struct Breadcrumb: View {
     }
 }
 
+/// Loom's core (loomd) restarted while the app ran: say so, and what it did to the agents, for a minute.
+private struct RestartNote: View {
+    let daemon: Daemon
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        // Sessions don't survive a restart yet (no per-agent holders): it ends them, and they're resumable.
+        let stopped = daemon.sessions.count { $0.detail == "Loom’s core restarted" && !$0.archived }
+        HStack(spacing: Space.s8) {
+            Image(systemName: "arrow.clockwise").foregroundStyle(.secondary)
+            Text("Loom’s core restarted.")
+            Text(stopped == 0 ? "Running agents weren’t interrupted." : stopped == 1 ? "1 agent stopped; resume it from its tab." : "\(stopped) agents stopped; resume them from their tabs.")
+                .foregroundStyle(.secondary)
+            Button("Details") {
+                Workspace.shared.settingsPage = "About/Made for Loom"
+                openWindow(id: "settings")
+                daemon.restarted = nil
+            }
+            .buttonStyle(QuietCapsuleButtonStyle.small)
+        }
+        .font(.system(size: 12))
+        .transition(.opacity)
+        .task(id: daemon.restarted) {
+            guard (try? await Task.sleep(for: .seconds(60))) != nil else { return }
+            daemon.restarted = nil
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
 /// A session whose process is gone: say so, and offer to start it again (an agent picks up its conversation).
 private struct EndedBar: View {
     let session: Session
     let daemon: Daemon
+    /// The login shell's PATH, once known, for saying where Loom looked.
+    @State private var path: [String] = []
+
+    private var missing: Bool { session.detail == Daemon.notFound && session.agent != .shell }
 
     var body: some View {
         VStack {
             Spacer()
             HStack(spacing: Space.s8) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("\(session.agent.name) ended").fontWeight(.semibold)
-                    if !session.detail.isEmpty, session.detail != "Ended" { Text(session.detail).loomText(.footnote) }
+                    if missing, let chosen = daemon.agentPaths[session.agent] {
+                        Text("\(session.agent.name) isn’t at \((chosen as NSString).abbreviatingWithTildeInPath)").fontWeight(.semibold)
+                        Text("It may have moved, or been uninstalled.").loomText(.footnote)
+                    } else if missing {
+                        Text("\(session.agent.name) isn’t on your PATH").fontWeight(.semibold)
+                        Text(path.isEmpty ? "Looked where your login shell looks" : "Looked in " + looked).loomText(.footnote).lineLimit(1).truncationMode(.tail)
+                    } else {
+                        Text("\(session.agent.name) ended").fontWeight(.semibold)
+                        if !session.detail.isEmpty, session.detail != "Ended" { Text(session.detail).loomText(.footnote) }
+                    }
                 }
                 Spacer(minLength: 0)
-                Button(session.agent == .shell ? "Start Again" : "Resume") {
-                    Task { await daemon.request(.resumeSession(id: session.id, cols: 100, rows: 30)) }
+                if missing {
+                    Button("Choose \(session.agent.name)…") {
+                        Task { if await Recovery.choose(session.agent) { resume() } }
+                    }
+                    .buttonStyle(QuietCapsuleButtonStyle())
                 }
-                .buttonStyle(ProminentButtonStyle())
-                .keyboardShortcut(.defaultAction)
+                Button(missing ? "Try Again" : session.agent == .shell ? "Start Again" : "Resume", action: resume)
+                    .buttonStyle(ProminentButtonStyle())
+                    .keyboardShortcut(.defaultAction)
             }
+            .task(id: missing) { if missing { path = await Recovery.loginPath() } }
             .loomText(.body)
             .padding(EdgeInsets(top: Space.s8, leading: Space.s16, bottom: Space.s8, trailing: Space.s8))
             .frame(minHeight: Height.h44)
@@ -246,6 +299,17 @@ private struct EndedBar: View {
             .padding(Space.s16)
             .transition(.scale(scale: Scale.appear).combined(with: .opacity))
         }
+    }
+
+    private func resume() {
+        Task { await daemon.request(.resumeSession(id: session.id, cols: 100, rows: 30)) }
+    }
+
+    /// The likeliest places first: where Homebrew and installers put agents.
+    private var looked: String {
+        let likely = path.filter { $0.hasPrefix("/opt/homebrew") || $0.hasPrefix("~/.local") || $0.hasPrefix("/usr/local") }
+        let shown = (likely.isEmpty ? path : likely).prefix(3)
+        return ListFormatter.localizedString(byJoining: Array(shown)) + (path.count > shown.count ? " and \(path.count - shown.count) more" : "")
     }
 }
 
@@ -260,6 +324,43 @@ private struct EmptyState: View {
                 .multilineTextAlignment(.center)
                 .frame(width: 380)
             Button("Open Folder…") { Workspace.shared.openFolder() }.buttonStyle(ProminentButtonStyle())
+            let recent = RecentFolders.all.filter { FileManager.default.fileExists(atPath: $0.path) }.prefix(5)
+            if !recent.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Recent").loomText(.headline).padding(.horizontal, Space.s12)
+                    VStack(spacing: 0) {
+                        ForEach(Array(recent), id: \.path) { r in
+                            Button {
+                                Task {
+                                    if case let .folderChanged(f) = await Daemon.shared.request(.addFolder(path: r.path)) { Workspace.shared.folder = f.id }
+                                }
+                            } label: {
+                                HStack(spacing: Space.s8) {
+                                    Image(systemName: "folder").foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        Text(r.name)
+                                        Text((r.path as NSString).abbreviatingWithTildeInPath).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                                    }
+                                    .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                    Text(r.date.loomDay).font(.system(size: 11)).foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, Space.s12)
+                                .frame(height: 42)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .hoverFill(radius: Radius.md)
+                            .accessibilityLabel("Open \(r.name), \(r.path)")
+                        }
+                    }
+                    .padding(.vertical, Space.s4)
+                    .background(Surface.tile, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                }
+                .loomText(.body)
+                .frame(width: 380)
+                .padding(.top, Space.s12)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
