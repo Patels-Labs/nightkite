@@ -114,15 +114,6 @@ enum Importers {
         return unique(sorted.map { $0.element.path.replacingOccurrences(of: "$USER_HOME$", with: home) }.filter { $0.hasPrefix("/") })
     }
 
-    /// Folders macOS asks about before an app reads them (Desktop, Documents, Downloads, iCloud Drive, other cloud
-    /// drives) or that may be slow or gone (other volumes): never picked for you.
-    static func asks(_ path: String) -> Bool {
-        let home = Daemon.home.path
-        return path.hasPrefix("/Volumes/")
-            || ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"]
-                .contains { path == "\(home)/\($0)" || path.hasPrefix("\(home)/\($0)/") }
-    }
-
     private static func unique(_ paths: [String]) -> [String] {
         var seen = Set<String>()
         return paths.map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }

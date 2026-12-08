@@ -12,17 +12,6 @@ enum Keymap: String, CaseIterable, Identifiable {
 
     static var current: Keymap { UserDefaults.standard.string(forKey: key).flatMap { Keymap(rawValue: $0) } ?? .loom }
 
-    /// An editor the welcome found projects from, as a preset.
-    init?(editor: String) {
-        switch editor {
-        case "VS Code", "VS Code Insiders", "Cursor", "Windsurf", "VSCodium": self = .vscode
-        case "Zed": self = .zed
-        case "IntelliJ IDEA", "IntelliJ IDEA CE", "PyCharm", "WebStorm", "GoLand", "CLion", "Rider", "RustRover", "PhpStorm", "RubyMine", "DataGrip":
-            self = .jetbrains
-        default: return nil
-        }
-    }
-
     /// The icon to show for it: that editor's own, when it's installed.
     var bundleID: String? {
         switch self {
