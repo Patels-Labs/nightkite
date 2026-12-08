@@ -4,6 +4,7 @@
 mod chat;
 mod files;
 mod hooks;
+mod limits;
 mod search;
 mod selftest;
 mod store;
@@ -96,6 +97,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).is_some_and(|a| a == "hook") {
         return hooks::run();
+    }
+    if args.get(1).is_some_and(|a| a == "statusline") {
+        return limits::statusline();
     }
     // Started from inside a Claude Code session (a terminal in one, say), we'd hand its markers to every agent,
     // and Claude would think it's a child session: no transcript, so no resume.
@@ -396,9 +400,10 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         ClientMsg::Subscribe => {
             let mut d = daemon.borrow_mut();
             d.subscribers.insert(conn, out.clone());
-            let (prefs, out) = (reply(None, d.store.prefs()), out.clone());
+            let (prefs, limits, out) = (reply(None, d.store.prefs()), reply(None, d.store.limits()), out.clone());
             tokio::task::spawn_local(async move {
                 let _ = out.send(prefs).await;
+                let _ = out.send(limits).await;
             });
             Ok(DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() })
         }
@@ -604,6 +609,10 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let _ = p.send(chat::interrupt_line(&store::uuid()));
             Ok(DaemonMsg::Done)
         }
+        ClientMsg::Limits { limits } => {
+            new_limits(daemon, limits);
+            Ok(DaemonMsg::Done)
+        }
         ClientMsg::SetView { session, chat } => {
             let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
             if s.chat == chat {
@@ -778,6 +787,10 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
                     Ok(0) | Err(_) => break,
                     // Lines that aren't JSON (a shell's greeting) are skipped.
                     Ok(_) => if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&line) {
+                        if let Some(l) = limits::from_stream(&v) {
+                            new_limits(&d, l);
+                            continue;
+                        }
                         for path in chat::edits(&v) {
                             edited(&d, &session, &path);
                         }
@@ -902,6 +915,18 @@ fn relative(detail: &str, folder: &str) -> String {
     out
 }
 
+/// Rate limits an agent just reported: kept, and sent to every subscriber when what they show changed.
+fn new_limits(daemon: &Shared, limits: Vec<loom_proto::Limit>) {
+    let msg = {
+        let mut d = daemon.borrow_mut();
+        if !d.store.set_limits(limits) {
+            return;
+        }
+        d.store.limits()
+    };
+    broadcast(daemon, msg);
+}
+
 /// Sends a chat's changes to its followers shortly, so a burst of deltas goes out as one message.
 fn flush_soon(daemon: &Shared, session: &str) {
     let mut d = daemon.borrow_mut();
@@ -965,7 +990,12 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         }
         if session.agent == Agent::Claude {
             let loomd = std::env::current_exe().map_err(|e| format!("can't find loomd: {e}"))?;
-            env.push(("LOOM_SETTINGS".into(), hooks::settings(&loomd)));
+            // Loom's statusline reads the rate limits, then shows yours.
+            let yours = limits::user_statusline(Path::new(&cwd));
+            env.push(("LOOM_SETTINGS".into(), hooks::settings(&loomd, yours.as_ref())));
+            if let Some(cmd) = yours.as_ref().and_then(|v| v["command"].as_str()) {
+                env.push(("LOOM_STATUSLINE".into(), cmd.to_string()));
+            }
         }
         start_terminal(daemon, program, args, Some(cwd), cols, rows, env, Some(session.id.clone()))
     };
@@ -1097,15 +1127,16 @@ fn broadcast(daemon: &Shared, msg: DaemonMsg) {
         if out.try_send(frame.clone()).is_err() {
             let d = daemon.clone();
             tokio::task::spawn_local(async move {
-                let (state, prefs) = {
+                let (state, prefs, limits) = {
                     let d = d.borrow();
-                    (DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }, d.store.prefs())
+                    (DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }, d.store.prefs(), d.store.limits())
                 };
                 // The whole picture, in place of whatever was dropped (a Prefs among it).
                 // ponytail: a broadcast that try_sends while this waits can arrive first and be rolled back by this
                 // older snapshot; queue the snapshot in order (or drop and resubscribe) if that ever shows.
                 let _ = out.send(reply(None, state)).await;
                 let _ = out.send(reply(None, prefs)).await;
+                let _ = out.send(reply(None, limits)).await;
             });
         }
     }

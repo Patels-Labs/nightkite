@@ -16,12 +16,17 @@ const EVENTS: [&str; 9] = [
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied", "Notification", "PermissionRequest", "Stop",
 ];
 
-/// Settings JSON for one Claude session: every event runs `<loomd> hook`.
-pub fn settings(loomd: &Path) -> String {
+/// Settings JSON for one Claude session: every event runs `<loomd> hook`, and `<loomd> statusline` is the statusline,
+/// keeping your statusline's other settings (its padding).
+pub fn settings(loomd: &Path, yours: Option<&Value>) -> String {
     let command = format!("'{}' hook", loomd.to_string_lossy().replace('\'', "'\\''"));
     let hook = json!([{ "matcher": "*", "hooks": [{ "type": "command", "command": command, "timeout": 5 }] }]);
     let hooks: serde_json::Map<String, Value> = EVENTS.iter().map(|e| (e.to_string(), hook.clone())).collect();
-    json!({ "hooks": hooks }).to_string()
+    let statusline = format!("'{}' statusline", loomd.to_string_lossy().replace('\'', "'\\''"));
+    let mut line = yours.filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+    line["type"] = json!("command");
+    line["command"] = json!(statusline);
+    json!({ "hooks": hooks, "statusLine": line }).to_string()
 }
 
 /// `loomd hook`: reads the event Claude Code writes on stdin and sends it to the daemon named by `$LOOM_SOCKET`,
@@ -39,11 +44,16 @@ fn forward() -> Option<()> {
     let full: Value = serde_json::from_str(&input).ok()?;
     // Only what `state` reads, so a big tool input or output (a whole file) can't outgrow a frame.
     let event = trim(&full);
+    tell(&socket, ClientMsg::Hook { session, event }, Duration::from_secs(2))
+}
+
+/// Sends one message to the daemon at `socket` and waits for it to be taken (its reply), at most `wait` per step.
+pub fn tell(socket: &str, msg: ClientMsg, wait: Duration) -> Option<()> {
     let mut s = UnixStream::connect(socket).ok()?;
-    s.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    s.set_write_timeout(Some(wait)).ok()?;
+    s.set_read_timeout(Some(wait)).ok()?;
     s.write_all(&loom_proto::control(&Request { req: Some(1), msg: ClientMsg::Hello { version: PROTOCOL_VERSION } })).ok()?;
-    s.write_all(&loom_proto::control(&Request { req: Some(2), msg: ClientMsg::Hook { session, event } })).ok()?;
+    s.write_all(&loom_proto::control(&Request { req: Some(2), msg })).ok()?;
     // Wait for the daemon to take it (it replies to the hook), so the state is in before Claude moves on.
     let (mut buf, mut got, mut replies) = ([0u8; 4096], Vec::new(), 0);
     while replies < 2 {
@@ -173,9 +183,11 @@ mod tests {
 
     #[test]
     fn settings_run_this_binary_for_every_event() {
-        let v: Value = serde_json::from_str(&settings(Path::new("/Apps/Lo'om.app/loomd"))).unwrap();
+        let v: Value = serde_json::from_str(&settings(Path::new("/Apps/Lo'om.app/loomd"), Some(&json!({"type": "command", "command": "mine", "padding": 2})))).unwrap();
         for e in EVENTS {
             assert_eq!(v["hooks"][e][0]["hooks"][0]["command"], "'/Apps/Lo'\\''om.app/loomd' hook");
         }
+        assert_eq!(v["statusLine"]["command"], "'/Apps/Lo'\\''om.app/loomd' statusline");
+        assert_eq!(v["statusLine"]["padding"], 2);
     }
 }

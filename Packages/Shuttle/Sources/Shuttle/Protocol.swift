@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 12
+    public static let protocolVersion: UInt32 = 13
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -257,6 +257,33 @@ public enum ClientMsg: Sendable, Equatable {
     public var frame: Data { frame() }
 }
 
+/// One rate-limit window: `five_hour`, `seven_day`, or a model's own weekly window (`seven_day_opus`).
+public struct Limit: Sendable, Equatable, Hashable, Decodable {
+    public let window: String
+    /// Percent used, 0–100.
+    public let used: Double
+    /// When it starts over.
+    public let resetsAt: Date
+
+    private enum K: String, CodingKey { case window, used, resetsAt }
+
+    public init(window: String, used: Double, resetsAt: Date) {
+        self.window = window
+        self.used = used
+        self.resetsAt = resetsAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        window = try c.decode(String.self, forKey: .window)
+        used = try c.decode(Double.self, forKey: .used)
+        resetsAt = Date(timeIntervalSince1970: TimeInterval(try c.decode(UInt64.self, forKey: .resetsAt)))
+    }
+
+    /// What's used now: nothing once the window has started over.
+    public func used(at now: Date) -> Double { now >= resetsAt ? 0 : used }
+}
+
 public enum DaemonMsg: Sendable, Equatable, Decodable {
     case hello(version: UInt32, pid: Int32)
     case opened(id: UInt32)
@@ -277,9 +304,11 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case peek(id: UInt32, lines: [String])
     case found(query: String, archived: Bool?, hits: [SearchHit])
     case prefs(archiveAfter: UInt32, agentPaths: [Agent: String])
+    /// Claude's rate limits as last reported; `updated` 0 with none: never yet.
+    case limits([Limit], updated: UInt64)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter, agentPaths }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter, agentPaths, limits, updated }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -311,6 +340,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
         case "found":
             self = .found(query: try c.decode(String.self, forKey: .query), archived: try c.decodeIfPresent(Bool.self, forKey: .archived),
                           hits: try c.decode([SearchHit].self, forKey: .hits))
+        case "limits": self = .limits(try c.decode([Limit].self, forKey: .limits), updated: try c.decode(UInt64.self, forKey: .updated))
         case "done": self = .done
         case let t: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message \(t)")
         }
