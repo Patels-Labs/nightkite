@@ -154,7 +154,8 @@ public enum DaemonLauncher {
             old = pid
         } catch {}
         try spawn(helper: helper, socket: socket, takeover: old != 0)
-        let deadline = Date().addingTimeInterval(timeout)
+        // A handover can take a while (each terminal parks, the old daemon waits for the ack).
+        let deadline = Date().addingTimeInterval(old != 0 ? max(timeout, 20) : timeout)
         while true {
             do {
                 let c = try DaemonConnection(socket: socket)

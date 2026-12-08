@@ -216,6 +216,9 @@ impl Terminal {
                         let _ = out.try_send(loom_proto::control(&DaemonMsg::Peek { id: self.id, lines: peek(&self.term) }));
                     }
                     Some(Cmd::Park(give, resume)) => {
+                        // Keys already typed reach the program before it changes hands (best effort: the fd is
+                        // non-blocking, and what doesn't fit now waits here if the handover fails).
+                        if let Ok(n) = self.pty.file().write(&to_pty) { to_pty.drain(..n); }
                         let Ok(fd) = self.pty.file().try_clone().map(OwnedFd::from) else { continue };
                         let _ = give.send(Parked { fd, pid: self.pty.pid(), restore: restore(&self.term) });
                         let _ = resume.await;

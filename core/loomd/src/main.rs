@@ -56,6 +56,8 @@ struct Daemon {
     turns: HashMap<String, u64>,
     /// The socket's lock and listener, for a handover.
     lock_fd: i32,
+    /// Handing over to a new daemon: new clients are turned away (they retry and reach the new one).
+    handing_over: bool,
     listener_fd: i32,
 }
 
@@ -92,6 +94,7 @@ impl Daemon {
             edits: HashMap::new(),
             turns: HashMap::new(),
             lock_fd: -1,
+            handing_over: false,
             listener_fd: -1,
         }
     }
@@ -171,8 +174,10 @@ fn serve(socket: &Path, takeover: bool) -> std::io::Result<()> {
         }
         match handover::take(socket) {
             Ok(Some(t)) => taken = Some(t),
-            other => {
-                eprintln!("loomd: no handover ({:?}); stopping the daemon there", other.err());
+            // It knows handovers but this one failed: it carries on with its terminals, and this daemon goes.
+            Err(e) => return Err(std::io::Error::other(format!("handover failed: {e}"))),
+            Ok(None) => {
+                eprintln!("loomd: the daemon there can't hand over; stopping it");
                 handover::stop(socket);
                 if !(0..150).any(|_| locked(&lock) || { std::thread::sleep(std::time::Duration::from_millis(20)); false }) {
                     return Err(std::io::Error::other("the daemon there didn't stop"));
@@ -285,6 +290,10 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                     };
                     if !hello {
                         match msg {
+                            ClientMsg::Hello { .. } if daemon.borrow().handing_over => {
+                                let _ = out.send(error("handing over to a new loomd; try again")).await;
+                                break 'conn;
+                            }
                             ClientMsg::Hello { version } => {
                                 // Always answer with our version and pid, so a newer app can replace an older daemon.
                                 let pid = std::process::id();
