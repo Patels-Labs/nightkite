@@ -1,0 +1,153 @@
+import LoomKit
+import Shuttle
+import SwiftUI
+
+/// The main window: sessions on the left (glass), the session in front on a solid surface, tabs floating above it.
+struct MainWindow: View {
+    @State private var daemon = Daemon.shared
+    @State private var workspace = Workspace.shared
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Sidebar(daemon: daemon, workspace: workspace)
+                .frame(width: 240)
+            ZStack(alignment: .top) {
+                Surface.content
+                stage
+                if !daemon.folders.isEmpty { Toolbar(daemon: daemon, workspace: workspace) }
+            }
+        }
+        .background(WindowGlass())
+        .ignoresSafeArea()
+        .frame(minWidth: 880, minHeight: 520)
+        .task { await daemon.start() }
+        .onChange(of: daemon.sessions) { if daemon.loaded { workspace.prune(to: daemon.sessions) } }
+        .background {
+            // ⌘N with no folder yet: there's nowhere to start an agent, so open one first.
+            if daemon.folders.isEmpty { Button("") { workspace.openFolder() }.keyboardShortcut("n").hidden() }
+        }
+    }
+
+    @ViewBuilder private var stage: some View {
+        if let s = front {
+            TerminalPane(session: s.id, terminal: s.terminal, connection: daemon.connection)
+                .id(s.id)
+                .padding(EdgeInsets(top: 84, leading: Space.s12, bottom: Space.s12, trailing: Space.s12))
+            if s.state == .ended { EndedBar(session: s, daemon: daemon) }
+        } else if daemon.connected && daemon.folders.isEmpty {
+            EmptyState()
+        } else if daemon.connected {
+            VStack(spacing: Space.s12) {
+                Text("No session open").loomText(.title)
+                Text("Pick one on the left, or start a new agent.").loomText(.body).foregroundStyle(.secondary)
+                Button("New Agent") { workspace.newAgentShown = true }.buttonStyle(ProminentButtonStyle())
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var front: Session? {
+        guard let id = workspace.selected else { return nil }
+        return daemon.sessions.first { $0.id == id }
+    }
+}
+
+/// Tabs on the left; New Agent on the right. Under them, where you are.
+private struct Toolbar: View {
+    let daemon: Daemon
+    let workspace: Workspace
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s8) {
+            HStack(spacing: Space.s8) {
+                let open = workspace.openSessions(in: daemon)
+                if !open.isEmpty {
+                    CapsuleTabs(open.map { CapsuleTab(id: $0.id, symbol: $0.agent.symbol, title: $0.title, note: $0.state == .needsYou ? "needs you" : nil) },
+                                selection: Binding(get: { workspace.selected }, set: { workspace.selected = $0 }),
+                                onClose: { workspace.close($0) })
+                }
+                Spacer(minLength: 0)
+                NewAgentButton(daemon: daemon, workspace: workspace)
+            }
+            .frame(height: Height.h36)
+            .padding(.horizontal, Space.s8)
+            .padding(.top, Space.s8)
+            Breadcrumb(daemon: daemon, workspace: workspace)
+                .padding(.horizontal, Space.s12)
+        }
+    }
+}
+
+private struct Breadcrumb: View {
+    let daemon: Daemon
+    let workspace: Workspace
+
+    var body: some View {
+        HStack(spacing: Space.s4) {
+            if let s = daemon.sessions.first(where: { $0.id == workspace.selected }) {
+                let folder = daemon.folders.first { $0.id == s.folder }
+                Text(folder?.name ?? "").foregroundStyle(.secondary).padding(.horizontal, 6).help(folder?.path ?? "")
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Image(systemName: s.agent.symbol).foregroundStyle(.secondary)
+                    Text(s.title).fontWeight(.semibold)
+                }
+                .padding(.horizontal, 6)
+                Text(s.summary).font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
+                    .id(s.summary)
+                    .transition(.opacity)
+            }
+        }
+        .loomText(.body)
+        .lineLimit(1)
+        .frame(height: Height.h28)
+        .animation(Motion.quick.animation, value: workspace.selected)
+    }
+}
+
+/// A session whose process is gone: say so, and offer to start it again (an agent picks up its conversation).
+private struct EndedBar: View {
+    let session: Session
+    let daemon: Daemon
+
+    var body: some View {
+        VStack {
+            Spacer()
+            HStack(spacing: Space.s8) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("\(session.agent.name) ended").fontWeight(.semibold)
+                    if !session.detail.isEmpty, session.detail != "Ended" { Text(session.detail).loomText(.footnote) }
+                }
+                Spacer(minLength: 0)
+                Button(session.agent == .shell ? "Start Again" : "Resume") {
+                    Task { await daemon.request(.resumeSession(id: session.id, cols: 100, rows: 30)) }
+                }
+                .buttonStyle(ProminentButtonStyle())
+                .keyboardShortcut(.defaultAction)
+            }
+            .loomText(.body)
+            .padding(EdgeInsets(top: Space.s8, leading: Space.s16, bottom: Space.s8, trailing: Space.s8))
+            .frame(minHeight: Height.h44)
+            .frame(maxWidth: 680)
+            .glassSurface(radius: Radius.lgMax)
+            .padding(Space.s16)
+            .transition(.scale(scale: Scale.appear).combined(with: .opacity))
+        }
+    }
+}
+
+/// No folder yet.
+private struct EmptyState: View {
+    var body: some View {
+        VStack(spacing: Space.s12) {
+            Image(systemName: "folder").font(.system(size: 36, weight: .regular)).foregroundStyle(.secondary)
+            Text("Open a folder to start").loomText(.title)
+            Text("Chat with Claude Code or Codex in any folder, or open their terminal. They create and switch branches themselves.")
+                .loomText(.body).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(width: 380)
+            Button("Open Folder…") { Workspace.shared.openFolder() }.buttonStyle(ProminentButtonStyle())
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

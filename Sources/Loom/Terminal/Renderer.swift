@@ -1,3 +1,4 @@
+import LoomKit
 import AppKit
 import CoreText
 import Shuttle
@@ -249,7 +250,7 @@ struct Palette {
                 return SIMD4(byte(c.redComponent), byte(c.greenComponent), byte(c.blueComponent), 255)
             }
             fg = rgb(.labelColor.withAlphaComponent(1))
-            bg = rgb(.textBackgroundColor)
+            bg = rgb(Surface.contentNS)  // the terminal sits on surface.content
             cursor = rgb(.controlAccentColor)  // ink
             let hues: [NSColor] = [.systemRed, .systemGreen, .systemYellow, .systemBlue, .systemPurple, .systemCyan]
             let normal = [NSColor(white: 0.11, alpha: 1)] + hues + [NSColor(white: 0.78, alpha: 1)]

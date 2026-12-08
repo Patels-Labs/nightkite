@@ -3,17 +3,28 @@ import Shuttle
 import QuartzCore
 import SwiftUI
 
+/// A session's terminal (nil: the latency bench's `cat`). One view per session: it keeps the last screen after
+/// the process ends, and reattaches when the session gets a new terminal or the daemon connection comes back.
 struct TerminalPane: NSViewRepresentable {
-    func makeNSView(context: Context) -> TerminalView { TerminalView() }
-    func updateNSView(_ view: TerminalView, context: Context) {}
+    let session: String?
+    var terminal: UInt32? = nil
+    var connection = 0
+
+    func makeNSView(context: Context) -> TerminalView { TerminalView(session: session) }
+
+    func updateNSView(_ view: TerminalView, context: Context) {
+        view.follow(terminal: terminal, connection: connection)
+        view.takeFocusIfFree()
+    }
+
+    static func dismantleNSView(_ view: TerminalView, coordinator: ()) { view.release() }
 }
 
 /// One daemon terminal drawn with Metal. Draws as soon as a screen frame arrives; keys go straight to the socket.
 @MainActor
 final class TerminalView: NSView {
     static let padding: CGFloat = 12          // spacing token
-    /// Reattached on the next launch (the shell outlives the app). Per socket: Debug and Release daemons number apart.
-    static let savedKey = "session:" + Daemon.socket
+    let session: String?
 
     private let metal = CAMetalLayer()
     private var renderer: Renderer?
@@ -26,7 +37,8 @@ final class TerminalView: NSView {
     /// When the frame being drawn was applied, for the bench.
     private(set) var lastFrameAt: CFTimeInterval = 0
 
-    init() {
+    init(session: String?) {
+        self.session = session
         super.init(frame: .zero)
         metal.pixelFormat = .bgra8Unorm
         metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
@@ -43,10 +55,16 @@ final class TerminalView: NSView {
     override var wantsUpdateLayer: Bool { true }   // the layer is ours; AppKit must not paint over it
     override func updateLayer() { draw() }
     override var acceptsFirstResponder: Bool { true }
+    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
 
     override func viewDidMoveToWindow() {
-        guard let window else { return }
-        window.makeFirstResponder(self)
+        guard window != nil else {
+            release()  // closed or taken out: stop the stream; attach again if it comes back
+            started = false
+            return
+        }
+        released = false
+        takeFocusIfFree()
         configure()
         guard !started else { return }
         started = true
@@ -90,6 +108,30 @@ final class TerminalView: NSView {
 
     // MARK: Session
 
+    private var followed: (terminal: UInt32?, connection: Int) = (nil, 0)
+    private var released = false
+
+    /// The session's terminal or the connection changed: attach to what's there now.
+    func follow(terminal: UInt32?, connection: Int) {
+        guard session != nil, (terminal, connection) != followed else { return }
+        let first = followed == (nil, 0)
+        followed = (terminal, connection)
+        if !first, started, terminal != nil { Task { await start() } }
+    }
+
+    /// Typing goes to the terminal unless something else (the search field) has the keyboard.
+    func takeFocusIfFree() {
+        guard let window, window.firstResponder === window || window.firstResponder == nil else { return }
+        window.makeFirstResponder(self)
+    }
+
+    /// Leaving the window: stop the daemon streaming this terminal to us.
+    func release() {
+        released = true
+        if let id, session != nil { Daemon.shared.detach(id) }
+        id = nil
+    }
+
     private func start() async {
         let handler: Daemon.Handler = { [weak self] in self?.receive($0) }
         let d = Daemon.shared
@@ -102,17 +144,11 @@ final class TerminalView: NSView {
             Bench.latency(self)
             return
         }
-        // This window's session: the last one (running, or resumed), else a new shell in the home folder.
-        if let saved = UserDefaults.standard.string(forKey: Self.savedKey),
-           case let .sessionChanged(s) = await d.request(.resumeSession(id: saved, cols: cols, rows: rows), handler: handler),
-           let t = s.terminal {
-            id = t
-        } else if case let .folderChanged(home) = await d.request(.addFolder(path: NSHomeDirectory())),
-                  case let .sessionChanged(s) = await d.request(.newSession(folder: home.id, agent: .shell, cols: cols, rows: rows), handler: handler),
-                  let t = s.terminal {
-            id = t
-            UserDefaults.standard.set(s.id, forKey: Self.savedKey)
-        }
+        // Attach to the session's running terminal. An ended one keeps its last screen until someone resumes it.
+        guard let session, let t = d.sessions.first(where: { $0.id == session })?.terminal,
+              case .attached = await d.request(.attach(id: t), handler: handler) else { return }
+        if released { d.detach(t); return }  // left the window while attaching
+        id = t
         sendSize()
     }
 
@@ -124,10 +160,11 @@ final class TerminalView: NSView {
             draw(onPresented: onPresent)
             onPresent = nil
         case .exited:
-            window?.close()  // the session is kept, ended; the next launch resumes it
+            id = nil  // the session turns ended; the window offers to resume it
         case .disconnected:
-            // The daemon died or was replaced; a new one is spawned and the shell reattached if it survived.
-            Task { try? await Task.sleep(for: .milliseconds(500)); await start() }
+            // The daemon died or was replaced. Daemon reconnects; `follow` reattaches if the terminal survived.
+            id = nil
+            if session == nil { Task { try? await Task.sleep(for: .milliseconds(500)); await start() } }
         }
     }
 

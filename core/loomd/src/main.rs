@@ -246,12 +246,14 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             Ok(DaemonMsg::Done)
         }
-        ClientMsg::NewSession { folder, agent, title, cols, rows } => {
+        ClientMsg::NewSession { folder, agent, title, prompt, cols, rows } => {
             if daemon.borrow().store.folder(folder).is_none() {
                 return Err(format!("no folder {folder}"));
             }
+            let prompt = prompt.map(|p| p.replace('\0', "")).filter(|p| !p.trim().is_empty());
+            let title = title.map(|t| t.replace('\0', "")).filter(|t| !t.trim().is_empty()).or_else(|| prompt.as_deref().map(title_from));
             let id = daemon.borrow_mut().store.new_session(folder, agent, title).id;
-            launch(daemon, &id, false, cols, rows, conn, out, attached)
+            launch(daemon, &id, false, prompt.as_deref(), cols, rows, conn, out, attached)
         }
         ClientMsg::ResumeSession { id, cols, rows } => {
             let session = daemon.borrow().store.session(&id).cloned().ok_or(format!("no session {id}"))?;
@@ -259,7 +261,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             if session.terminal.is_some_and(|t| attach(daemon, t, conn, out, attached)) {
                 return Ok(DaemonMsg::SessionChanged { session });
             }
-            launch(daemon, &id, true, cols, rows, conn, out, attached)
+            launch(daemon, &id, true, None, cols, rows, conn, out, attached)
         }
         ClientMsg::UpdateSession { id, title, archived } => {
             let session = daemon
@@ -342,18 +344,21 @@ fn start_terminal(
 /// Runs a session's agent in its folder, through the user's interactive login shell so their PATH and setup
 /// apply (zsh reads `.zshrc`, where most people put PATH, only when interactive).
 #[allow(clippy::too_many_arguments)]
-fn launch(daemon: &Shared, id: &str, resume: bool, cols: u16, rows: u16, conn: u64, out: &Out, attached: &mut HashSet<u32>) -> Result<DaemonMsg, String> {
+fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u16, rows: u16, conn: u64, out: &Out, attached: &mut HashSet<u32>) -> Result<DaemonMsg, String> {
     let (session, cwd, socket) = {
         let d = daemon.borrow();
         let s = d.store.session(id).cloned().ok_or(format!("no session {id}"))?;
         let cwd = d.store.folder(s.folder).map(|f| f.path.clone()).ok_or("the session's folder is gone")?;
         (s, cwd, d.socket.to_string_lossy().into_owned())
     };
-    let (program, args) = match agent_command(&session, resume) {
+    let (program, args) = match agent_command(&session, resume, prompt) {
         None => (None, vec![]),
         Some(cmd) => (Some(login_shell()), vec!["-l".into(), "-i".into(), "-c".into(), cmd]),
     };
-    let env = vec![("LOOM_SESSION".into(), session.id.clone()), ("LOOM_SOCKET".into(), socket)];
+    let mut env = vec![("LOOM_SESSION".into(), session.id.clone()), ("LOOM_SOCKET".into(), socket)];
+    if let Some(p) = prompt {
+        env.push(("LOOM_PROMPT".into(), p.to_string()));
+    }
     let started = start_terminal(daemon, program, args, Some(cwd), cols, rows, env, Some(session.id.clone()));
     let session = daemon
         .borrow_mut()
@@ -378,13 +383,40 @@ fn launch(daemon: &Shared, id: &str, resume: bool, cols: u16, rows: u16, conn: u
 
 /// The command line for an agent session, or None for a plain login shell.
 /// ponytail: Codex resume reopens the newest session; `codex resume <id>` once Loom records Codex's own id.
-fn agent_command(s: &Session, resume: bool) -> Option<String> {
+fn agent_command(s: &Session, resume: bool, prompt: Option<&str>) -> Option<String> {
+    // The prompt rides in $LOOM_PROMPT, so no shell (sh, zsh, fish) parses its text.
+    let prompt = if prompt.is_some() { " -- \"$LOOM_PROMPT\"" } else { "" };
     match (s.agent, resume) {
         (Agent::Shell, _) => None,
-        (Agent::Claude, false) => Some(format!("exec claude --session-id {}", s.id)),
+        (Agent::Claude, false) => Some(format!("exec claude --session-id {}{prompt}", s.id)),
         (Agent::Claude, true) => Some(format!("exec claude --resume {}", s.id)),
-        (Agent::Codex, false) => Some("exec codex".into()),
+        (Agent::Codex, false) => Some(format!("exec codex{prompt}")),
         (Agent::Codex, true) => Some("exec codex resume --last".into()),
+    }
+}
+
+/// A session title from a prompt: its first line, cut at a word near 60 characters.
+fn title_from(prompt: &str) -> String {
+    let line = prompt.trim().lines().next().unwrap_or("").trim();
+    if line.chars().count() <= 60 {
+        return line.to_string();
+    }
+    let cut: String = line.chars().take(60).collect();
+    format!("{}…", cut.rsplit_once(' ').map_or(cut.as_str(), |(a, _)| a))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompts_travel_in_the_environment_and_name_the_session() {
+        let s = store::Store::load(std::env::temp_dir().join("never-saved.json")).new_session(1, Agent::Claude, None);
+        assert_eq!(agent_command(&s, false, Some("it's $HOME")).unwrap(), format!("exec claude --session-id {} -- \"$LOOM_PROMPT\"", s.id));
+        assert_eq!(agent_command(&s, true, None).unwrap(), format!("exec claude --resume {}", s.id));
+        assert_eq!(title_from("  Fix the login bug\nmore detail"), "Fix the login bug");
+        let long = "Add a dark mode toggle to the Settings page using the existing theme tokens please";
+        assert_eq!(title_from(long), "Add a dark mode toggle to the Settings page using the…");
     }
 }
 
