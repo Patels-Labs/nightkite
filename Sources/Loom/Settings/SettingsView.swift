@@ -374,24 +374,32 @@ private struct AgentsPage: View {
         line.split(separator: " ").first { $0.first?.isNumber == true }.map(String.init) ?? line
     }
 
-    /// Runs `script` and gives its output; a shell that takes over 5 s (a profile waiting on something) is stopped.
+    /// Runs `script` and gives its output; a shell that takes over 5 s (a profile waiting on something) is killed.
+    /// Output goes to a file, not a pipe: something a profile starts in the background would hold a pipe open.
     nonisolated private static func shell(_ script: String) async -> String {
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
+                let file = FileManager.default.temporaryDirectory.appending(path: "loom-agent-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: file) }
+                guard FileManager.default.createFile(atPath: file.path, contents: nil), let out = try? FileHandle(forWritingTo: file) else {
+                    return done.resume(returning: "")
+                }
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
                 p.arguments = ["-l", "-i", "-c", script]
-                let pipe = Pipe()
-                p.standardOutput = pipe
+                p.standardOutput = out
                 p.standardError = FileHandle.nullDevice
                 p.standardInput = FileHandle.nullDevice
+                let exited = DispatchSemaphore(value: 0)
+                p.terminationHandler = { _ in exited.signal() }
                 guard (try? p.run()) != nil else { return done.resume(returning: "") }
-                let timer = DispatchWorkItem { if p.isRunning { p.terminate() } }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timer)
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()  // ends when the shell exits or is stopped
-                p.waitUntilExit()
-                timer.cancel()
-                done.resume(returning: String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+                if exited.wait(timeout: .now() + 5) == .timedOut {
+                    kill(p.processIdentifier, SIGKILL)  // an interactive shell may ignore SIGTERM
+                    exited.wait()
+                }
+                try? out.close()
+                let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+                done.resume(returning: text.trimmingCharacters(in: .whitespacesAndNewlines))
             }
         }
     }

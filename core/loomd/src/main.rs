@@ -946,6 +946,8 @@ fn broadcast(daemon: &Shared, msg: DaemonMsg) {
                     (DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() }, DaemonMsg::Prefs { archive_after: d.store.archive_after })
                 };
                 // The whole picture, in place of whatever was dropped (a Prefs among it).
+                // ponytail: a broadcast that try_sends while this waits can arrive first and be rolled back by this
+                // older snapshot; queue the snapshot in order (or drop and resubscribe) if that ever shows.
                 let _ = out.send(reply(None, state)).await;
                 let _ = out.send(reply(None, prefs)).await;
             });
