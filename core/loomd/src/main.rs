@@ -47,7 +47,7 @@ struct Daemon {
     /// Files agents edited (absolute path) → the sessions that did, first to last. Dropped once git no longer shows
     /// the file changed (committed or reverted).
     /// ponytail: in memory, so a daemon restart forgets who changed what; save it with the store if that bites.
-    edits: HashMap<PathBuf, Vec<String>>,
+    edits: HashMap<PathBuf, Edit>,
 }
 
 struct Proc {
@@ -1011,11 +1011,29 @@ async fn archive_quiet(daemon: Shared) {
 fn edited(daemon: &Shared, session: &str, path: &str) {
     let mut d = daemon.borrow_mut();
     let Some(folder) = d.store.session(session).map(|s| s.folder) else { return };
-    let by = d.edits.entry(PathBuf::from(path)).or_default();
-    if !by.iter().any(|s| s == session) {
-        by.push(session.to_string());
+    // ponytail: past this many, forget all but the last hour's (folders nobody watches are never pruned otherwise).
+    if d.edits.len() > 10_000 {
+        d.edits.retain(|_, e| e.at.elapsed() < std::time::Duration::from_secs(3600));
     }
+    let e = d.edits.entry(real(Path::new(path))).or_insert_with(|| Edit { by: vec![], at: std::time::Instant::now() });
+    if !e.by.iter().any(|s| s == session) {
+        e.by.push(session.to_string());
+    }
+    e.at = std::time::Instant::now();
     let _ = d.changed.send(folder);
+}
+
+struct Edit {
+    by: Vec<String>,
+    at: std::time::Instant,
+}
+
+/// `path` with symlinks resolved (/tmp → /private/tmp), so an agent's path and a folder's agree. A file not there
+/// yet (about to be written) or gone resolves through its directory.
+fn real(path: &Path) -> PathBuf {
+    path.canonicalize().ok()
+        .or_else(|| Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?)))
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// Relists folders that changed and sends the result to their watchers. Changes arriving within 150 ms of each
@@ -1030,21 +1048,27 @@ async fn relist_changed(mut changes: mpsc::UnboundedReceiver<u32>, daemon: Share
         }
         for folder in folders {
             let Some(path) = daemon.borrow().watches.contains_key(&folder).then(|| daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path))).flatten() else { continue };
-            let root = path.clone();
+            let root = real(&path);
             let Ok(mut l) = tokio::task::spawn_blocking(move || files::list(&path)).await else { continue };
             {
-                // Who changed each changed file; forget files git no longer shows changed.
+                // Who changed each changed file; forget files git no longer shows changed. Not the last few seconds'
+                // edits: a chat reports an edit before it runs, and one may land while the listing ran.
                 let mut d = daemon.borrow_mut();
                 let mut changed = HashSet::new();
+                let mut budget: i64 = 200_000;  // bytes of session ids, so the listing still fits a frame
                 for f in l.files.iter_mut().filter(|f| f.status.is_some()) {
                     let abs = root.join(&f.path);
-                    if let Some(by) = d.edits.get(&abs) {
-                        f.by = by.clone();
+                    if let Some(e) = d.edits.get(&abs) {
+                        if budget > 0 {
+                            budget -= e.by.iter().map(|s| s.len() + 3).sum::<usize>() as i64;
+                            f.by = e.by.clone();
+                        }
                     }
                     changed.insert(abs);
                 }
                 if !l.truncated {
-                    d.edits.retain(|p, _| !p.starts_with(&root) || changed.contains(p));
+                    let recent = std::time::Duration::from_secs(5);
+                    d.edits.retain(|p, e| !p.starts_with(&root) || changed.contains(p) || e.at.elapsed() < recent);
                 }
             }
             let frame = reply(None, DaemonMsg::Files { folder, branch: l.branch, files: l.files, truncated: l.truncated });

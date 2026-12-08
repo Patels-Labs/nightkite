@@ -7,6 +7,8 @@ import SwiftUI
 struct ReviewNote: Equatable {
     let folder: UInt32
     let path: String
+    /// The session whose change it's about: the file's last editor when noted.
+    let session: String?
     /// The line's number in the file now ("+", " ") or before (“-”), its sign and text: what the agent is told.
     let line: Int
     let sign: Character
@@ -87,7 +89,7 @@ private struct GroupTile: View {
     @State private var failure: String?
 
     var body: some View {
-        let notes = workspace.notes.filter { n in n.folder == folder.id && group.files.contains { $0.path == n.path } }
+        let notes = workspace.notes.filter { n in n.folder == folder.id && n.session == group.session?.id && group.files.contains { $0.path == n.path } }
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: Space.s8) {
                 if let s = group.session { SessionGlyph(state: s.state) }
@@ -154,7 +156,7 @@ private struct GroupTile: View {
 
     private func notesText(_ notes: [ReviewNote]) -> String {
         "Review notes on your changes:\n\n" + notes.map { n in
-            "\(n.path):\(n.line) `\(String(n.sign))\(n.code.trimmingCharacters(in: .whitespaces))`\n\(n.text)"
+            "\(n.path):\(n.line)\(n.sign == "-" ? " (before your change)" : "") `\(String(n.sign))\(n.code.trimmingCharacters(in: .whitespaces))`\n\(n.text)"
         }.joined(separator: "\n\n")
     }
 
@@ -176,7 +178,8 @@ struct DiffPane: View {
     let workspace: Workspace
     let folder: Folder
     let entry: FileEntry
-    @State private var noting: Int?
+    /// The line being noted, by sign and number: they survive the diff being fetched again.
+    @State private var noting: String?
     @State private var draft = ""
 
     struct Line {
@@ -204,7 +207,7 @@ struct DiffPane: View {
             .frame(height: 42)
             if shown == nil {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("Reading the diff")
-            } else if lines.isEmpty {
+            } else if lines.isEmpty, shown?.truncated != true {
                 Text("No changes to show.").loomText(.footnote).padding(Space.s12).frame(maxHeight: .infinity, alignment: .top)
             } else {
                 ScrollView {
@@ -213,9 +216,9 @@ struct DiffPane: View {
                             if line.sign == "@" {
                                 Text(line.text).foregroundStyle(.secondary).lineLimit(1).padding(EdgeInsets(top: i == 0 ? 0 : Space.s8, leading: 56, bottom: 2, trailing: 0))
                             } else {
-                                row(line, i)
+                                row(line)
                                 notes(line)
-                                if noting == i { editor(line) }
+                                if noting == Self.key(line) { editor(line) }
                             }
                         }
                         if shown?.truncated == true { Text("The rest of the diff is too long to show.").loomText(.footnote).padding(Space.s12) }
@@ -231,7 +234,14 @@ struct DiffPane: View {
         .onChange(of: entry.path) { noting = nil }
     }
 
-    private func row(_ line: Line, _ i: Int) -> some View {
+    static func key(_ line: Line) -> String { "\(line.sign)\(line.number)" }
+
+    private func note(_ line: Line) {
+        noting = Self.key(line)
+        draft = workspace.notes.first { matches($0, line) }?.text ?? ""
+    }
+
+    private func row(_ line: Line) -> some View {
         HStack(spacing: 0) {
             Text(line.sign == " " ? "\(line.number)" : "\(line.sign == "-" ? "−" : "+")\(line.number)")
                 .foregroundStyle(.secondary).frame(width: 44, alignment: .trailing).padding(.trailing, Space.s12)
@@ -241,13 +251,12 @@ struct DiffPane: View {
         .frame(height: 20)
         .background(line.sign == "+" ? Diff.addedFill : line.sign == "-" ? Diff.removedFill : .clear)
         .contentShape(Rectangle())
-        .onTapGesture {
-            noting = i
-            draft = workspace.notes.first { matches($0, line) }?.text ?? ""
-        }
+        .onTapGesture { note(line) }
         .hoverFill(radius: 0)
-        .accessibilityElement(children: .combine)
-        .accessibilityAction(named: "Add Note") { noting = i }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(line.sign == "+" ? "Added" : line.sign == "-" ? "Removed" : "Line") \(line.number): \(line.text)")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(named: "Add Note") { note(line) }
     }
 
     private func notes(_ line: Line) -> some View {
@@ -289,7 +298,7 @@ struct DiffPane: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         workspace.notes.removeAll { matches($0, line) }
         if !text.isEmpty {
-            workspace.notes.append(ReviewNote(folder: folder.id, path: entry.path, line: line.number, sign: line.sign, code: line.text, text: text))
+            workspace.notes.append(ReviewNote(folder: folder.id, path: entry.path, session: entry.by.last, line: line.number, sign: line.sign, code: line.text, text: text))
         }
         noting = nil
     }

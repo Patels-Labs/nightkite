@@ -103,7 +103,7 @@ private struct Toolbar: View {
         case Workspace.archive:
             return CapsuleTab(id: id, symbol: "archivebox", title: "Archived")
         case Workspace.review:
-            return CapsuleTab(id: id, symbol: "plusminus", title: "Review")
+            return CapsuleTab(id: id, symbol: "plusminus", title: "Changes")
         default:
             return daemon.sessions.first { $0.id == id }.map { CapsuleTab(id: $0.id, symbol: $0.agent.symbol, title: $0.title, note: $0.state == .needsYou ? "needs you" : nil) }
         }
@@ -177,7 +177,7 @@ private struct Breadcrumb: View {
                 let changed = daemon.files[f.id]?.tree.entries.count { !$0.dir && $0.status != nil } ?? 0
                 Text(f.name).foregroundStyle(.secondary).padding(.horizontal, 6).help(f.path)
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                Text("Review").fontWeight(.semibold).padding(.horizontal, 6)
+                Text("Changes").fontWeight(.semibold).padding(.horizontal, 6)
                 Text([daemon.files[f.id]?.branch, changed == 1 ? "1 changed file" : "\(changed) changed files"].compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
             } else if workspace.selected == Workspace.search {

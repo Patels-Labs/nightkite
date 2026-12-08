@@ -88,19 +88,24 @@ pub fn list(root: &Path) -> Listing {
 
 /// Most lines a diff sends; and bytes, so it fits a frame.
 const MAX_DIFF_LINES: usize = 5000;
-const MAX_DIFF_BYTES: usize = 800_000;
+const MAX_DIFF_BYTES: usize = 700_000;
 
 /// Blocking: what changed in `path` (relative to `root`) since the last commit; an untracked file is all added.
 pub fn diff(root: &Path, path: &str) -> Result<(Vec<String>, bool), String> {
     if path.starts_with('/') || path.split('/').any(|c| c == "..") {
         return Err(format!("not in the folder: {path}"));
     }
-    let git = |args: &[&str]| Command::new("git").arg("-C").arg(root).args(args).env("GIT_OPTIONAL_LOCKS", "0").output();
+    // Literal: a file named `:(top)x` or `*.rs` is that file, not a pattern.
+    let git = |args: &[&str]| Command::new("git").arg("--literal-pathspecs").arg("-C").arg(root).args(args).env("GIT_OPTIONAL_LOCKS", "0").output();
     let base = ["-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "--no-textconv"];
     let mut out = git(&[&base[..], &["HEAD", "--", path]].concat()).map_err(|e| e.to_string())?;
     // Untracked, or a repository without a commit yet: against nothing. (--no-index exits 1 when they differ.)
     let untracked = || git(&["ls-files", "--", path]).is_ok_and(|o| o.stdout.is_empty());
     if !out.status.success() || (out.stdout.is_empty() && untracked()) {
+        // git reads the whole file into memory to diff it; and it wouldn't fit a frame anyway.
+        if std::fs::metadata(root.join(path)).is_ok_and(|m| m.len() > 20 << 20) {
+            return Ok((vec!["The file is too large to show.".into()], true));
+        }
         out = git(&[&base[..], &["--no-index", "--", "/dev/null", path]].concat()).map_err(|e| e.to_string())?;
     }
     Ok(hunks(&out.stdout))
@@ -116,7 +121,7 @@ fn hunks(out: &[u8]) -> (Vec<String>, bool) {
         if !started {
             continue;
         }
-        bytes += line.len();
+        bytes += serde_json::to_string(line).map_or(line.len(), |j| j.len()) + 1;  // as the frame spells it
         if lines.len() == MAX_DIFF_LINES || bytes > MAX_DIFF_BYTES {
             return (lines, true);
         }

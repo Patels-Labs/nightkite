@@ -96,11 +96,24 @@ final class Daemon {
     /// The diff Review shows, for `key`; asked for again whenever that folder's files change.
     private(set) var shownDiff: (key: DiffKey, lines: [String], truncated: Bool)?
     @ObservationIgnored private var diffing: DiffKey?
+    /// One request at a time, so answers can't arrive out of order; a change meanwhile asks again after it.
+    @ObservationIgnored private var diffAsked = false
+    @ObservationIgnored private var diffAgain = false
 
     /// Shows `key`'s diff in `shownDiff` and keeps it current; nil stops.
     func showDiff(_ key: DiffKey?) {
+        guard key != diffing else { return }
         diffing = key
-        if let key { conn?.send(.diff(folder: key.folder, path: key.path)) }
+        shownDiff = nil
+        diffAsked = false
+        askDiff()
+    }
+
+    private func askDiff() {
+        guard let d = diffing else { return }
+        if diffAsked { diffAgain = true; return }
+        diffAsked = true
+        conn?.send(.diff(folder: d.folder, path: d.path))
     }
 
     struct FolderFiles {
@@ -264,10 +277,13 @@ final class Daemon {
             watched[id] = nil
         case let .files(folder, branch, entries, truncated):
             if watched[folder] != nil { files[folder] = FolderFiles(branch: branch, tree: FileTree(entries), truncated: truncated) }
-            if let d = diffing, d.folder == folder { conn?.send(.diff(folder: folder, path: d.path)) }
+            if diffing?.folder == folder { askDiff() }
         case let .diffed(folder, path, lines, truncated):
             let key = DiffKey(folder: folder, path: path)
-            if key == diffing { shownDiff = (key, lines, truncated) }
+            guard key == diffing else { return }
+            shownDiff = (key, lines, truncated)
+            diffAsked = false
+            if diffAgain { diffAgain = false; askDiff() }
         case let .sessionChanged(s):
             let old = sessions.first { $0.id == s.id }?.state
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }
