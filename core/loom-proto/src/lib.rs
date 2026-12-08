@@ -182,6 +182,10 @@ pub enum DaemonMsg {
     Done,
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 /// One thing in a chat. Text is capped so any item fits a frame.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -206,9 +210,14 @@ pub enum ChatKind {
         result: Option<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         failed: bool,
-        /// For edits: the lines taken out ("-") and put in ("+"), capped.
+        /// For edits: the lines taken out ("-") and put in ("+") with a little context (" "), capped.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         diff: Vec<String>,
+        /// For edits: how many lines it adds and removes in all (the diff may show fewer).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        added: u32,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        removed: u32,
     },
     /// The agent asks to use a tool. `allowed` once answered.
     Ask {

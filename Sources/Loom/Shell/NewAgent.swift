@@ -76,7 +76,7 @@ private struct NewAgentForm: View {
             }
             .labelsHidden()
             if let path = daemon.folders.first(where: { $0.id == folder })?.path {
-                Text(failure ?? "Runs in \((path as NSString).abbreviatingWithTildeInPath). You can switch between chat and terminal between turns; it’s the same session.")
+                Text(failure ?? "Runs in \((path as NSString).abbreviatingWithTildeInPath)." + (agent == .claude ? " You can switch between chat and terminal between turns; it’s the same session." : ""))
                     .loomText(.footnote)
                     .foregroundStyle(failure == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
             }

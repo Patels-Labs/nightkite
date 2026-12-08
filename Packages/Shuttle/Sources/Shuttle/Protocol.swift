@@ -127,7 +127,8 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
         /// The agent's words; grows while it streams.
         case text(String)
         /// `arg`: what it's called on. `result` once done. `diff`: an edit's lines, each "-" or "+" first.
-        case tool(tool: String, arg: String, result: String?, failed: Bool, diff: [String])
+        /// `added`/`removed`: the edit's whole size (`diff` may show only part of it).
+        case tool(tool: String, arg: String, result: String?, failed: Bool, diff: [String], added: UInt32 = 0, removed: UInt32 = 0)
         /// It asks to use a tool; `allowed` once answered.
         case ask(request: String, tool: String, title: String, arg: String, allowed: Bool?)
         case meta(String)
@@ -138,7 +139,7 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
         self.kind = kind
     }
 
-    private enum K: String, CodingKey { case id, kind, text, tool, arg, result, failed, diff, request, title, allowed }
+    private enum K: String, CodingKey { case id, kind, text, tool, arg, result, failed, diff, added, removed, request, title, allowed }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -150,7 +151,8 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
         case "tool":
             kind = .tool(tool: try c.decode(String.self, forKey: .tool), arg: try c.decodeIfPresent(String.self, forKey: .arg) ?? "",
                          result: try c.decodeIfPresent(String.self, forKey: .result), failed: try c.decodeIfPresent(Bool.self, forKey: .failed) ?? false,
-                         diff: try c.decodeIfPresent([String].self, forKey: .diff) ?? [])
+                         diff: try c.decodeIfPresent([String].self, forKey: .diff) ?? [],
+                         added: try c.decodeIfPresent(UInt32.self, forKey: .added) ?? 0, removed: try c.decodeIfPresent(UInt32.self, forKey: .removed) ?? 0)
         case "ask":
             kind = .ask(request: try c.decode(String.self, forKey: .request), tool: try c.decode(String.self, forKey: .tool),
                         title: try c.decode(String.self, forKey: .title), arg: try c.decodeIfPresent(String.self, forKey: .arg) ?? "",

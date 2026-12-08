@@ -127,7 +127,9 @@ final class Daemon {
     /// Keeps `chats[session]` current until a matching `unfollow`. Counted, like `watch`.
     func follow(_ session: String) {
         followed[session, default: 0] += 1
-        if followed[session] == 1 { Task { await request(.chatAttach(session: session)) } }
+        guard followed[session] == 1 else { return }
+        // In order with a later `unfollow`'s detach; with no connection yet, connecting attaches it.
+        if let conn { conn.send(ClientMsg.chatAttach(session: session).frame(req: 0)) } else { Task { await start() } }
     }
 
     func unfollow(_ session: String) {

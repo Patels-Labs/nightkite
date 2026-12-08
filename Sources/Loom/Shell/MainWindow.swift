@@ -95,16 +95,17 @@ private struct Toolbar: View {
 private struct Breadcrumb: View {
     let daemon: Daemon
     let workspace: Workspace
-    @State private var failure: String?
+    /// An error from switching views, and which session it's about.
+    @State private var failure: (session: String, message: String)?
 
     /// Chat or Terminal: the same session, restarted in the other view (only between turns).
     private func viewSwitch(_ s: Session) -> some View {
         Picker("Session view", selection: Binding(get: { s.chat }, set: { chat in
             Task {
                 if case let .error(message) = await daemon.request(.setView(session: s.id, chat: chat)) {
-                    failure = message
+                    failure = (s.id, message)
                     try? await Task.sleep(for: .seconds(4))
-                    failure = nil
+                    if failure?.message == message { failure = nil }
                 }
             }
         })) {
@@ -130,9 +131,10 @@ private struct Breadcrumb: View {
                     Text(s.title).fontWeight(.semibold)
                 }
                 .padding(.horizontal, 6)
-                Text(failure ?? s.summary).font(.system(size: 12)).foregroundStyle(failure == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                let error = failure?.session == s.id ? failure?.message : nil
+                Text(error ?? s.summary).font(.system(size: 12)).foregroundStyle(error == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
                     .padding(.leading, Space.s4)
-                    .id(failure ?? s.summary)
+                    .id(error ?? s.summary)
                     .transition(.opacity)
                 Spacer(minLength: Space.s8)
                 if s.agent == .claude { viewSwitch(s) }

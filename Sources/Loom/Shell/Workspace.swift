@@ -10,6 +10,8 @@ final class Workspace {
     private(set) var tabs: [String] = []
     var selected: String? { didSet { save() } }
     var newAgentShown = false
+    /// What you've typed to each chat and not sent yet, so it survives switching sessions and views.
+    var drafts: [String: String] = [:]
 
     private init() {
         let saved = UserDefaults.standard.dictionary(forKey: Self.key)

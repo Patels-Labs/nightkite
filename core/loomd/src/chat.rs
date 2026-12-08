@@ -16,6 +16,8 @@ use crate::terminal::Out;
 const MAX_TEXT: usize = 200_000;
 const MAX_LINE: usize = 300;
 const MAX_DIFF_LINES: usize = 40;
+/// Unchanged lines shown either side of a change.
+const CONTEXT: usize = 3;
 
 /// A chat's conversation and who's following it. Outlives its process (not the daemon), so switching views or
 /// resuming keeps what was said.
@@ -109,7 +111,8 @@ impl Chat {
                         Some("tool_use") => {
                             self.streaming = None;
                             let (tool, input) = (s(block, "name"), &block["input"]);
-                            let id = self.push(ChatKind::Tool { tool: tool.clone(), arg: arg(&tool, input), result: None, failed: false, diff: diff(&tool, input) });
+                            let (diff, added, removed) = diff(&tool, input);
+                            let id = self.push(ChatKind::Tool { tool: tool.clone(), arg: arg(&tool, input), result: None, failed: false, diff, added, removed });
                             self.tools.insert(s(block, "id"), id);
                             state = Some((SessionState::Working, hooks::doing(&tool, Some(input))));
                         }
@@ -259,27 +262,30 @@ fn arg(tool: &str, input: &Value) -> String {
     cap(a.lines().next().unwrap_or(""), MAX_LINE)
 }
 
-/// An edit's lines out and in, each prefixed "-" or "+"; lines both share at the start and end are context, " ".
-fn diff(tool: &str, input: &Value) -> Vec<String> {
+/// An edit's lines out and in, each prefixed "-" or "+", with up to three unchanged lines (" ") either side; and how
+/// many lines it adds and removes in all.
+fn diff(tool: &str, input: &Value) -> (Vec<String>, u32, u32) {
     let get = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
     let (old, new) = match tool {
         "Edit" => (get("old_string"), get("new_string")),
         "Write" => ("", get("content")),
-        _ => return vec![],
+        _ => return (vec![], 0, 0),
     };
     let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
     let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
     let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
     let ctx = |l: &&str| format!(" {l}");
-    old[..head]
+    let (out, inn) = (&old[head..old.len() - tail], &new[head..new.len() - tail]);
+    let lines = old[head.saturating_sub(CONTEXT)..head]
         .iter()
         .map(ctx)
-        .chain(old[head..old.len() - tail].iter().map(|l| format!("-{l}")))
-        .chain(new[head..new.len() - tail].iter().map(|l| format!("+{l}")))
-        .chain(new[new.len() - tail..].iter().map(ctx))
+        .chain(out.iter().map(|l| format!("-{l}")))
+        .chain(inn.iter().map(|l| format!("+{l}")))
+        .chain(new[new.len() - tail..][..tail.min(CONTEXT)].iter().map(ctx))
         .take(MAX_DIFF_LINES)
         .map(|l| cap(&l, MAX_LINE))
-        .collect()
+        .collect();
+    (lines, inn.len() as u32, out.len() as u32)
 }
 
 /// A tool's result in a line: its first line, or how many lines it has.
@@ -384,7 +390,7 @@ mod tests {
             vec![
                 ChatKind::User { text: "write a file".into() },
                 ChatKind::Text { text: "Writing it.".into() },
-                ChatKind::Tool { tool: "Write".into(), arg: "/a/b.txt".into(), result: Some("File created".into()), failed: false, diff: vec!["+hi".into(), "+there".into()] },
+                ChatKind::Tool { tool: "Write".into(), arg: "/a/b.txt".into(), result: Some("File created".into()), failed: false, diff: vec!["+hi".into(), "+there".into()], added: 2, removed: 0 },
                 ChatKind::Ask { request: "r1".into(), tool: "Write".into(), title: "Allow Claude to edit this file?".into(), arg: "/a/b.txt".into(), allowed: Some(true) },
                 ChatKind::Meta { text: "Worked for 1m 12s".into() },
             ]
@@ -404,7 +410,11 @@ mod tests {
         assert_eq!(cap("héllo", 2), "h…");
         assert_eq!(cap("a\u{0}b\nc", 10), "ab\nc");
         let edit = serde_json::json!({"old_string": "fn a() {\n    x\n}", "new_string": "fn a() {\n    y\n    z\n}"});
-        assert_eq!(diff("Edit", &edit), vec![" fn a() {", "-    x", "+    y", "+    z", " }"]);
+        assert_eq!(diff("Edit", &edit), (vec![" fn a() {".to_string(), "-    x".into(), "+    y".into(), "+    z".into(), " }".into()], 2, 1));
+        let long = serde_json::json!({"old_string": "a\nb\nc\nd\ne\nx", "new_string": "a\nb\nc\nd\ne\ny"});
+        assert_eq!(diff("Edit", &long).0, vec![" c", " d", " e", "-x", "+y"]);
+        let write = serde_json::json!({"content": "l\n".repeat(200)});
+        assert_eq!((diff("Write", &write).0.len(), diff("Write", &write).1), (MAX_DIFF_LINES, 200));
         let sub = serde_json::json!({"type":"assistant","parent_tool_use_id":"t9","message":{"content":[{"type":"text","text":"inner"}]}});
         assert_eq!(c.apply(&sub), None);
     }

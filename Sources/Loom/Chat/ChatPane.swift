@@ -10,39 +10,42 @@ struct ChatPane: View {
     let daemon: Daemon
     let folder: Folder?
 
-    @State private var draft = ""
     @State private var failure: String?
     @State private var openTools: Set<UInt32> = []
     @FocusState private var composing: Bool
 
     private var items: [ChatItem] { daemon.chats[session.id] ?? [] }
+    /// Sending is for between turns; the daemon refuses it otherwise.
+    private var canSend: Bool { session.state == .idle || session.state == .ended }
+    private var draft: String {
+        get { Workspace.shared.drafts[session.id] ?? "" }
+        nonmutating set { Workspace.shared.drafts[session.id] = newValue.isEmpty ? nil : newValue }
+    }
 
     var body: some View {
         let blocks = Block.from(items)
-        ZStack(alignment: .bottom) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: Space.s16) {
-                        if blocks.isEmpty {
-                            Text("Claude is ready in \(folder?.name ?? "this folder"). What should it do?")
-                                .loomText(.footnote)
-                                .frame(maxWidth: .infinity)
-                        }
-                        ForEach(blocks) { block(for: $0, last: $0.id == blocks.last?.id) }
-                        Color.clear.frame(height: 1).id("end")
-                    }
-                    .frame(maxWidth: 680)
-                    .padding(.horizontal, Space.s24)
-                    .padding(.top, 96)
-                    .padding(.bottom, 140)  // clear of the composer
-                    .frame(maxWidth: .infinity)
+        let firstAsk = blocks.first { if case .ask = $0.kind { true } else { false } }?.id
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: Space.s16) {
+                // Only once it has loaded: an existing chat would flash this while its items arrive.
+                if blocks.isEmpty && daemon.chats[session.id] != nil {
+                    Text("Claude is ready in \(folder?.name ?? "this folder"). What should it do?")
+                        .loomText(.footnote)
+                        .frame(maxWidth: .infinity)
                 }
-                .scrollIndicators(.never)
-                .defaultScrollAnchor(.bottom)
-                .onChange(of: Self.tail(items)) { proxy.scrollTo("end", anchor: .bottom) }
+                ForEach(blocks) { block(for: $0, last: $0.id == blocks.last?.id, primaryAsk: $0.id == firstAsk) }
             }
-            composer
+            .frame(maxWidth: 680)
+            .padding(.horizontal, Space.s24)
+            .padding(.top, 96)
+            .padding(.bottom, Space.s16)
+            .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.never)
+        // Starts at the end, and stays there as the conversation grows, unless you've scrolled up to read.
+        .defaultScrollAnchor(.bottom)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .onAppear {
             daemon.follow(session.id)
             composing = true
@@ -50,14 +53,8 @@ struct ChatPane: View {
         .onDisappear { daemon.unfollow(session.id) }
     }
 
-    /// Changes as the conversation grows, streaming text included.
-    private static func tail(_ items: [ChatItem]) -> Int {
-        guard let last = items.last else { return 0 }
-        if case let .text(t) = last.kind { return Int(last.id) << 20 | t.utf8.count }
-        return Int(last.id) << 20
-    }
-
-    @ViewBuilder private func block(for b: Block, last: Bool) -> some View {
+    // ponytail: every delta rebuilds the blocks and re-parses visible Markdown; cache per item if long chats lag.
+    @ViewBuilder private func block(for b: Block, last: Bool, primaryAsk: Bool) -> some View {
         switch b.kind {
         case let .user(text):
             Text(text)
@@ -66,37 +63,39 @@ struct ChatPane: View {
                 .textSelection(.enabled)
                 .padding(.horizontal, Space.s16)
                 .padding(.vertical, Space.s8)
-                .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 .frame(maxWidth: 480, alignment: .trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityLabel("You: \(text)")
         case let .text(text):
             Text(Self.markdown(text))
                 .loomText(.body)
                 .lineSpacing(4)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel("Claude: \(text)")
         case let .tools(tools):
             ToolsFold(tools: tools, open: openTools.contains(b.id), running: last && session.state == .working) {
                 withAnimation(Motion.smooth.animation) {
                     if openTools.remove(b.id) == nil { openTools.insert(b.id) }
                 }
             }
-        case let .edit(tool, arg, diff, result):
-            EditCard(file: arg, folder: folder?.path, diff: diff, failed: result)
+        case let .edit(arg, diff, added, removed, failed):
+            EditCard(file: arg, folder: folder?.path, diff: diff, added: added, removed: removed, failed: failed)
         case let .ask(request, tool, title, arg):
-            AskCard(title: title, why: "\(tool == "Bash" ? "A command" : tool) in \(folder?.name ?? "this folder")", arg: tool == "Bash" ? "$ \(arg)" : arg) { allow in
-                Task { await answer(request, allow) }
+            AskCard(title: title, why: "\(tool == "Bash" ? "A command" : tool) in \(folder?.name ?? "this folder")",
+                    arg: tool == "Bash" ? "$ \(arg)" : arg, primary: primaryAsk) { allow in
+                await answer(request, allow)
             }
-            .transition(.opacity.combined(with: .offset(y: 8)))
         case let .meta(text):
             Text(text).loomText(.footnote).textSelection(.enabled)
         }
     }
 
     private var composer: some View {
-        let working = session.state == .working || session.state == .needsYou
+        let text = Binding(get: { draft }, set: { draft = $0 })
         return VStack(alignment: .leading, spacing: Space.s8) {
-            TextField(session.state == .ended ? "Message Claude to pick up where it left off" : "Reply to Claude", text: $draft, axis: .vertical)
+            TextField(session.state == .ended ? "Message Claude to pick up where it left off" : "Reply to Claude", text: text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .focused($composing)
@@ -104,12 +103,12 @@ struct ChatPane: View {
             HStack(spacing: Space.s8) {
                 if let failure { Text(failure).loomText(.footnote).foregroundStyle(.red).lineLimit(1) }
                 Spacer(minLength: 0)
-                if working {
+                if !canSend {
                     Button { Task { await daemon.request(.chatInterrupt(session: session.id)) } } label: {
                         Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold))
                     }
                     .buttonStyle(SendButtonStyle())
-                    .help("Stop")
+                    .help(session.state == .needsYou ? "Stop instead of answering" : "Stop")
                     .accessibilityLabel("Stop")
                 } else {
                     Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)) }
@@ -131,19 +130,23 @@ struct ChatPane: View {
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, session.state == .idle || session.state == .ended else { return }
+        guard !text.isEmpty, canSend else { return }
         draft = ""
         failure = nil
         Task {
             if case let .error(message) = await daemon.request(.chatSend(session: session.id, text: text)) {
                 failure = message
-                if draft.isEmpty { draft = text }  // give it back
+                draft = draft.isEmpty ? text : text + "\n" + draft  // give it back, ahead of anything typed since
             }
         }
     }
 
     private func answer(_ request: String, _ allow: Bool) async {
-        if case let .error(message) = await daemon.request(.chatAnswer(session: session.id, request: request, allow: allow)) { failure = message }
+        if case let .error(message) = await daemon.request(.chatAnswer(session: session.id, request: request, allow: allow)) {
+            failure = message
+        } else {
+            failure = nil
+        }
     }
 
     /// Inline Markdown (bold, italics, code, links), keeping the agent's line breaks.
@@ -160,7 +163,7 @@ struct Block: Identifiable, Equatable {
     enum Kind: Equatable {
         case user(String), text(String), meta(String)
         case tools([ChatItem])
-        case edit(tool: String, arg: String, diff: [String], failed: Bool)
+        case edit(arg: String, diff: [String], added: UInt32, removed: UInt32, failed: Bool)
         case ask(request: String, tool: String, title: String, arg: String)
     }
 
@@ -171,8 +174,8 @@ struct Block: Identifiable, Equatable {
             case let .user(t): out.append(Block(id: it.id, kind: .user(t)))
             case let .text(t): if !t.isEmpty { out.append(Block(id: it.id, kind: .text(t))) }
             case let .meta(t): if !t.isEmpty { out.append(Block(id: it.id, kind: .meta(t))) }
-            case let .tool(tool, arg, _, failed, diff) where !diff.isEmpty:
-                out.append(Block(id: it.id, kind: .edit(tool: tool, arg: arg, diff: diff, failed: failed)))
+            case let .tool(_, arg, _, failed, diff, added, removed) where !diff.isEmpty:
+                out.append(Block(id: it.id, kind: .edit(arg: arg, diff: diff, added: added, removed: removed, failed: failed)))
             case .tool:
                 if case let .tools(run) = out.last?.kind, let first = out.last?.id {
                     out[out.count - 1] = Block(id: first, kind: .tools(run + [it]))
@@ -213,7 +216,8 @@ private struct ToolsFold: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(tools.count) steps, \(open ? "shown" : "hidden")")
+            .accessibilityLabel(tools.count == 1 ? "1 step" : "\(tools.count) steps")
+            .accessibilityValue(open ? "expanded" : "collapsed")
             if open {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(tools.compactMap(Row.init)) { $0 }
@@ -222,7 +226,7 @@ private struct ToolsFold: View {
                 .transition(.opacity)
             } else if let current, current.result == nil {
                 HStack(spacing: Space.s8) {
-                    ProgressView().controlSize(.small).frame(width: 16, height: 16)
+                    ProgressView().controlSize(.small).frame(width: 16, height: 16).accessibilityLabel("Running")
                     Text(current.arg.isEmpty ? current.tool : current.arg).font(.system(size: 12, design: .monospaced)).lineLimit(1)
                     Spacer(minLength: 0)
                     Text("Running").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -241,7 +245,7 @@ private struct ToolsFold: View {
         let failed: Bool
 
         init?(_ item: ChatItem) {
-            guard case let .tool(tool, arg, result, failed, _) = item.kind else { return nil }
+            guard case let .tool(tool, arg, result, failed, _, _, _) = item.kind else { return nil }
             (id, self.tool, self.arg, self.result, self.failed) = (item.id, Self.name(tool), arg, result, failed)
         }
 
@@ -275,10 +279,11 @@ private struct EditCard: View {
     let file: String
     let folder: String?
     let diff: [String]
+    let added: UInt32
+    let removed: UInt32
     let failed: Bool
 
     var body: some View {
-        let added = diff.count { $0.hasPrefix("+") }, removed = diff.count { $0.hasPrefix("-") }
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.s8) {
                 Image(systemName: "doc").foregroundStyle(.secondary)
@@ -322,7 +327,18 @@ private struct AskCard: View {
     let title: String
     let why: String
     let arg: String
-    let answer: (Bool) -> Void
+    /// The first open question takes ⌘↩.
+    let primary: Bool
+    let answer: (Bool) async -> Void
+    @State private var answering = false
+
+    private func reply(_ allow: Bool) {
+        answering = true
+        Task {
+            await answer(allow)
+            answering = false
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s8) {
@@ -335,9 +351,11 @@ private struct AskCard: View {
             }
             HStack(spacing: Space.s8) {
                 Spacer(minLength: 0)
-                Button("Deny") { answer(false) }.buttonStyle(QuietCapsuleButtonStyle())
-                Button("Allow") { answer(true) }.buttonStyle(ProminentButtonStyle()).keyboardShortcut(.return, modifiers: .command)
+                Button("Deny") { reply(false) }.buttonStyle(QuietCapsuleButtonStyle())
+                Button("Allow") { reply(true) }.buttonStyle(ProminentButtonStyle())
+                    .keyboardShortcut(primary ? KeyboardShortcut(.return, modifiers: .command) : nil)
             }
+            .disabled(answering)
         }
         .loomText(.body)
         .padding(EdgeInsets(top: Space.s12, leading: Space.s16, bottom: Space.s12, trailing: Space.s12))

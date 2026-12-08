@@ -167,11 +167,11 @@ private final class Mutex: @unchecked Sendable {
 }
 
 @Test func chatItemsDecodeAsTheDaemonSendsThem() throws {
-    let json = #"{"type":"chat","session":"s1","reset":true,"items":[{"id":1,"kind":"user","text":"hi"},{"id":2,"kind":"tool","tool":"Edit","arg":"a.rs","diff":["-x","+y"]},{"id":3,"kind":"ask","request":"r1","tool":"Bash","title":"Allow?","arg":"ls","allowed":true},{"id":4,"kind":"sparkle"}]}"#
+    let json = #"{"type":"chat","session":"s1","reset":true,"items":[{"id":1,"kind":"user","text":"hi"},{"id":2,"kind":"tool","tool":"Edit","arg":"a.rs","diff":["-x","+y"],"added":1,"removed":1},{"id":3,"kind":"ask","request":"r1","tool":"Bash","title":"Allow?","arg":"ls","allowed":true},{"id":4,"kind":"sparkle"}]}"#
     let m = try #require(DaemonMsg(json: Data(json.utf8)))
     #expect(m == .chat(session: "s1", items: [
         ChatItem(id: 1, kind: .user("hi")),
-        ChatItem(id: 2, kind: .tool(tool: "Edit", arg: "a.rs", result: nil, failed: false, diff: ["-x", "+y"])),
+        ChatItem(id: 2, kind: .tool(tool: "Edit", arg: "a.rs", result: nil, failed: false, diff: ["-x", "+y"], added: 1, removed: 1)),
         ChatItem(id: 3, kind: .ask(request: "r1", tool: "Bash", title: "Allow?", arg: "ls", allowed: true)),
         ChatItem(id: 4, kind: .meta("")),
     ], reset: true))
