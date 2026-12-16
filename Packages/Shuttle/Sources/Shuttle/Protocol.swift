@@ -211,7 +211,8 @@ public enum ClientMsg: Sendable, Equatable {
     case relaySet(connect: Bool? = nil, answer: Bool? = nil)
     /// A one-time pairing code: replies `relayOffer`.
     case relayPair
-    case relayConfirm(accept: Bool)
+    /// Answers the pairing whose digits you compared.
+    case relayConfirm(digits: String, accept: Bool)
     case relayForget(key: String)
 
     var json: [String: Any] {
@@ -251,7 +252,7 @@ public enum ClientMsg: Sendable, Equatable {
         case let .setView(session, chat): ["type": "setView", "session": session, "chat": chat]
         case let .relaySet(connect, answer): ["type": "relaySet", "connect": connect as Any? ?? null, "answer": answer as Any? ?? null]
         case .relayPair: ["type": "relayPair"]
-        case let .relayConfirm(accept): ["type": "relayConfirm", "accept": accept]
+        case let .relayConfirm(digits, accept): ["type": "relayConfirm", "digits": digits, "accept": accept]
         case let .relayForget(key): ["type": "relayForget", "key": key]
         }
     }

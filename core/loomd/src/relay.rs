@@ -24,8 +24,9 @@ use crate::{connection, reply, Shared};
 
 const DEFAULT_PORT: u16 = 7347;
 const OFFER_SECS: u64 = 600;
-/// Wrong secrets a pairing code takes before it's withdrawn.
-const TRIES: u32 = 3;
+/// Devices still in their handshake at once; more are turned away.
+const HANDSHAKES: u32 = 16;
+const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 const PAIR_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Serialize, Deserialize, Default)]
@@ -51,8 +52,9 @@ pub struct Relay {
     connect: bool,
     pub answer: bool,
     offer: Option<Offer>,
-    /// The device waiting for you to compare digits: true lets it in.
-    pending: Option<oneshot::Sender<bool>>,
+    /// The device waiting for you to compare digits, by its digits: true lets it in.
+    pending: Option<(String, oneshot::Sender<bool>)>,
+    handshakes: u32,
     endpoint: Option<quinn::Endpoint>,
     bound: Option<SocketAddr>,
     /// Connected devices, by their connection's id.
@@ -62,7 +64,6 @@ pub struct Relay {
 struct Offer {
     secret: [u8; 32],
     expires: u64,
-    tries: u32,
 }
 
 pub struct Live {
@@ -80,7 +81,16 @@ fn now() -> u64 {
 
 impl Relay {
     pub fn load(path: PathBuf) -> Relay {
-        let saved: Saved = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let saved: Saved = match std::fs::read(&path) {
+            Err(_) => Saved::default(),
+            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
+                // A new key would unpair every device: keep the old file for a person to look at.
+                let bad = path.with_extension("json.bad");
+                eprintln!("loomd: can't read {} ({e}); moved to {}, devices must pair again", path.display(), bad.display());
+                let _ = std::fs::rename(&path, &bad);
+                Saved::default()
+            }),
+        };
         let (private, fresh) = match unhex(&saved.key).filter(|k| k.len() == 32) {
             Some(k) => (k, false),
             None => (builder(wire::CONNECT).generate_keypair().expect("randomness").private, true),
@@ -89,7 +99,7 @@ impl Relay {
         let mut dh = snow::resolvers::CryptoResolver::resolve_dh(&snow::resolvers::DefaultResolver, &snow::params::DHChoice::Curve25519).expect("X25519");
         dh.set(&private);
         let public = dh.pubkey().to_vec();
-        let relay = Relay { path, private, public, devices: saved.devices, connect: saved.connect, answer: saved.answer, offer: None, pending: None, endpoint: None, bound: None, live: HashMap::new() };
+        let relay = Relay { path, private, public, devices: saved.devices, connect: saved.connect, answer: saved.answer, offer: None, pending: None, handshakes: 0, endpoint: None, bound: None, live: HashMap::new() };
         if fresh {
             relay.save();
         }
@@ -118,10 +128,11 @@ impl Relay {
 }
 
 /// What a device may ask. Starting programs, settings, folders and Relay itself stay with the Mac.
+/// ponytail: no Search yet: one search at a time daemon-wide, so a device's would cancel the app's.
 pub fn allowed(msg: &ClientMsg, answer: bool) -> Result<(), String> {
     use ClientMsg::*;
     match msg {
-        Hello { .. } | Subscribe | Attach { .. } | Detach { .. } | Peek { .. } | Search { .. } | Diff { .. } | WatchFiles { .. } | UnwatchFiles { .. } | ChatAttach { .. } | ChatDetach { .. } => Ok(()),
+        Hello { .. } | Subscribe | Attach { .. } | Detach { .. } | Peek { .. } | Diff { .. } | WatchFiles { .. } | UnwatchFiles { .. } | ChatAttach { .. } | ChatDetach { .. } => Ok(()),
         ChatAnswer { .. } | ChatSend { .. } | ChatInterrupt { .. } if answer => Ok(()),
         ChatAnswer { .. } | ChatSend { .. } | ChatInterrupt { .. } => Err("answering from devices is turned off on the Mac".into()),
         _ => Err("devices can't do that".into()),
@@ -153,13 +164,18 @@ pub fn handle(msg: ClientMsg, daemon: &Shared) -> Result<DaemonMsg, String> {
             let mut secret = [0u8; 32];
             unsafe { libc::arc4random_buf(secret.as_mut_ptr().cast(), secret.len()) };
             let expires = now() + OFFER_SECS;
-            d.relay.offer = Some(Offer { secret, expires, tries: 0 });
+            d.relay.offer = Some(Offer { secret, expires });
             let hosts = if bound.ip().is_unspecified() { hosts() } else { vec![bound.ip().to_string()] };
             let url = format!("loom://pair?key={}&secret={}&port={}&hosts={}", hex(&d.relay.public), hex(&secret), bound.port(), hosts.join(","));
             Ok(DaemonMsg::RelayOffer { url, expires })
         }
-        ClientMsg::RelayConfirm { accept } => {
-            let pending = daemon.borrow_mut().relay.pending.take().ok_or("no device is pairing")?;
+        ClientMsg::RelayConfirm { digits, accept } => {
+            let mut d = daemon.borrow_mut();
+            // The digits say which device this answers, so a newer one that took its place can't be let in by it.
+            if d.relay.pending.as_ref().is_none_or(|(p, _)| *p != digits) {
+                return Err("that device is no longer pairing".into());
+            }
+            let (_, pending) = d.relay.pending.take().expect("checked");
             pending.send(accept).map_err(|_| "that device gave up".to_string())?;
             Ok(DaemonMsg::Done)
         }
@@ -207,6 +223,7 @@ pub fn start(daemon: &Shared) {
             match server_config().and_then(|c| quinn::Endpoint::server(c, addr)) {
                 Ok(e) => break e,
                 Err(e) if e.kind() == io::ErrorKind::AddrInUse && tries < 10 => tries += 1,
+                // ponytail: gives up until the switch is turned off and on; retry in the background if that shows.
                 Err(e) => {
                     eprintln!("loomd: relay can't listen on {addr}: {e}");
                     return tell(&daemon);
@@ -226,9 +243,13 @@ pub fn start(daemon: &Shared) {
         eprintln!("loomd: relay listening on {:?}", daemon.borrow().relay.bound);
         tell(&daemon);
         while let Some(incoming) = endpoint.accept().await {
-            if daemon.borrow().handing_over {
-                incoming.refuse();
-                continue;
+            {
+                let mut d = daemon.borrow_mut();
+                if d.handing_over || d.relay.handshakes >= HANDSHAKES {
+                    incoming.refuse();
+                    continue;
+                }
+                d.relay.handshakes += 1;
             }
             let d = daemon.clone();
             tokio::task::spawn_local(async move {
@@ -249,6 +270,7 @@ pub fn stop(daemon: &Shared) {
         }
         d.relay.bound = None;
         d.relay.offer = None;
+        d.relay.pending = None;
         d.relay.live.values().for_each(|l| l.kill.notify_one());
     }
     tell(daemon);
@@ -280,10 +302,24 @@ fn server_config() -> io::Result<quinn::ServerConfig> {
     Ok(config)
 }
 
-/// One device: the handshake, pairing if it's new, then its connection until it leaves or is forgotten.
-async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
+struct Handshake {
+    quic: quinn::Connection,
+    tx: quinn::SendStream,
+    rx: quinn::RecvStream,
+    t: snow::StatelessTransportState,
+    /// The device's public key, hex.
+    key: String,
+    name: String,
+    digits: String,
+    pairing: bool,
+}
+
+/// The QUIC connection and Noise handshake. A wrong pairing secret fails here, on the device's first message, and
+/// leaves the code in place: it's 256 bits, so there's nothing to gain by guessing, and a cap on tries would only let
+/// a stranger cancel your code.
+async fn handshake(incoming: quinn::Incoming, daemon: &Shared) -> io::Result<Handshake> {
     let quic = incoming.await.map_err(io::Error::other)?;
-    let (mut tx, mut rx) = tokio::time::timeout(Duration::from_secs(10), quic.accept_bi()).await.map_err(io::Error::other)?.map_err(io::Error::other)?;
+    let (mut tx, mut rx) = quic.accept_bi().await.map_err(io::Error::other)?;
     let mut mode = [0u8; 1];
     AsyncReadExt::read_exact(&mut rx, &mut mode).await?;
     let pairing = match mode[0] {
@@ -292,15 +328,11 @@ async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
         _ => return Err(io::Error::other("unknown mode")),
     };
     let msg1 = wire::recv_msg(&mut rx).await?;
-
     let private = daemon.borrow().relay.private.clone();
     let mut hs = if pairing {
-        let secret = {
-            let d = daemon.borrow();
-            match &d.relay.offer {
-                Some(o) if o.expires > now() => o.secret,
-                _ => return Err(io::Error::other("pairing without a current code")),
-            }
+        let secret = match &daemon.borrow().relay.offer {
+            Some(o) if o.expires > now() => o.secret,
+            _ => return Err(io::Error::other("pairing without a current code")),
         };
         builder(wire::PAIR).local_private_key(&private).and_then(|b| b.psk(1, &secret)).and_then(|b| b.build_responder())
     } else {
@@ -308,21 +340,7 @@ async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
     }
     .map_err(io::Error::other)?;
     let mut payload = vec![0u8; msg1.len()];
-    let n = match hs.read_message(&msg1, &mut payload) {
-        Ok(n) => n,
-        Err(e) => {
-            if pairing {
-                let mut d = daemon.borrow_mut();
-                if let Some(o) = &mut d.relay.offer {
-                    o.tries += 1;
-                    if o.tries >= TRIES {
-                        d.relay.offer = None;
-                    }
-                }
-            }
-            return Err(io::Error::other(format!("handshake: {e}")));
-        }
-    };
+    let n = hs.read_message(&msg1, &mut payload).map_err(|e| io::Error::other(format!("handshake: {e}")))?;
     let key = hex(hs.get_remote_static().ok_or_else(|| io::Error::other("no device key"))?);
     let name: String = String::from_utf8_lossy(&payload[..n]).trim().chars().take(40).collect();
     if pairing {
@@ -335,15 +353,33 @@ async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
     wire::send_msg(&mut tx, &msg2[..n]).await?;
     let digits = wire::digits(hs.get_handshake_hash());
     let t = hs.into_stateless_transport_mode().map_err(io::Error::other)?;
+    Ok(Handshake { quic, tx, rx, t, key, name, digits, pairing })
+}
+
+/// One device: the handshake, pairing if it's new, then its connection until it leaves or is forgotten.
+async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
+    let shook = tokio::time::timeout(HANDSHAKE_WAIT, handshake(incoming, &daemon)).await;
+    daemon.borrow_mut().relay.handshakes -= 1;
+    let Handshake { quic, mut tx, mut rx, t, key, name, digits, pairing } = shook.map_err(|_| io::Error::other("handshake timed out"))??;
     let (mut sent, mut got) = (0u64, 0u64);
 
     if pairing {
         let (yes, answer) = oneshot::channel();
-        daemon.borrow_mut().relay.pending = Some(yes); // an older one still waiting is refused
+        daemon.borrow_mut().relay.pending = Some((digits.clone(), yes)); // an older one still waiting is refused
         let name = if name.is_empty() { "A device".to_string() } else { name };
-        tell_msg(&daemon, DaemonMsg::RelayPairing { name: name.clone(), digits });
-        if !tokio::time::timeout(PAIR_WAIT, answer).await.ok().and_then(|r| r.ok()).unwrap_or(false) {
-            wire::write_sealed(&mut tx, &t, &mut sent, b"n").await?;
+        // Awaited, not dropped on a full queue: this one isn't sent again.
+        let outs: Vec<crate::Out> = {
+            let d = daemon.borrow();
+            d.subscribers.iter().filter(|(c, _)| !d.relay.live.contains_key(c)).map(|(_, o)| o.clone()).collect()
+        };
+        let frame = reply(None, DaemonMsg::RelayPairing { name: name.clone(), digits });
+        for out in outs {
+            let _ = out.send(frame.clone()).await;
+        }
+        let accepted = tokio::time::timeout(PAIR_WAIT, answer).await.ok().and_then(|r| r.ok()).unwrap_or(false);
+        // It may have gone (or Relay was turned off) while you were looking.
+        if !accepted || quic.close_reason().is_some() || !daemon.borrow().relay.connect {
+            let _ = wire::write_sealed(&mut tx, &t, &mut sent, b"n").await;
             let _ = tx.finish();
             let _ = tokio::time::timeout(Duration::from_secs(2), tx.stopped()).await;
             return Ok(());
@@ -354,11 +390,18 @@ async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
         d.relay.save();
     }
     wire::write_sealed(&mut tx, &t, &mut sent, b"y").await?;
+    // Noise IK's first message can be replayed by anyone who saw it, so the device counts as connected only once
+    // it has sent something sealed with this session's keys.
+    let first = tokio::time::timeout(HANDSHAKE_WAIT, wire::read_sealed(&mut rx, &t, &mut got)).await.map_err(|_| io::Error::other("no first message"))??;
 
     let (ours, theirs) = tokio::net::UnixStream::pair()?;
     let kill = Rc::new(Notify::new());
     let conn = {
         let mut d = daemon.borrow_mut();
+        // Forgotten, or Relay turned off, since the handshake.
+        if !d.relay.connect || !d.relay.devices.iter().any(|p| p.key == key) {
+            return Err(io::Error::other("a device that isn't paired"));
+        }
         d.next_conn += 1;
         let conn = d.next_conn;
         d.relay.live.insert(conn, Live { key: key.clone(), kill: kill.clone() });
@@ -368,6 +411,7 @@ async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
     tokio::task::spawn_local(connection(ours, conn, daemon.clone()));
     let (mut from_daemon, mut to_daemon) = theirs.into_split();
     let up = async {
+        to_daemon.write_all(&first).await?;
         loop {
             let plain = wire::read_sealed(&mut rx, &t, &mut got).await?;
             to_daemon.write_all(&plain).await?;

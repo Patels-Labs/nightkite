@@ -733,14 +733,15 @@ fn a_device_pairs_watches_and_acts_only_when_allowed() {
     let (mut link, digits) = rt.block_on(device::dial(port, &mac, &me, Some(&secret), "Test phone")).unwrap();
     let DaemonMsg::RelayPairing { name, digits: shown } = c.wait_event(|m| matches!(m, DaemonMsg::RelayPairing { .. })) else { unreachable!() };
     assert_eq!((name.as_str(), shown.as_str()), ("Test phone", digits.as_str()), "both screens show the same digits");
-    c.request(5, ClientMsg::RelayConfirm { accept: true });
+    assert!(matches!(c.request(5, ClientMsg::RelayConfirm { digits: "no".into(), accept: true }), DaemonMsg::Error { .. }), "a confirm names the digits it answers");
+    c.request(5, ClientMsg::RelayConfirm { digits: shown.clone(), accept: true });
     assert!(rt.block_on(link.verdict()).unwrap());
-    c.wait_event(|m| matches!(m, DaemonMsg::Relay { devices, .. } if devices.len() == 1 && devices[0].online));
     assert!(rt.block_on(device::dial(port, &mac, &me, Some(&secret), "Again")).is_err(), "a pairing code works once");
 
-    // Watching: the frame protocol, through the sealed pipe.
+    // Watching: the frame protocol, through the sealed pipe. The device counts as online once it has sent something.
     rt.block_on(link.send(&control(&ClientMsg::Hello { version: PROTOCOL_VERSION }))).unwrap();
     assert!(matches!(rt.block_on(link.until(|r| matches!(r.msg, DaemonMsg::Hello { .. }))).unwrap(), DaemonMsg::Hello { .. }));
+    c.wait_event(|m| matches!(m, DaemonMsg::Relay { devices, .. } if devices.len() == 1 && devices[0].online));
     assert!(matches!(rt.block_on(link.request(1, ClientMsg::Subscribe)).unwrap(), DaemonMsg::State { .. }));
     let t = c.open_sh();
     assert!(matches!(rt.block_on(link.request(2, ClientMsg::Attach { id: t })).unwrap(), DaemonMsg::Attached { .. } | DaemonMsg::Done));
