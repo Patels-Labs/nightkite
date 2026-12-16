@@ -94,6 +94,8 @@ final class Daemon {
         /// The port it listens on; nil while it can't (off, or the port is taken).
         var port: UInt16?
         var devices: [RelayDevice]
+        /// The digits of the device waiting for your answer, while one is.
+        var pairing: String?
     }
     /// A device that used the pairing code, waiting for you to compare its digits.
     var pairing: Pairing?
@@ -352,11 +354,13 @@ final class Daemon {
             agentPaths = paths
         case let .limits(l, _):
             if limits != l { limits = l }
-        case let .relay(connect, answer, port, devices):
-            relay = Relay(connect: connect, answer: answer, port: port, devices: devices)
-            if !connect { pairing = nil }  // turned off: the device waiting was refused
+        case let .relay(connect, answer, port, devices, waiting):
+            relay = Relay(connect: connect, answer: answer, port: port, devices: devices, pairing: waiting)
+            // Answered, refused, timed out, or the device gave up: loomd no longer waits on it.
+            if pairing?.digits != waiting { pairing = nil }
         case let .relayPairing(name, digits):
-            pairing = Pairing(name: name, digits: digits)
+            // Only while loomd still waits on it (its status, sent first, names it).
+            if relay?.pairing == digits { pairing = Pairing(name: name, digits: digits) }
         case let .found(query, archived, hits):
             let key = SearchKey(query: query, archived: archived)
             if key == searching { found = (key, hits) }
@@ -387,6 +391,8 @@ final class Daemon {
     /// The daemon went away. Terminals may still be alive in a restarted daemon, so views reattach rather than close.
     private func closed() {
         peeks = [:]
+        relay = nil  // a restarted daemon sends its own; a pairing it had is gone
+        pairing = nil
         conn = nil
         pid = nil
         connecting = nil

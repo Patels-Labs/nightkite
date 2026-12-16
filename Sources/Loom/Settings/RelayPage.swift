@@ -19,7 +19,18 @@ struct RelayPage: View {
         let relay = daemon.relay
         let connect = relay?.connect ?? false
 
-        SettingsGroup(title: "Access", foot: problem ?? listening(relay)) {
+        Group { content(relay, connect) }
+            .animation(Motion.smooth.animation, value: connect)
+            // Relay went off (here, or by a restart of Loom's core): its code is gone, and so is what went wrong.
+            .onChange(of: connect) { if !connect { offer = nil; problem = nil } }
+            .onChange(of: daemon.pairing) { _, now in
+                if let now { AccessibilityNotification.Announcement("\(now.name) wants to connect").post() }
+            }
+            .onDisappear { problem = nil }
+    }
+
+    @ViewBuilder private func content(_ relay: Daemon.Relay?, _ connect: Bool) -> some View {
+        SettingsGroup(title: "Access", foot: [problem, listening(relay)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")) {
             SettingsRow(label: "Allow devices to connect", detail: "See your agents, terminals and changes from your iPhone") {
                 Toggle("Allow devices to connect", isOn: Binding(get: { connect }, set: { on in
                     if !on { offer = nil }
@@ -38,6 +49,7 @@ struct RelayPage: View {
             SettingsGroup(title: "Pair a Device") { pair }
                 .animation(Motion.smooth.animation, value: daemon.pairing)
                 .animation(Motion.smooth.animation, value: offer)
+                .transition(.opacity)
         }
 
         SettingsGroup(title: "Devices", foot: "Same network or Tailscale: devices connect directly. Elsewhere: through a relay you host yourself. Everything is end-to-end encrypted.") {
@@ -63,7 +75,7 @@ struct RelayPage: View {
             VStack(alignment: .leading, spacing: Space.s8) {
                 Text("\(pairing.name) wants to connect")
                 Text(pairing.digits.map(String.init).joined(separator: " "))
-                    .font(.system(size: 28, weight: .semibold, design: .monospaced))
+                    .font(LoomFont.title.font.monospaced().weight(.semibold))
                     .accessibilityLabel("Digits \(pairing.digits.map(String.init).joined(separator: " "))")
                 Text("Accept only if it shows the same 4 digits.").loomText(.footnote)
                 HStack(spacing: Space.s8) {
@@ -77,7 +89,7 @@ struct RelayPage: View {
         } else if let offer {
             HStack(spacing: Space.s16) {
                 code(offer.url)
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Space.s8) {
                     Text("Scan with Loom on your iPhone.")
                     Text("Both screens then show 4 digits to match.").loomText(.footnote)
                     Text("Works once, for 10 minutes.").loomText(.footnote)
@@ -92,7 +104,7 @@ struct RelayPage: View {
                 if self.offer == offer { self.offer = nil }
             }
         } else {
-            SettingsRow(label: "Pair a device", detail: "Shows a code to scan with Loom on your iPhone") {
+            SettingsRow(label: "New device", detail: "Shows a code to scan with Loom on your iPhone") {
                 Button("Show Code") { showCode() }.buttonStyle(QuietCapsuleButtonStyle.small)
             }
             .transition(Self.swap)
@@ -104,10 +116,11 @@ struct RelayPage: View {
         Group {
             if let image = Self.qr(url) { Image(nsImage: image).interpolation(.none).resizable() } else { Color.clear }
         }
-        .padding(8)
+        .padding(Space.s8)
         .frame(width: 112, height: 112)
         .background(.white, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .accessibilityLabel("Pairing code")
+        .accessibilityHint("Scan it with Loom on your iPhone")
     }
 
     static func qr(_ text: String) -> NSImage? {
@@ -128,7 +141,7 @@ struct RelayPage: View {
                 offer = Offer(url: url, expires: Date(timeIntervalSince1970: TimeInterval(expires)))
                 problem = nil
             case let .error(message): problem = message
-            default: break
+            default: problem = "Loom’s core didn’t give a code; try again." 
             }
         }
     }

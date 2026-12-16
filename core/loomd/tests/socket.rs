@@ -703,6 +703,9 @@ mod device {
             .await
             .map_err(std::io::Error::other)?
         }
+        pub fn close(&self) {
+            self.quic.close(0u32.into(), b"gone");
+        }
         pub fn closed(&self) -> bool {
             self.quic.close_reason().is_some()
         }
@@ -731,12 +734,22 @@ fn a_device_pairs_watches_and_acts_only_when_allowed() {
     assert!(rt.block_on(device::dial(port, &mac, &me, None, "Stranger")).is_err(), "an unpaired device is turned away");
 
     let (mut link, digits) = rt.block_on(device::dial(port, &mac, &me, Some(&secret), "Test phone")).unwrap();
+    // The status names the waiting device first; the app shows its prompt only while it does.
+    c.wait_event(|m| matches!(m, DaemonMsg::Relay { pairing: Some(p), .. } if *p == digits));
     let DaemonMsg::RelayPairing { name, digits: shown } = c.wait_event(|m| matches!(m, DaemonMsg::RelayPairing { .. })) else { unreachable!() };
     assert_eq!((name.as_str(), shown.as_str()), ("Test phone", digits.as_str()), "both screens show the same digits");
     assert!(matches!(c.request(5, ClientMsg::RelayConfirm { digits: "no".into(), accept: true }), DaemonMsg::Error { .. }), "a confirm names the digits it answers");
     c.request(5, ClientMsg::RelayConfirm { digits: shown.clone(), accept: true });
     assert!(rt.block_on(link.verdict()).unwrap());
     assert!(rt.block_on(device::dial(port, &mac, &me, Some(&secret), "Again")).is_err(), "a pairing code works once");
+    // A device that gives up while you look: Relay's status stops naming it, so the app drops its prompt.
+    let DaemonMsg::RelayOffer { url, .. } = c.request(8, ClientMsg::RelayPair) else { panic!("no second code") };
+    let second: [u8; 32] = wire::unhex(url.split("secret=").nth(1).unwrap().split('&').next().unwrap()).unwrap().try_into().unwrap();
+    let other = snow::Builder::new(wire::CONNECT.parse().unwrap()).generate_keypair().unwrap();
+    let (quitter, _) = rt.block_on(device::dial(port, &mac, &other, Some(&second), "Quitter")).unwrap();
+    c.wait_event(|m| matches!(m, DaemonMsg::Relay { pairing: Some(_), .. }));
+    rt.block_on(async { quitter.close() });
+    c.wait_event(|m| matches!(m, DaemonMsg::Relay { pairing: None, .. }));
 
     // Watching: the frame protocol, through the sealed pipe. The device counts as online once it has sent something.
     rt.block_on(link.send(&control(&ClientMsg::Hello { version: PROTOCOL_VERSION }))).unwrap();

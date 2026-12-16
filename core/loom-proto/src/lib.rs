@@ -240,7 +240,16 @@ pub enum DaemonMsg {
     Limits { limits: Vec<Limit>, updated: u64 },
     /// Relay's state: on `Subscribe` (from the app, never to a device), then whenever it changes. `port`: the UDP
     /// port it listens on, None while `connect` is off (or the port couldn't be bound).
-    Relay { connect: bool, answer: bool, port: Option<u16>, devices: Vec<RelayDevice> },
+    /// `pairing`: the digits of the device waiting for `RelayConfirm`, while one is; the app shows its prompt only
+    /// while this names it.
+    Relay {
+        connect: bool,
+        answer: bool,
+        port: Option<u16>,
+        devices: Vec<RelayDevice>,
+        #[serde(default)]
+        pairing: Option<String>,
+    },
     /// A pairing code, for a QR code: `loom://pair?key=…&secret=…&port=…&hosts=…`. Good once, until `expires`
     /// (Unix seconds).
     RelayOffer { url: String, expires: u64 },
