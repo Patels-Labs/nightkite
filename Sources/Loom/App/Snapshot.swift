@@ -6,7 +6,7 @@ import ScreenCaptureKit
 /// For checking the UI against the design from a script or a reviewer with no screen access.
 enum Snapshot {
     static var path: String? { argument("--snapshot") }
-    /// `--snapshot-settings General|Agents|Shortcuts|About[/Acknowledgements|/Made for Loom]`: snapshot Settings instead.
+    /// `--snapshot-settings General|Agents|Relay|Shortcuts|About[/Acknowledgements|/Made for Loom]`: snapshot Settings instead.
     static var settings: String? { argument("--snapshot-settings") }
     /// `--snapshot-palette <query>`: with the command palette open on that query.
     static var palette: String? { argument("--snapshot-palette") }

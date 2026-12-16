@@ -19,7 +19,7 @@ struct SettingsView: View {
     }
 
     enum Page: String, CaseIterable, SettingsPage {
-        case general = "General", agents = "Agents", shortcuts = "Shortcuts", about = "About"
+        case general = "General", agents = "Agents", relay = "Relay", shortcuts = "Shortcuts", about = "About"
 
         var title: String { rawValue }
 
@@ -27,6 +27,7 @@ struct SettingsView: View {
             switch self {
             case .general: "gearshape"
             case .agents: "terminal"
+            case .relay: "iphone.radiowaves.left.and.right"
             case .shortcuts: "command"
             case .about: "info.circle"
             }
@@ -37,6 +38,7 @@ struct SettingsView: View {
             switch self {
             case .general: Color(nsColor: .systemGray)
             case .agents: Color(nsColor: .systemPurple)
+            case .relay: Color(nsColor: .systemBlue)
             case .shortcuts: Color(nsColor: .systemPink)
             case .about: Color(nsColor: .systemIndigo)
             }
@@ -89,6 +91,7 @@ struct SettingsView: View {
         case (.about, .ours?): OursPage(daemon: daemon)
         case (.general, _): GeneralPage(daemon: daemon)
         case (.agents, _): AgentsPage()
+        case (.relay, _): RelayPage(daemon: daemon)
         case (.shortcuts, _): ShortcutsPage().disabled(page != .shortcuts)  // a hidden page stops listening
         case (.about, nil): AboutPage(daemon: daemon) { s in withAnimation(Motion.quick.animation) { sub = s } }
         }

@@ -123,7 +123,8 @@ impl Relay {
     pub fn status(&self) -> DaemonMsg {
         let online: Vec<&str> = self.live.values().map(|l| l.key.as_str()).collect();
         let devices = self.devices.iter().map(|p| RelayDevice { name: p.name.clone(), key: p.key.clone(), added: p.added, online: online.contains(&p.key.as_str()) }).collect();
-        DaemonMsg::Relay { connect: self.connect, answer: self.answer, port: self.bound.map(|a| a.port()), devices }
+        let pairing = self.pending.as_ref().map(|(digits, _)| digits.clone());
+        DaemonMsg::Relay { connect: self.connect, answer: self.answer, port: self.bound.map(|a| a.port()), devices, pairing }
     }
 }
 
@@ -367,18 +368,30 @@ async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
         let (yes, answer) = oneshot::channel();
         daemon.borrow_mut().relay.pending = Some((digits.clone(), yes)); // an older one still waiting is refused
         let name = if name.is_empty() { "A device".to_string() } else { name };
+        tell(&daemon); // first: the app shows the prompt only while Relay's status names these digits
         // Awaited, not dropped on a full queue: this one isn't sent again.
         let outs: Vec<crate::Out> = {
             let d = daemon.borrow();
             d.subscribers.iter().filter(|(c, _)| !d.relay.live.contains_key(c)).map(|(_, o)| o.clone()).collect()
         };
-        let frame = reply(None, DaemonMsg::RelayPairing { name: name.clone(), digits });
+        let frame = reply(None, DaemonMsg::RelayPairing { name: name.clone(), digits: digits.clone() });
         for out in outs {
             let _ = out.send(frame.clone()).await;
         }
-        let accepted = tokio::time::timeout(PAIR_WAIT, answer).await.ok().and_then(|r| r.ok()).unwrap_or(false);
+        // Your answer, or the device giving up, or two minutes.
+        let accepted = tokio::select! {
+            r = tokio::time::timeout(PAIR_WAIT, answer) => r.ok().and_then(|r| r.ok()).unwrap_or(false),
+            _ = quic.closed() => false,
+        };
+        {
+            let mut d = daemon.borrow_mut();
+            if d.relay.pending.as_ref().is_some_and(|(p, _)| *p == digits) {
+                d.relay.pending = None;
+            }
+        }
         // It may have gone (or Relay was turned off) while you were looking.
         if !accepted || quic.close_reason().is_some() || !daemon.borrow().relay.connect {
+            tell(&daemon);
             let _ = wire::write_sealed(&mut tx, &t, &mut sent, b"n").await;
             let _ = tx.finish();
             let _ = tokio::time::timeout(Duration::from_secs(2), tx.stopped()).await;
@@ -388,6 +401,8 @@ async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
         d.relay.devices.retain(|p| p.key != key);
         d.relay.devices.push(Paired { name, key: key.clone(), added: now() });
         d.relay.save();
+        drop(d);
+        tell(&daemon);
     }
     wire::write_sealed(&mut tx, &t, &mut sent, b"y").await?;
     // Noise IK's first message can be replayed by anyone who saw it, so the device counts as connected only once

@@ -330,14 +330,15 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     /// Claude's rate limits as last reported; `updated` 0 with none: never yet.
     case limits([Limit], updated: UInt64)
     /// Relay's state. `port`: nil while devices can't connect.
-    case relay(connect: Bool, answer: Bool, port: UInt16?, devices: [RelayDevice])
+    /// `pairing`: the digits of the device waiting for an answer, while one is.
+    case relay(connect: Bool, answer: Bool, port: UInt16?, devices: [RelayDevice], pairing: String? = nil)
     /// A pairing code for a QR code, good once until `expires` (Unix seconds).
     case relayOffer(url: String, expires: UInt64)
     /// A device used the code: accept only if it shows the same digits.
     case relayPairing(name: String, digits: String)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter, agentPaths, limits, updated, connect, answer, port, devices, url, expires, name, digits }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter, agentPaths, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -372,7 +373,8 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
         case "limits": self = .limits(try c.decode([Limit].self, forKey: .limits), updated: try c.decode(UInt64.self, forKey: .updated))
         case "relay":
             self = .relay(connect: try c.decode(Bool.self, forKey: .connect), answer: try c.decode(Bool.self, forKey: .answer),
-                          port: try c.decodeIfPresent(UInt16.self, forKey: .port), devices: try c.decode([RelayDevice].self, forKey: .devices))
+                          port: try c.decodeIfPresent(UInt16.self, forKey: .port), devices: try c.decode([RelayDevice].self, forKey: .devices),
+                          pairing: try c.decodeIfPresent(String.self, forKey: .pairing))
         case "relayOffer": self = .relayOffer(url: try c.decode(String.self, forKey: .url), expires: try c.decode(UInt64.self, forKey: .expires))
         case "relayPairing": self = .relayPairing(name: try c.decode(String.self, forKey: .name), digits: try c.decode(String.self, forKey: .digits))
         case "done": self = .done
