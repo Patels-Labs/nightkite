@@ -62,6 +62,9 @@ pub struct Relay {
     /// The device waiting for you to compare digits, by its digits: true lets it in.
     pending: Option<(String, oneshot::Sender<bool>)>,
     handshakes: u32,
+    /// The same, for devices coming through the relay server: kept apart, so whoever has its token can't crowd out
+    /// devices nearby.
+    relayed_handshakes: u32,
     endpoint: Option<quinn::Endpoint>,
     bound: Option<SocketAddr>,
     /// Connected devices, by their connection's id.
@@ -130,6 +133,7 @@ impl Relay {
             offer: None,
             pending: None,
             handshakes: 0,
+            relayed_handshakes: 0,
             endpoint: None,
             bound: None,
             live: HashMap::new(),
@@ -235,7 +239,7 @@ pub fn handle(msg: ClientMsg, daemon: &Shared) -> Result<DaemonMsg, String> {
                 url += &format!("&port={}&hosts={}", bound.port(), hosts.join(","));
             }
             if let Some(server) = &d.relay.server {
-                url += &format!("&relay={server}"); // token, host and port: nothing that needs escaping
+                url += &format!("&relay={server}"); // the token, host and port use no character a link would escape (check_token)
             }
             Ok(DaemonMsg::RelayOffer { url, expires })
         }
@@ -437,8 +441,13 @@ async fn handshake(link: Link, daemon: &Shared) -> io::Result<Handshake> {
 
 /// One device: the handshake, pairing if it's new, then its connection until it leaves or is forgotten.
 async fn device(link: Link, daemon: Shared) -> io::Result<()> {
+    let relayed = matches!(link, Link::Relayed(..));
     let shook = tokio::time::timeout(HANDSHAKE_WAIT, handshake(link, &daemon)).await;
-    daemon.borrow_mut().relay.handshakes -= 1;
+    {
+        let mut d = daemon.borrow_mut();
+        let count = if relayed { &mut d.relay.relayed_handshakes } else { &mut d.relay.handshakes };
+        *count -= 1;
+    }
     let Handshake { quic, mut tx, mut rx, t, key, name, digits, pairing } = shook.map_err(|_| io::Error::other("handshake timed out"))??;
     let (mut sent, mut got) = (0u64, 0u64);
 
@@ -588,12 +597,12 @@ fn reach(daemon: &Shared) {
                     while let Ok((mut tx, mut rx)) = reg.conn.accept_bi().await {
                         {
                             let mut d = daemon.borrow_mut();
-                            if d.handing_over || d.relay.handshakes >= HANDSHAKES {
+                            if d.handing_over || d.relay.relayed_handshakes >= HANDSHAKES {
                                 let _ = tx.reset(0u32.into());
                                 let _ = rx.stop(0u32.into());
                                 continue;
                             }
-                            d.relay.handshakes += 1;
+                            d.relay.relayed_handshakes += 1;
                         }
                         let d = daemon.clone();
                         tokio::task::spawn_local(async move {

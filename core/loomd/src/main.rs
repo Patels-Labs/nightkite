@@ -318,7 +318,10 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                             }
                         }
                     }
-                    if device && let Err(message) = relay::allowed(&msg, daemon.borrow().relay.answer) {
+                    // Read first: a borrow in the condition would last through the send below, and a device that
+                    // doesn't read its replies could hold it there while something else needs to change the state.
+                    let answer = daemon.borrow().relay.answer;
+                    if device && let Err(message) = relay::allowed(&msg, answer) {
                         let _ = out.send(reply(req, DaemonMsg::Error { message })).await;
                         continue;
                     }
