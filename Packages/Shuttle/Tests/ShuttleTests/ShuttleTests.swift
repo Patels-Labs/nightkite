@@ -188,3 +188,12 @@ private final class Mutex: @unchecked Sendable {
     #expect(l[0].used(at: Date(timeIntervalSince1970: 1796762399)) == 21)
     #expect(l[0].used(at: Date(timeIntervalSince1970: 1796762400)) == 0)
 }
+
+@Test func relayMessagesMatchLoomd() throws {
+    let json = #"{"type":"relay","connect":true,"answer":false,"port":7347,"devices":[{"name":"Phone","key":"ab","added":5,"online":true}]}"#
+    #expect(DaemonMsg(json: Data(json.utf8)) == .relay(connect: true, answer: false, port: 7347, devices: [RelayDevice(name: "Phone", key: "ab", added: 5, online: true)]))
+    #expect(DaemonMsg(json: Data(#"{"type":"relay","connect":false,"answer":false,"port":null,"devices":[]}"#.utf8)) == .relay(connect: false, answer: false, port: nil, devices: []))
+    #expect(DaemonMsg(json: Data(#"{"type":"relayPairing","name":"Phone","digits":"0472"}"#.utf8)) == .relayPairing(name: "Phone", digits: "0472"))
+    let body = ClientMsg.relaySet(answer: true).frame.dropFirst(Wire.header)
+    #expect(String(decoding: body, as: UTF8.self) == #"{"answer":true,"connect":null,"type":"relaySet"}"#)
+}

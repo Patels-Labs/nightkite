@@ -7,6 +7,8 @@ mod handover;
 mod highlight;
 mod hooks;
 mod limits;
+mod relay;
+mod relay_wire;
 mod search;
 mod selftest;
 mod store;
@@ -59,6 +61,7 @@ struct Daemon {
     /// Handing over to a new daemon: new clients are turned away (they retry and reach the new one).
     handing_over: bool,
     listener_fd: i32,
+    relay: relay::Relay,
 }
 
 struct Proc {
@@ -96,6 +99,7 @@ impl Daemon {
             lock_fd: -1,
             handing_over: false,
             listener_fd: -1,
+            relay: relay::Relay::load(socket.with_extension("relay.json")),
         }
     }
 }
@@ -222,6 +226,8 @@ fn serve(socket: &Path, takeover: bool) -> std::io::Result<()> {
             eprintln!("loomd: took over {} terminals", adopted.len());
             t.ack();
         }
+        // After a handover's ack: the old daemon frees Relay's port as it exits.
+        relay::start(&daemon);
         tokio::task::spawn_local(relist_changed(changes, daemon.clone()));
         tokio::task::spawn_local(archive_quiet(daemon.clone()));
         let uid = unsafe { libc::getuid() };
@@ -256,6 +262,8 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
     let mut chunk = vec![0u8; 64 * 1024];
     let mut attached: HashSet<u32> = HashSet::new();
     let mut hello = false;
+    // A Relay device rather than the app: it may ask only some things (relay::allowed).
+    let device = daemon.borrow().relay.live.contains_key(&conn);
     'conn: loop {
         let n = match rd.read(&mut chunk).await {
             Ok(0) | Err(_) => break,
@@ -273,7 +281,7 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
             };
             buf.drain(..used);
             match frame.kind {
-                KIND_CONTROL if !hello && frame.payload == handover::MAGIC => {
+                KIND_CONTROL if !hello && !device && frame.payload == handover::MAGIC => {
                     let sock = rd.as_ref().as_raw_fd();
                     handover::give(&daemon, sock, &mut rd).await;
                     break 'conn;
@@ -310,10 +318,14 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                             }
                         }
                     }
+                    if device && let Err(message) = relay::allowed(&msg, daemon.borrow().relay.answer) {
+                        let _ = out.send(reply(req, DaemonMsg::Error { message })).await;
+                        continue;
+                    }
                     let answer = handle(msg, conn, &out, &daemon, &mut attached);
                     let _ = out.send(reply(req, answer.unwrap_or_else(|message| DaemonMsg::Error { message }))).await;
                 }
-                KIND_INPUT if hello => {
+                KIND_INPUT if hello && (!device || daemon.borrow().relay.answer) => {
                     interrupt_check(&daemon, frame.channel, &frame.payload);
                     send(&daemon, frame.channel, Cmd::Input(frame.payload));
                 }
@@ -468,9 +480,13 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let mut d = daemon.borrow_mut();
             d.subscribers.insert(conn, out.clone());
             let (prefs, limits, out) = (reply(None, d.store.prefs()), reply(None, d.store.limits()), out.clone());
+            let relay = (!d.relay.live.contains_key(&conn)).then(|| reply(None, d.relay.status()));
             tokio::task::spawn_local(async move {
                 let _ = out.send(prefs).await;
                 let _ = out.send(limits).await;
+                if let Some(relay) = relay {
+                    let _ = out.send(relay).await;
+                }
             });
             Ok(DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() })
         }
@@ -708,6 +724,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             Ok(DaemonMsg::SessionChanged { session: changed })
         }
+        ClientMsg::RelaySet { .. } | ClientMsg::RelayPair | ClientMsg::RelayConfirm { .. } | ClientMsg::RelayForget { .. } => relay::handle(msg, daemon),
         ClientMsg::DeleteSession { id } => {
             delete_session(daemon, &id);
             Ok(DaemonMsg::Done)
