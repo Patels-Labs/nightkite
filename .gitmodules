@@ -1,3 +1,6 @@
 [submodule "Packages/LoomKit"]
 	path = Packages/LoomKit
 	url = https://github.com/Patels-Labs/LoomKit.git
+[submodule "core/loom-relay"]
+	path = core/loom-relay
+	url = https://github.com/Patels-Labs/loom-relay.git

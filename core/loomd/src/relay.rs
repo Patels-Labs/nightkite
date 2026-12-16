@@ -4,7 +4,12 @@
 //!
 //! Two switches, both off to begin with: `connect` (devices may connect and watch; with it off nothing listens) and
 //! `answer` (they may also act: answer prompts, type into terminals, message and stop chats). Saved beside the
-//! socket in `loomd.relay.json`, 0600: this Mac's private key, the paired devices and the switches.
+//! socket in `loomd.relay.json`, 0600: this Mac's private key, the paired devices, the switches and the relay server.
+//!
+//! Devices reach this Mac directly (same network, Tailscale) on UDP 7347, or through a loom-relay server the user
+//! hosts: while `connect` is on and a server is set, the Mac stays registered with it under its public key, and
+//! each device the relay joins to it arrives as a stream, handled exactly like a direct device. The relay only ever
+//! carries sealed bytes.
 
 use std::collections::HashMap;
 use std::io;
@@ -35,6 +40,8 @@ struct Saved {
     devices: Vec<Paired>,
     connect: bool,
     answer: bool,
+    #[serde(default)]
+    server: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -59,6 +66,19 @@ pub struct Relay {
     bound: Option<SocketAddr>,
     /// Connected devices, by their connection's id.
     pub live: HashMap<u64, Live>,
+    server: Option<loom_relay::Server>,
+    /// Counts the times this Mac started reaching the relay; an older attempt that sees a newer number stops.
+    reaching: u64,
+    /// This Mac's registration with the relay, while it has one.
+    registered: Option<quinn::Connection>,
+    /// Why the last try to reach the relay failed.
+    problem: Option<String>,
+}
+
+/// How a device got here: straight to this Mac, or piped through the relay server.
+enum Link {
+    Direct(quinn::Incoming),
+    Relayed(quinn::SendStream, quinn::RecvStream),
 }
 
 struct Offer {
@@ -99,7 +119,25 @@ impl Relay {
         let mut dh = snow::resolvers::CryptoResolver::resolve_dh(&snow::resolvers::DefaultResolver, &snow::params::DHChoice::Curve25519).expect("X25519");
         dh.set(&private);
         let public = dh.pubkey().to_vec();
-        let relay = Relay { path, private, public, devices: saved.devices, connect: saved.connect, answer: saved.answer, offer: None, pending: None, handshakes: 0, endpoint: None, bound: None, live: HashMap::new() };
+        let server = saved.server.and_then(|s| s.parse().ok());
+        let relay = Relay {
+            path,
+            private,
+            public,
+            devices: saved.devices,
+            connect: saved.connect,
+            answer: saved.answer,
+            offer: None,
+            pending: None,
+            handshakes: 0,
+            endpoint: None,
+            bound: None,
+            live: HashMap::new(),
+            server,
+            reaching: 0,
+            registered: None,
+            problem: None,
+        };
         if fresh {
             relay.save();
         }
@@ -107,7 +145,7 @@ impl Relay {
     }
 
     fn save(&self) {
-        let saved = Saved { key: hex(&self.private), devices: self.devices.clone(), connect: self.connect, answer: self.answer };
+        let saved = Saved { key: hex(&self.private), devices: self.devices.clone(), connect: self.connect, answer: self.answer, server: self.server.as_ref().map(|s| s.to_string()) };
         let tmp = self.path.with_extension("json.tmp");
         let write = || -> io::Result<()> {
             use std::os::unix::fs::OpenOptionsExt;
@@ -124,7 +162,16 @@ impl Relay {
         let online: Vec<&str> = self.live.values().map(|l| l.key.as_str()).collect();
         let devices = self.devices.iter().map(|p| RelayDevice { name: p.name.clone(), key: p.key.clone(), added: p.added, online: online.contains(&p.key.as_str()) }).collect();
         let pairing = self.pending.as_ref().map(|(digits, _)| digits.clone());
-        DaemonMsg::Relay { connect: self.connect, answer: self.answer, port: self.bound.map(|a| a.port()), devices, pairing }
+        DaemonMsg::Relay {
+            connect: self.connect,
+            answer: self.answer,
+            port: self.bound.map(|a| a.port()),
+            devices,
+            pairing,
+            server: self.server.as_ref().map(|s| s.to_string()),
+            reached: self.registered.is_some(),
+            problem: self.problem.clone(),
+        }
     }
 }
 
@@ -143,31 +190,53 @@ pub fn allowed(msg: &ClientMsg, answer: bool) -> Result<(), String> {
 /// The `Relay…` requests, from the app.
 pub fn handle(msg: ClientMsg, daemon: &Shared) -> Result<DaemonMsg, String> {
     match msg {
-        ClientMsg::RelaySet { connect, answer } => {
-            let (was, is) = {
+        ClientMsg::RelaySet { connect, answer, server } => {
+            let server = match server.as_deref().map(str::trim) {
+                None => None,
+                Some("") => Some(None),
+                Some(s) => Some(Some(s.parse::<loom_relay::Server>()?)),
+            };
+            let (was, is, moved) = {
                 let mut d = daemon.borrow_mut();
                 let was = d.relay.connect;
                 d.relay.connect = connect.unwrap_or(was);
                 d.relay.answer = answer.unwrap_or(d.relay.answer);
+                let moved = server.as_ref().is_some_and(|s| *s != d.relay.server);
+                if let Some(s) = server {
+                    d.relay.server = s;
+                }
                 d.relay.save();
-                (was, d.relay.connect)
+                (was, d.relay.connect, moved)
             };
             match (was, is) {
                 (false, true) => start(daemon),
                 (true, false) => stop(daemon),
+                (true, true) if moved => {
+                    leave(daemon);
+                    reach(daemon);
+                    tell(daemon);
+                }
                 _ => tell(daemon),
             }
             Ok(DaemonMsg::Done)
         }
         ClientMsg::RelayPair => {
             let mut d = daemon.borrow_mut();
-            let bound = d.relay.bound.ok_or("turn on “Allow devices to connect” first")?;
+            if !d.relay.connect || (d.relay.bound.is_none() && d.relay.server.is_none()) {
+                return Err("turn on “Allow devices to connect” first".into());
+            }
             let mut secret = [0u8; 32];
             unsafe { libc::arc4random_buf(secret.as_mut_ptr().cast(), secret.len()) };
             let expires = now() + OFFER_SECS;
             d.relay.offer = Some(Offer { secret, expires });
-            let hosts = if bound.ip().is_unspecified() { hosts() } else { vec![bound.ip().to_string()] };
-            let url = format!("loom://pair?key={}&secret={}&port={}&hosts={}", hex(&d.relay.public), hex(&secret), bound.port(), hosts.join(","));
+            let mut url = format!("loom://pair?key={}&secret={}", hex(&d.relay.public), hex(&secret));
+            if let Some(bound) = d.relay.bound {
+                let hosts = if bound.ip().is_unspecified() { hosts() } else { vec![bound.ip().to_string()] };
+                url += &format!("&port={}&hosts={}", bound.port(), hosts.join(","));
+            }
+            if let Some(server) = &d.relay.server {
+                url += &format!("&relay={server}"); // token, host and port: nothing that needs escaping
+            }
             Ok(DaemonMsg::RelayOffer { url, expires })
         }
         ClientMsg::RelayConfirm { digits, accept } => {
@@ -216,6 +285,7 @@ pub fn start(daemon: &Shared) {
     if !daemon.borrow().relay.connect {
         return;
     }
+    reach(daemon);
     let addr = std::env::var("LOOM_RELAY_ADDR").ok().and_then(|a| a.parse().ok()).unwrap_or(SocketAddr::from((Ipv4Addr::UNSPECIFIED, DEFAULT_PORT)));
     let daemon = daemon.clone();
     tokio::task::spawn_local(async move {
@@ -254,7 +324,7 @@ pub fn start(daemon: &Shared) {
             }
             let d = daemon.clone();
             tokio::task::spawn_local(async move {
-                if let Err(e) = device(incoming, d).await {
+                if let Err(e) = device(Link::Direct(incoming), d).await {
                     eprintln!("loomd: relay: {e}");
                 }
             });
@@ -262,8 +332,9 @@ pub fn start(daemon: &Shared) {
     });
 }
 
-/// Stops listening and disconnects every device.
+/// Stops listening, leaves the relay server and disconnects every device.
 pub fn stop(daemon: &Shared) {
+    leave(daemon);
     {
         let mut d = daemon.borrow_mut();
         if let Some(e) = d.relay.endpoint.take() {
@@ -304,7 +375,8 @@ fn server_config() -> io::Result<quinn::ServerConfig> {
 }
 
 struct Handshake {
-    quic: quinn::Connection,
+    /// None through the relay: then the device is just this stream.
+    quic: Option<quinn::Connection>,
     tx: quinn::SendStream,
     rx: quinn::RecvStream,
     t: snow::StatelessTransportState,
@@ -318,9 +390,15 @@ struct Handshake {
 /// The QUIC connection and Noise handshake. A wrong pairing secret fails here, on the device's first message, and
 /// leaves the code in place: it's 256 bits, so there's nothing to gain by guessing, and a cap on tries would only let
 /// a stranger cancel your code.
-async fn handshake(incoming: quinn::Incoming, daemon: &Shared) -> io::Result<Handshake> {
-    let quic = incoming.await.map_err(io::Error::other)?;
-    let (mut tx, mut rx) = quic.accept_bi().await.map_err(io::Error::other)?;
+async fn handshake(link: Link, daemon: &Shared) -> io::Result<Handshake> {
+    let (quic, mut tx, mut rx) = match link {
+        Link::Direct(incoming) => {
+            let quic = incoming.await.map_err(io::Error::other)?;
+            let (tx, rx) = quic.accept_bi().await.map_err(io::Error::other)?;
+            (Some(quic), tx, rx)
+        }
+        Link::Relayed(tx, rx) => (None, tx, rx),
+    };
     let mut mode = [0u8; 1];
     AsyncReadExt::read_exact(&mut rx, &mut mode).await?;
     let pairing = match mode[0] {
@@ -358,8 +436,8 @@ async fn handshake(incoming: quinn::Incoming, daemon: &Shared) -> io::Result<Han
 }
 
 /// One device: the handshake, pairing if it's new, then its connection until it leaves or is forgotten.
-async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
-    let shook = tokio::time::timeout(HANDSHAKE_WAIT, handshake(incoming, &daemon)).await;
+async fn device(link: Link, daemon: Shared) -> io::Result<()> {
+    let shook = tokio::time::timeout(HANDSHAKE_WAIT, handshake(link, &daemon)).await;
     daemon.borrow_mut().relay.handshakes -= 1;
     let Handshake { quic, mut tx, mut rx, t, key, name, digits, pairing } = shook.map_err(|_| io::Error::other("handshake timed out"))??;
     let (mut sent, mut got) = (0u64, 0u64);
@@ -381,7 +459,7 @@ async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
         // Your answer, or the device giving up, or two minutes.
         let accepted = tokio::select! {
             r = tokio::time::timeout(PAIR_WAIT, answer) => r.ok().and_then(|r| r.ok()).unwrap_or(false),
-            _ = quic.closed() => false,
+            _ = tx.stopped() => false, // the device hung up (directly, or the relay says so)
         };
         {
             let mut d = daemon.borrow_mut();
@@ -390,7 +468,8 @@ async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
             }
         }
         // It may have gone (or Relay was turned off) while you were looking.
-        if !accepted || quic.close_reason().is_some() || !daemon.borrow().relay.connect {
+        let gone = tokio::time::timeout(Duration::ZERO, tx.stopped()).await.is_ok();
+        if !accepted || gone || !daemon.borrow().relay.connect {
             tell(&daemon);
             let _ = wire::write_sealed(&mut tx, &t, &mut sent, b"n").await;
             let _ = tx.finish();
@@ -449,10 +528,104 @@ async fn device(incoming: quinn::Incoming, daemon: Shared) -> io::Result<()> {
         r = down => r,
         _ = kill.notified() => Ok(()),
     };
-    quic.close(0u32.into(), b"bye");
+    match &quic {
+        Some(q) => q.close(0u32.into(), b"bye"),
+        None => {
+            let _ = tx.reset(0u32.into());
+            let _ = rx.stop(0u32.into());
+        }
+    }
     daemon.borrow_mut().relay.live.remove(&conn);
     tell(&daemon);
     ended.or_else(|e| if e.kind() == io::ErrorKind::UnexpectedEof { Ok(()) } else { Err(e) })
+}
+
+/// While `connect` is on and a relay server is set, keeps this Mac registered with it, trying again (1 s, doubling
+/// to 30 s) whenever the link drops. Each stream the relay opens is one device.
+fn reach(daemon: &Shared) {
+    let (server, private, attempt) = {
+        let mut d = daemon.borrow_mut();
+        let Some(server) = d.relay.server.clone() else { return };
+        if !d.relay.connect || d.handing_over {
+            return;
+        }
+        d.relay.reaching += 1;
+        (server, d.relay.private.clone(), d.relay.reaching)
+    };
+    let daemon = daemon.clone();
+    tokio::task::spawn_local(async move {
+        let current = |d: &Shared| {
+            let d = d.borrow();
+            d.relay.reaching == attempt && d.relay.connect && !d.handing_over
+        };
+        let mut wait = Duration::from_secs(1);
+        while current(&daemon) {
+            let reg = loom_relay::register(&server, &private).await;
+            if !current(&daemon) {
+                if let Ok(reg) = reg {
+                    reg.conn.close(0u32.into(), b"off");
+                }
+                return;
+            }
+            match reg {
+                Err(e) => {
+                    eprintln!("loomd: relay server {}:{}: {e}", server.host, server.port);
+                    let why = match e.to_string().as_str() {
+                        "token" => "it doesn’t accept that token".to_string(),
+                        other => other.to_string(),
+                    };
+                    daemon.borrow_mut().relay.problem = Some(why);
+                    tell(&daemon);
+                }
+                Ok(reg) => {
+                    wait = Duration::from_secs(1);
+                    {
+                        let mut d = daemon.borrow_mut();
+                        d.relay.registered = Some(reg.conn.clone());
+                        d.relay.problem = None;
+                    }
+                    tell(&daemon);
+                    while let Ok((mut tx, mut rx)) = reg.conn.accept_bi().await {
+                        {
+                            let mut d = daemon.borrow_mut();
+                            if d.handing_over || d.relay.handshakes >= HANDSHAKES {
+                                let _ = tx.reset(0u32.into());
+                                let _ = rx.stop(0u32.into());
+                                continue;
+                            }
+                            d.relay.handshakes += 1;
+                        }
+                        let d = daemon.clone();
+                        tokio::task::spawn_local(async move {
+                            if let Err(e) = device(Link::Relayed(tx, rx), d).await {
+                                eprintln!("loomd: relay (through the server): {e}");
+                            }
+                        });
+                    }
+                    if !current(&daemon) {
+                        return;
+                    }
+                    let mut d = daemon.borrow_mut();
+                    d.relay.registered = None;
+                    d.relay.problem = Some("lost the connection".into());
+                    drop(d);
+                    tell(&daemon);
+                }
+            }
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(Duration::from_secs(30));
+        }
+    });
+}
+
+/// Leaves the relay server: devices that came through it are cut off with it.
+fn leave(daemon: &Shared) {
+    let mut d = daemon.borrow_mut();
+    d.relay.reaching += 1;
+    d.relay.problem = None;
+    if let Some(conn) = d.relay.registered.take() {
+        conn.close(0u32.into(), b"off");
+    }
 }
 
 /// This Mac's IPv4 addresses, for the pairing code: the home network's and Tailscale's (100.x) among them.

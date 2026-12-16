@@ -24,7 +24,7 @@ def shipped(start):  # proc macros are left out: they run in the compiler, not i
                 seen.add(d["pkg"]); todo.append(d["pkg"])
     return seen
 
-for i in sorted(shipped(loomd) - ours, key=lambda i: pkgs[i]["name"]):
+for i in sorted(shipped(loomd) - ours, key=lambda i: (pkgs[i]["name"], pkgs[i]["version"])):
     p = pkgs[i]
     crates.append({"name": p["name"], "version": p["version"], "license": p.get("license") or "See its repository",
                    "url": p.get("repository") or p.get("homepage") or f"https://crates.io/crates/{p['name']}", "direct": i in direct})

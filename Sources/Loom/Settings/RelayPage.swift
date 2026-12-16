@@ -4,11 +4,17 @@ import LoomKit
 import Shuttle
 import SwiftUI
 
-/// Settings → Relay: the two switches, pairing a device (its code, then the 4 digits to compare), the paired devices.
+/// Settings → Relay: the two switches, the relay server, pairing a device (its code, then the 4 digits to compare),
+/// the paired devices.
 struct RelayPage: View {
     let daemon: Daemon
     @State private var offer: Offer?
     @State private var problem: String?
+    /// The relay server as typed, sent when you press Return or leave the field.
+    @State private var server = ""
+    /// What was wrong with the address typed, until it's typed again.
+    @State private var serverProblem: String?
+    @FocusState private var typing: Bool
 
     struct Offer: Equatable { let url: String, expires: Date }
     /// What the pairing group shows next fades in; what it showed goes at once, so the two never overlap while the
@@ -27,6 +33,7 @@ struct RelayPage: View {
                 if let now { AccessibilityNotification.Announcement("\(now.name) wants to connect").post() }
             }
             .onDisappear { problem = nil }
+            .onChange(of: relay?.server, initial: true) { server = relay?.server ?? "" }
     }
 
     @ViewBuilder private func content(_ relay: Daemon.Relay?, _ connect: Bool) -> some View {
@@ -43,6 +50,23 @@ struct RelayPage: View {
                     .toggleStyle(.switch).labelsHidden()
             }
             .disabled(!connect)
+        }
+
+        SettingsGroup(title: "Relay Server", foot: serverProblem ?? reach(relay)) {
+            SettingsRow(label: "Address", detail: "For devices away from this Mac’s network") {
+                TextField("Relay server address", text: $server, prompt: Text(verbatim: "token@relay.example.com:7348"))
+                    .textFieldStyle(.plain)
+                    .labelsHidden()
+                    .focused($typing)
+                    .onSubmit(saveServer)
+                    .onChange(of: typing) { if !typing { saveServer() } }
+                    .onChange(of: server) { serverProblem = nil }
+                    .padding(.horizontal, Space.s8)
+                    .padding(.vertical, Space.s4)
+                    .frame(width: 260)
+                    .background(.primary.opacity(0.08), in: Capsule())
+                    .focusEffectDisabled()
+            }
         }
 
         if connect {
@@ -156,6 +180,25 @@ struct RelayPage: View {
         Task {
             if case let .error(message) = await daemon.request(msg) { problem = message } else { problem = nil }
         }
+    }
+
+    private func saveServer() {
+        let typed = server.trimmingCharacters(in: .whitespaces)
+        guard typed != (daemon.relay?.server ?? "") else { return }
+        Task {
+            if case let .error(message) = await daemon.request(.relaySet(server: typed)) {
+                serverProblem = "That address won’t work: \(message)."
+            }
+        }
+    }
+
+    private func reach(_ relay: Daemon.Relay?) -> String {
+        let how = "Without Tailscale, devices away from home connect through loom-relay, run on a server you host. Paste what it prints."
+        guard let relay, relay.server != nil else { return how }
+        guard relay.connect else { return "Used while devices are allowed to connect." }
+        if relay.reached { return "Connected. Devices can reach this Mac through it." }
+        if let problem = relay.problem { return "Can’t reach it: \(problem)." }
+        return "Connecting…"
     }
 
     private func listening(_ relay: Daemon.Relay?) -> String {

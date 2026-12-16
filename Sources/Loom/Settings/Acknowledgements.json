@@ -303,14 +303,14 @@
   },
   {
    "name": "getrandom",
-   "version": "0.4.4",
+   "version": "0.2.17",
    "license": "MIT OR Apache-2.0",
    "url": "https://github.com/rust-random/getrandom",
    "direct": false
   },
   {
    "name": "getrandom",
-   "version": "0.2.17",
+   "version": "0.4.4",
    "license": "MIT OR Apache-2.0",
    "url": "https://github.com/rust-random/getrandom",
    "direct": false

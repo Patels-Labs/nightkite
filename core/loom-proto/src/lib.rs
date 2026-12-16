@@ -174,13 +174,16 @@ pub enum ClientMsg {
     /// conversation; it must be idle. Replies `SessionChanged`.
     SetView { session: String, chat: bool },
 
-    /// Relay's two switches (None: unchanged). Turning `connect` off closes the listener and every device. Sends
-    /// `Relay` to the app's subscribers. This and the other `Relay…` messages are refused from devices.
+    /// Relay's two switches and its relay server (None: unchanged). Turning `connect` off closes the listener and
+    /// every device. `server`: `token@host:port` of a loom-relay to wait on, or "" for none. Sends `Relay` to the
+    /// app's subscribers. This and the other `Relay…` messages are refused from devices.
     RelaySet {
         #[serde(default)]
         connect: Option<bool>,
         #[serde(default)]
         answer: Option<bool>,
+        #[serde(default)]
+        server: Option<String>,
     },
     /// A one-time pairing code for a new device: replies `RelayOffer`. A newer code replaces an unused one.
     RelayPair,
@@ -241,7 +244,8 @@ pub enum DaemonMsg {
     /// Relay's state: on `Subscribe` (from the app, never to a device), then whenever it changes. `port`: the UDP
     /// port it listens on, None while `connect` is off (or the port couldn't be bound).
     /// `pairing`: the digits of the device waiting for `RelayConfirm`, while one is; the app shows its prompt only
-    /// while this names it.
+    /// while this names it. `server`: the relay server set, if any; `reached`: this Mac is waiting on it now;
+    /// `problem`: why it couldn't reach it last time it tried.
     Relay {
         connect: bool,
         answer: bool,
@@ -249,9 +253,15 @@ pub enum DaemonMsg {
         devices: Vec<RelayDevice>,
         #[serde(default)]
         pairing: Option<String>,
+        #[serde(default)]
+        server: Option<String>,
+        #[serde(default)]
+        reached: bool,
+        #[serde(default)]
+        problem: Option<String>,
     },
-    /// A pairing code, for a QR code: `loom://pair?key=…&secret=…&port=…&hosts=…`. Good once, until `expires`
-    /// (Unix seconds).
+    /// A pairing code, for a QR code: `loom://pair?key=…&secret=…`, then `&port=…&hosts=…` to reach the Mac directly
+    /// and `&relay=token@host:port` through its relay server. Good once, until `expires` (Unix seconds).
     RelayOffer { url: String, expires: u64 },
     /// A device used the pairing code. Accept (`RelayConfirm`) only if it shows the same `digits`.
     RelayPairing { name: String, digits: String },

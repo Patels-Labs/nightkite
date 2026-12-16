@@ -794,6 +794,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-relay"
+version = "0.1.0"
+dependencies = [
+ "quinn",
+ "rcgen",
+ "rustls",
+ "snow",
+ "tokio",
+]
+
+[[package]]
 name = "loomd"
 version = "0.1.0"
 dependencies = [
@@ -801,6 +812,7 @@ dependencies = [
  "ignore",
  "libc",
  "loom-proto",
+ "loom-relay",
  "notify",
  "quinn",
  "rcgen",
