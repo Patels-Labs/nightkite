@@ -635,23 +635,27 @@ mod device {
 
     /// Dials the Mac and does the handshake: pairing with `secret`, else as a paired device. Gives the 4 digits.
     pub async fn dial(port: u16, mac: &[u8], me: &snow::Keypair, secret: Option<&[u8; 32]>, name: &str) -> std::io::Result<(Link, String)> {
-        tokio::time::timeout(Duration::from_secs(5), dial_now(port, mac, me, secret, name)).await.map_err(std::io::Error::other)?
+        tokio::time::timeout(Duration::from_secs(5), dial_now(Via::Direct(port), mac, me, secret, name)).await.map_err(std::io::Error::other)?
     }
 
-    async fn dial_now(port: u16, mac: &[u8], me: &snow::Keypair, secret: Option<&[u8; 32]>, name: &str) -> std::io::Result<(Link, String)> {
-        #[allow(deprecated)]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let mut tls = rustls::ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AnyCert))
-            .with_no_client_auth();
-        tls.alpn_protocols = vec![wire::ALPN.to_vec()];
-        let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap())?;
-        endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap())));
-        let quic = endpoint.connect(([127, 0, 0, 1], port).into(), "loom").map_err(std::io::Error::other)?.await.map_err(std::io::Error::other)?;
-        let (mut tx, mut rx) = quic.open_bi().await.map_err(std::io::Error::other)?;
+    /// The same, through the Mac's relay server.
+    pub async fn dial_relay(server: &loom_relay::Server, mac: &[u8], me: &snow::Keypair, secret: Option<&[u8; 32]>, name: &str) -> std::io::Result<(Link, String)> {
+        tokio::time::timeout(Duration::from_secs(5), dial_now(Via::Relay(server), mac, me, secret, name)).await.map_err(std::io::Error::other)?
+    }
+
+    enum Via<'a> {
+        Direct(u16),
+        Relay(&'a loom_relay::Server),
+    }
+
+    async fn dial_now(via: Via<'_>, mac: &[u8], me: &snow::Keypair, secret: Option<&[u8; 32]>, name: &str) -> std::io::Result<(Link, String)> {
+        let (quic, mut tx, mut rx) = match via {
+            Via::Direct(port) => direct(port).await?,
+            Via::Relay(server) => {
+                let pipe = loom_relay::join(server, mac.try_into().unwrap()).await?;
+                (pipe.conn, pipe.tx, pipe.rx)
+            }
+        };
         let b = |p: &str| snow::Builder::new(p.parse().unwrap());
         let mut hs = match secret {
             Some(s) => b(wire::PAIR).local_private_key(&me.private).unwrap().remote_public_key(mac).unwrap().psk(1, s).unwrap().build_initiator(),
@@ -667,6 +671,23 @@ mod device {
         let digits = wire::digits(hs.get_handshake_hash());
         let t = hs.into_stateless_transport_mode().unwrap();
         Ok((Link { quic, tx, rx, t, sent: 0, got: 0, buf: vec![], screens: 0 }, digits))
+    }
+
+    async fn direct(port: u16) -> std::io::Result<(quinn::Connection, quinn::SendStream, quinn::RecvStream)> {
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AnyCert))
+            .with_no_client_auth();
+        tls.alpn_protocols = vec![wire::ALPN.to_vec()];
+        let mut endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap())?;
+        endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap())));
+        let quic = endpoint.connect(([127, 0, 0, 1], port).into(), "loom").map_err(std::io::Error::other)?.await.map_err(std::io::Error::other)?;
+        let (tx, rx) = quic.open_bi().await.map_err(std::io::Error::other)?;
+        Ok((quic, tx, rx))
     }
 
     impl Link {
@@ -720,7 +741,7 @@ fn a_device_pairs_watches_and_acts_only_when_allowed() {
     assert!(matches!(c.wait_event(|m| matches!(m, DaemonMsg::Relay { .. })), DaemonMsg::Relay { connect: false, port: None, .. }));
     assert!(matches!(c.request(2, ClientMsg::RelayPair), DaemonMsg::Error { .. }), "no code while devices can't connect");
 
-    c.request(3, ClientMsg::RelaySet { connect: Some(true), answer: None });
+    c.request(3, ClientMsg::RelaySet { connect: Some(true), answer: None, server: None });
     let DaemonMsg::Relay { port: Some(port), .. } = c.wait_event(|m| matches!(m, DaemonMsg::Relay { port: Some(_), .. })) else { unreachable!() };
     let DaemonMsg::RelayOffer { url, .. } = c.request(4, ClientMsg::RelayPair) else { panic!("no pairing code") };
     let q: HashMap<&str, &str> = url.strip_prefix("loom://pair?").unwrap().split('&').filter_map(|kv| kv.split_once('=')).collect();
@@ -778,7 +799,7 @@ fn a_device_pairs_watches_and_acts_only_when_allowed() {
     assert!(matches!(rt.block_on(link.request(5, ClientMsg::RelayForget { key: wire::hex(&me.public) })).unwrap(), DaemonMsg::Error { .. }));
     std::thread::sleep(Duration::from_millis(300));
     assert!(!peek(&mut link, 6).contains("dev-typed"), "typing is ignored while answering is off");
-    c.request(6, ClientMsg::RelaySet { connect: None, answer: Some(true) });
+    c.request(6, ClientMsg::RelaySet { connect: None, answer: Some(true), server: None });
     c.wait_event(|m| matches!(m, DaemonMsg::Relay { answer: true, .. }));
     rt.block_on(link.send(&encode_frame(KIND_INPUT, t, typed.as_bytes()))).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -795,13 +816,68 @@ fn a_device_pairs_watches_and_acts_only_when_allowed() {
 }
 
 #[test]
+fn a_device_reaches_the_mac_through_its_relay_server() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let token = "relay-test-token-0123";
+    let relay_port = {
+        let _in = rt.enter();
+        let endpoint = quinn::Endpoint::server(loom_relay::server_config().unwrap(), "127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = endpoint.local_addr().unwrap().port();
+        rt.spawn(loom_relay::serve(endpoint, token.into()));
+        port
+    };
+    let d = Daemon::start_with(&[("LOOM_RELAY_ADDR", std::path::Path::new("127.0.0.1:0"))]);
+    let mut c = d.client();
+    c.request(1, ClientMsg::Subscribe);
+    assert!(matches!(c.request(2, ClientMsg::RelaySet { connect: Some(true), answer: None, server: Some("nowhere".into()) }), DaemonMsg::Error { .. }), "not token@host:port");
+
+    // A wrong token: the relay says why, and the Mac shows it.
+    c.request(3, ClientMsg::RelaySet { connect: Some(true), answer: None, server: Some(format!("wrong-token-0123456789@127.0.0.1:{relay_port}")) });
+    c.wait_event(|m| matches!(m, DaemonMsg::Relay { reached: false, problem: Some(p), .. } if p.contains("token")));
+    let server = format!("{token}@127.0.0.1:{relay_port}");
+    c.request(4, ClientMsg::RelaySet { connect: None, answer: None, server: Some(server.clone()) });
+    c.wait_event(|m| matches!(m, DaemonMsg::Relay { reached: true, server: Some(s), .. } if *s == server));
+
+    // The pairing code says how to find the relay; the device pairs through it as it would directly.
+    let DaemonMsg::RelayOffer { url, .. } = c.request(5, ClientMsg::RelayPair) else { panic!("no pairing code") };
+    let q: HashMap<&str, &str> = url.strip_prefix("loom://pair?").unwrap().split('&').filter_map(|kv| kv.split_once('=')).collect();
+    let relay: loom_relay::Server = q["relay"].parse().unwrap();
+    let mac = wire::unhex(q["key"]).unwrap();
+    let secret: [u8; 32] = wire::unhex(q["secret"]).unwrap().try_into().unwrap();
+    let me = snow::Builder::new(wire::CONNECT.parse().unwrap()).generate_keypair().unwrap();
+    let (mut link, digits) = rt.block_on(device::dial_relay(&relay, &mac, &me, Some(&secret), "Far phone")).unwrap();
+    c.wait_event(|m| matches!(m, DaemonMsg::Relay { pairing: Some(p), .. } if *p == digits));
+    c.request(6, ClientMsg::RelayConfirm { digits, accept: true });
+    assert!(rt.block_on(link.verdict()).unwrap());
+    rt.block_on(link.send(&control(&ClientMsg::Hello { version: PROTOCOL_VERSION }))).unwrap();
+    c.wait_event(|m| matches!(m, DaemonMsg::Relay { devices, .. } if devices.len() == 1 && devices[0].online));
+    assert!(matches!(rt.block_on(link.request(1, ClientMsg::Subscribe)).unwrap(), DaemonMsg::State { .. }));
+
+    // A device that hangs up mid-pairing, far away: the relay passes that on, so the prompt goes at once.
+    let DaemonMsg::RelayOffer { url, .. } = c.request(7, ClientMsg::RelayPair) else { panic!("no second code") };
+    let second: [u8; 32] = wire::unhex(url.split("secret=").nth(1).unwrap().split('&').next().unwrap()).unwrap().try_into().unwrap();
+    let other = snow::Builder::new(wire::CONNECT.parse().unwrap()).generate_keypair().unwrap();
+    let (quitter, _) = rt.block_on(device::dial_relay(&relay, &mac, &other, Some(&second), "Quitter")).unwrap();
+    c.wait_event(|m| matches!(m, DaemonMsg::Relay { pairing: Some(_), .. }));
+    rt.block_on(async { quitter.close() });
+    c.wait_event(|m| matches!(m, DaemonMsg::Relay { pairing: None, .. }));
+
+    // Turned off: the Mac leaves the relay, and devices there find it offline.
+    c.request(8, ClientMsg::RelaySet { connect: Some(false), answer: None, server: None });
+    c.wait_event(|m| matches!(m, DaemonMsg::Relay { connect: false, reached: false, .. }));
+    assert!(rt.block_on(link.until(|_| false)).is_err(), "its device is cut off with it");
+    let refused = rt.block_on(device::dial_relay(&relay, &mac, &me, None, "Back")).err().unwrap();
+    assert_eq!(refused.to_string(), "offline");
+}
+
+#[test]
 fn relay_comes_back_on_the_same_port_after_a_handover() {
     let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let addr = format!("127.0.0.1:{port}");
     let mut d = Daemon::start_with(&[("LOOM_RELAY_ADDR", std::path::Path::new(&addr))]);
     let mut c = d.client();
     c.request(1, ClientMsg::Subscribe);
-    c.request(2, ClientMsg::RelaySet { connect: Some(true), answer: None });
+    c.request(2, ClientMsg::RelaySet { connect: Some(true), answer: None, server: None });
     c.wait_event(|m| matches!(m, DaemonMsg::Relay { port: Some(p), .. } if *p == port));
     let new = Command::new(env!("CARGO_BIN_EXE_loomd")).arg("--socket").arg(&d.socket).arg("--takeover").env("LOOM_RELAY_ADDR", &addr).stderr(Stdio::null()).spawn().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);

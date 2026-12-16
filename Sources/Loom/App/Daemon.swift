@@ -96,6 +96,10 @@ final class Daemon {
         var devices: [RelayDevice]
         /// The digits of the device waiting for your answer, while one is.
         var pairing: String?
+        /// The relay server (`token@host:port`), whether this Mac is waiting on it now, and why it last couldn't.
+        var server: String?
+        var reached = false
+        var problem: String?
     }
     /// A device that used the pairing code, waiting for you to compare its digits.
     var pairing: Pairing?
@@ -354,8 +358,9 @@ final class Daemon {
             agentPaths = paths
         case let .limits(l, _):
             if limits != l { limits = l }
-        case let .relay(connect, answer, port, devices, waiting):
-            relay = Relay(connect: connect, answer: answer, port: port, devices: devices, pairing: waiting)
+        case let .relay(connect, answer, port, devices, waiting, server, reached, problem):
+            relay = Relay(connect: connect, answer: answer, port: port, devices: devices, pairing: waiting,
+                          server: server, reached: reached, problem: problem)
             // Answered, refused, timed out, or the device gave up: loomd no longer waits on it.
             if pairing?.digits != waiting { pairing = nil }
         case let .relayPairing(name, digits):
