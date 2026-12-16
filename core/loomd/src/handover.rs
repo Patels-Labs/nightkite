@@ -95,9 +95,12 @@ pub fn take(socket: &Path) -> io::Result<Option<Taken>> {
 /// otherwise every terminal carries on as if nothing happened.
 pub async fn give(daemon: &Shared, sock: RawFd, rd: &mut OwnedReadHalf) {
     daemon.borrow_mut().handing_over = true;
+    // Devices are told now (they reconnect to the new daemon), and Relay's port is free for it.
+    crate::relay::stop(daemon);
     let result = give_terminals(daemon, sock, rd).await;
     eprintln!("loomd: handover failed ({result:?}); carrying on");
     daemon.borrow_mut().handing_over = false;
+    crate::relay::start(daemon);
 }
 
 /// Returns only if the handover failed; every terminal then carries on (its resume sender drops).

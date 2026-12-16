@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 13; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 14; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -173,6 +173,21 @@ pub enum ClientMsg {
     /// Switch the session between chat and terminal. A running session restarts in the other, picking up its
     /// conversation; it must be idle. Replies `SessionChanged`.
     SetView { session: String, chat: bool },
+
+    /// Relay's two switches (None: unchanged). Turning `connect` off closes the listener and every device. Sends
+    /// `Relay` to the app's subscribers. This and the other `Relay…` messages are refused from devices.
+    RelaySet {
+        #[serde(default)]
+        connect: Option<bool>,
+        #[serde(default)]
+        answer: Option<bool>,
+    },
+    /// A one-time pairing code for a new device: replies `RelayOffer`. A newer code replaces an unused one.
+    RelayPair,
+    /// Accept or refuse the device that's pairing (`RelayPairing`).
+    RelayConfirm { accept: bool },
+    /// Forget a paired device: it's disconnected and can't connect again. `key` as in `RelayDevice`.
+    RelayForget { key: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -223,8 +238,27 @@ pub enum DaemonMsg {
     /// Claude's rate limits as last reported (by any session, chat or terminal): on `Subscribe`, then whenever
     /// they change. `updated`: when, in Unix seconds; 0 and no limits: never yet.
     Limits { limits: Vec<Limit>, updated: u64 },
+    /// Relay's state: on `Subscribe` (from the app, never to a device), then whenever it changes. `port`: the UDP
+    /// port it listens on, None while `connect` is off (or the port couldn't be bound).
+    Relay { connect: bool, answer: bool, port: Option<u16>, devices: Vec<RelayDevice> },
+    /// A pairing code, for a QR code: `loom://pair?key=…&secret=…&port=…&hosts=…`. Good once, until `expires`
+    /// (Unix seconds).
+    RelayOffer { url: String, expires: u64 },
+    /// A device used the pairing code. Accept (`RelayConfirm`) only if it shows the same `digits`.
+    RelayPairing { name: String, digits: String },
     /// A request that needs no other answer succeeded.
     Done,
+}
+
+/// A paired device. `key`: its Noise public key, hex.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayDevice {
+    pub name: String,
+    pub key: String,
+    /// Unix seconds.
+    pub added: u64,
+    pub online: bool,
 }
 
 /// One rate-limit window: Claude's `five_hour`, `seven_day`, or a model's own weekly window (`seven_day_opus`).

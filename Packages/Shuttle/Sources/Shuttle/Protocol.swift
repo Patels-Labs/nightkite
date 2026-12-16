@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 13
+    public static let protocolVersion: UInt32 = 14
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -207,6 +207,12 @@ public enum ClientMsg: Sendable, Equatable {
     case chatAnswer(session: String, request: String, allow: Bool)
     case chatInterrupt(session: String)
     case setView(session: String, chat: Bool)
+    /// Relay's switches; nil leaves one as it is.
+    case relaySet(connect: Bool? = nil, answer: Bool? = nil)
+    /// A one-time pairing code: replies `relayOffer`.
+    case relayPair
+    case relayConfirm(accept: Bool)
+    case relayForget(key: String)
 
     var json: [String: Any] {
         let null = NSNull()
@@ -243,6 +249,10 @@ public enum ClientMsg: Sendable, Equatable {
         case let .chatAnswer(session, request, allow): ["type": "chatAnswer", "session": session, "request": request, "allow": allow]
         case let .chatInterrupt(session): ["type": "chatInterrupt", "session": session]
         case let .setView(session, chat): ["type": "setView", "session": session, "chat": chat]
+        case let .relaySet(connect, answer): ["type": "relaySet", "connect": connect as Any? ?? null, "answer": answer as Any? ?? null]
+        case .relayPair: ["type": "relayPair"]
+        case let .relayConfirm(accept): ["type": "relayConfirm", "accept": accept]
+        case let .relayForget(key): ["type": "relayForget", "key": key]
         }
     }
 
@@ -284,6 +294,18 @@ public struct Limit: Sendable, Equatable, Hashable, Decodable {
     public func used(at now: Date) -> Double { now >= resetsAt ? 0 : used }
 }
 
+/// A paired Relay device. `key`: its public key, hex.
+public struct RelayDevice: Sendable, Equatable, Hashable, Decodable {
+    public let name: String
+    public let key: String
+    public let added: UInt64
+    public let online: Bool
+
+    public init(name: String, key: String, added: UInt64, online: Bool) {
+        (self.name, self.key, self.added, self.online) = (name, key, added, online)
+    }
+}
+
 public enum DaemonMsg: Sendable, Equatable, Decodable {
     case hello(version: UInt32, pid: Int32)
     case opened(id: UInt32)
@@ -306,9 +328,15 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case prefs(archiveAfter: UInt32, agentPaths: [Agent: String])
     /// Claude's rate limits as last reported; `updated` 0 with none: never yet.
     case limits([Limit], updated: UInt64)
+    /// Relay's state. `port`: nil while devices can't connect.
+    case relay(connect: Bool, answer: Bool, port: UInt16?, devices: [RelayDevice])
+    /// A pairing code for a QR code, good once until `expires` (Unix seconds).
+    case relayOffer(url: String, expires: UInt64)
+    /// A device used the code: accept only if it shows the same digits.
+    case relayPairing(name: String, digits: String)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter, agentPaths, limits, updated }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter, agentPaths, limits, updated, connect, answer, port, devices, url, expires, name, digits }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -341,6 +369,11 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
             self = .found(query: try c.decode(String.self, forKey: .query), archived: try c.decodeIfPresent(Bool.self, forKey: .archived),
                           hits: try c.decode([SearchHit].self, forKey: .hits))
         case "limits": self = .limits(try c.decode([Limit].self, forKey: .limits), updated: try c.decode(UInt64.self, forKey: .updated))
+        case "relay":
+            self = .relay(connect: try c.decode(Bool.self, forKey: .connect), answer: try c.decode(Bool.self, forKey: .answer),
+                          port: try c.decodeIfPresent(UInt16.self, forKey: .port), devices: try c.decode([RelayDevice].self, forKey: .devices))
+        case "relayOffer": self = .relayOffer(url: try c.decode(String.self, forKey: .url), expires: try c.decode(UInt64.self, forKey: .expires))
+        case "relayPairing": self = .relayPairing(name: try c.decode(String.self, forKey: .name), digits: try c.decode(String.self, forKey: .digits))
         case "done": self = .done
         case let t: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message \(t)")
         }
