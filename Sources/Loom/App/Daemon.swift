@@ -87,6 +87,17 @@ final class Daemon {
     private(set) var agentPaths: [Agent: String] = [:]
     /// Claude's rate limits as it last reported them (empty: not yet).
     private(set) var limits: [Limit] = []
+    /// Relay as loomd last sent it (nil: not yet).
+    private(set) var relay: Relay?
+    struct Relay: Equatable {
+        var connect: Bool, answer: Bool
+        /// The port it listens on; nil while it can't (off, or the port is taken).
+        var port: UInt16?
+        var devices: [RelayDevice]
+    }
+    /// A device that used the pairing code, waiting for you to compare its digits.
+    var pairing: Pairing?
+    struct Pairing: Equatable { let name: String, digits: String }
     /// The running daemon's process id, for Settings → About.
     private(set) var pid: Int32?
     /// A session's detail when its agent's program couldn't be found (as loomd spells it).
@@ -341,6 +352,11 @@ final class Daemon {
             agentPaths = paths
         case let .limits(l, _):
             if limits != l { limits = l }
+        case let .relay(connect, answer, port, devices):
+            relay = Relay(connect: connect, answer: answer, port: port, devices: devices)
+            if !connect { pairing = nil }  // turned off: the device waiting was refused
+        case let .relayPairing(name, digits):
+            pairing = Pairing(name: name, digits: digits)
         case let .found(query, archived, hits):
             let key = SearchKey(query: query, archived: archived)
             if key == searching { found = (key, hits) }
