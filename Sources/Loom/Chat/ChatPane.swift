@@ -35,6 +35,8 @@ struct ChatPane: View {
     @State private var dismissed: String?
     @State private var modelOpen = false
     @State private var modeOpen = false
+    /// Closes a popover a beat after a pick (so the check is seen); cancelled by a reopen or another pick.
+    @State private var closing: Task<Void, Never>?
     @State private var contextOpen = false
     @State private var dropping = false
     @State private var pasteMonitor: Any?
@@ -145,12 +147,13 @@ struct ChatPane: View {
             take(providers)
             return true
         }
-        // Already loaded (back on its tab), nothing changes to place it: once the composer has its room, go to the end.
+        // `--snapshot-popover`: the chosen popover, open.
         .task {
             guard let p = Snapshot.popover else { return }
             try? await Task.sleep(for: .seconds(2.5))
             switch p { case "model": modelOpen = true; case "mode": modeOpen = true; default: contextOpen = true }
         }
+        // Already loaded (back on its tab), nothing changes to place it: once the composer has its room, go to the end.
         .task(id: session.id) {
             drainQueue()  // queued while you were on another tab, and the agent has since finished
             try? await Task.sleep(for: .milliseconds(60))
@@ -301,7 +304,8 @@ struct ChatPane: View {
                 if let failure { Text(failure).font(LoomFont.footnote.font).foregroundStyle(.red).lineLimit(1) }
                 Spacer(minLength: 0)
                 if !info.models.isEmpty || !info.efforts.isEmpty {
-                    ComposerChip(help: "Model and effort", open: modelOpen, action: { modelOpen.toggle() }) {
+                    ComposerChip(help: "Model and effort", accessibility: "Model, \(modelName)\(info.efforts.first { $0.id == info.effort }.map { ", effort \($0.name)" } ?? "")",
+                                 open: modelOpen, action: { closing?.cancel(); modelOpen.toggle() }) {
                         HStack(spacing: Space.s4) {
                             Text(modelName).contentTransition(.opacity)
                             if let e = info.efforts.first(where: { $0.id == info.effort }) { Text(e.name).foregroundStyle(.secondary).contentTransition(.opacity) }
@@ -310,7 +314,7 @@ struct ChatPane: View {
                     .popover(isPresented: $modelOpen, arrowEdge: .top) {
                         ModelPopover(info: info, fast: session.agent == .claude, choose: { m, e in
                             set(model: m, effort: e)
-                            if m != nil { Task { try? await Task.sleep(for: .milliseconds(180)); modelOpen = false } }
+                            if m != nil { closeSoon { modelOpen = false } }
                         }, openTerminal: {
                             modelOpen = false
                             Task { if case let .error(m) = await daemon.request(.setView(session: session.id, chat: false)) { failure = m } }
@@ -376,7 +380,8 @@ struct ChatPane: View {
     private var modelName: String { info.models.first { $0.id == info.model }?.name ?? (info.model.isEmpty ? "Default" : info.model) }
 
     private var modeMenu: some View {
-        ComposerChip(help: "Permission mode  ⇧⇥", open: modeOpen, action: { modeOpen.toggle() }) {
+        ComposerChip(help: "Permission mode  ⇧⇥", accessibility: "Permission mode, \(info.modes.first { $0.id == info.mode }?.name ?? "")",
+                     open: modeOpen, action: { closing?.cancel(); modeOpen.toggle() }) {
             HStack(spacing: 6) {
                 Image(systemName: Self.modeSymbol(info.mode)).font(.system(size: 13)).foregroundStyle(.secondary).contentTransition(.symbolEffect(.replace))
                 Text(info.modes.first { $0.id == info.mode }?.name ?? "Mode").contentTransition(.opacity)
@@ -385,11 +390,18 @@ struct ChatPane: View {
         .popover(isPresented: $modeOpen, arrowEdge: .top) {
             ModePopover(modes: info.modes, chosen: info.mode) { m in
                 set(mode: m)
-                Task { try? await Task.sleep(for: .milliseconds(180)); modeOpen = false }
+                closeSoon { modeOpen = false }
             }
         }
         .animation(Motion.quick.animation, value: info.mode)
-        .accessibilityLabel("Permission mode, \(info.modes.first { $0.id == info.mode }?.name ?? "")")
+    }
+
+    private func closeSoon(_ close: @escaping @MainActor () -> Void) {
+        closing?.cancel()
+        closing = Task {
+            try? await Task.sleep(for: .milliseconds(180))
+            if !Task.isCancelled { close() }
+        }
     }
 
     static func modeSymbol(_ id: String) -> String {

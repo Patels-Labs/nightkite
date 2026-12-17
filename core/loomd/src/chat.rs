@@ -421,9 +421,15 @@ impl Chat {
             if let Some(e) = &effort { i.effort = e.clone() }
             if let Some(m) = &mode { i.mode = m.clone() }
         });
+        let mut effort = effort;
         if let Some(m) = &model {
             self.model_name = self.info.models.iter().find(|c| &c.id == m).map(|c| c.name.clone()).unwrap_or_default();
+            let before = self.info.effort.clone();
             self.efforts_for(m);
+            // The new model doesn't have the level it ran at: it goes back to Auto, in the agent too.
+            if effort.is_none() && !before.is_empty() && self.info.effort.is_empty() {
+                effort = Some(String::new());
+            }
         }
         let w = Wanted { model, effort, mode };
         if !running {

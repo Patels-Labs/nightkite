@@ -158,6 +158,8 @@ struct PickList: View {
 /// on hover and while its popover is open, 0.97 when pressed.
 struct ComposerChip<Label: View>: View {
     let help: String
+    /// What it is and what's chosen, for VoiceOver ("Model, Opus 5.5").
+    var accessibility = ""
     let open: Bool
     let action: () -> Void
     @ViewBuilder let label: () -> Label
@@ -168,6 +170,7 @@ struct ComposerChip<Label: View>: View {
                 label()
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(open ? 180 : 0))
+                    .accessibilityHidden(true)
             }
             .loomText(.body)
             .padding(.horizontal, Space.s8)
@@ -178,6 +181,8 @@ struct ComposerChip<Label: View>: View {
         .buttonStyle(ChipPress())
         .animation(Motion.snap.animation, value: open)
         .help(help)
+        .accessibilityLabel(accessibility.isEmpty ? help : accessibility)
+        .accessibilityValue(open ? "expanded" : "collapsed")
     }
 
     private struct ChipPress: ButtonStyle {
@@ -201,6 +206,7 @@ struct ChoiceRow: View {
             HStack(spacing: 10) {
                 if let symbol {
                     Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(chosen ? AnyShapeStyle(Ink.ink.color) : AnyShapeStyle(.secondary)).frame(width: 16)
+                        .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).loomText(.body)
@@ -209,6 +215,7 @@ struct ChoiceRow: View {
                 .padding(.vertical, 6)
                 Spacer(minLength: Space.s8)
                 Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.ink.color).opacity(chosen ? 1 : 0)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, Space.s8)
             .frame(minHeight: 42)
@@ -246,18 +253,18 @@ struct EffortPicker: View {
         HStack(spacing: 0) {
             ForEach(efforts) { e in
                 let on = e.id == chosen
-                Text(e.name)
-                    .font(.system(size: 12, weight: on ? .semibold : .regular))
-                    .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: Height.h24)
-                    .background { if on { Capsule().fill(Ink.ink.color).matchedGeometryEffect(id: "effort", in: ns) } }
-                    .contentShape(Capsule())
-                    .onTapGesture { withAnimation(Motion.glide.animation) { pick(e.id) } }
-                    .accessibilityElement()
-                    .accessibilityLabel(e.name)
-                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                Button { withAnimation(Motion.glide.animation) { pick(e.id) } } label: {
+                    Text(e.name)
+                        .font(.system(size: 12, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: Height.h24)
+                        .background { if on { Capsule().fill(Ink.ink.color).matchedGeometryEffect(id: "effort", in: ns) } }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(2)
