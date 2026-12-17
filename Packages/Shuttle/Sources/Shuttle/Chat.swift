@@ -10,6 +10,8 @@ public struct Block: Identifiable, Equatable, Sendable {
         case tools([ChatItem.Tool])
         case edit(arg: String, diff: [String], added: UInt32, removed: UInt32, failed: Bool)
         case ask(request: String, tool: String, title: String, arg: String)
+        /// It needs you to sign in (`command`, run in a terminal), then to send again.
+        case signIn(agent: String, command: String)
     }
 
     public static func from(_ items: [ChatItem]) -> [Block] {
@@ -28,6 +30,7 @@ public struct Block: Identifiable, Equatable, Sendable {
                     out.append(Block(id: it.id, kind: .tools([t])))
                 }
             case .plan: break  // pinned above the composer, not in the conversation (`Block.plan`)
+            case let .signIn(agent, command): out.append(Block(id: it.id, kind: .signIn(agent: agent, command: command)))
             case let .ask(request, tool, title, arg, allowed):
                 switch allowed {
                 case nil: out.append(Block(id: it.id, kind: .ask(request: request, tool: tool, title: title, arg: arg)))

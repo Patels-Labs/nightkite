@@ -12,6 +12,9 @@ use tokio::sync::mpsc;
 use crate::hooks;
 use crate::terminal::Out;
 
+#[path = "acp.rs"]
+pub mod acp;
+
 /// Caps that keep any one item well inside a frame.
 const MAX_TEXT: usize = 200_000;
 const MAX_LINE: usize = 300;
@@ -45,6 +48,10 @@ pub struct Chat {
     pub stopping: bool,
     /// Reading back a saved conversation: times come from its lines, not the clock.
     replaying: bool,
+    /// An ACP agent's chat (None: Claude's).
+    pub acp: Option<acp::Acp>,
+    /// Lines to send the agent, made while reading its output (an ACP agent's requests get replies).
+    pub outbox: Vec<String>,
 }
 
 impl Chat {
@@ -75,7 +82,7 @@ impl Chat {
 
     /// Takes one line of Claude's output. Returns the session's new state, when it has one.
     pub fn apply(&mut self, v: &Value) -> Option<(SessionState, String)> {
-        let state = self.apply_line(v);
+        let state = if self.acp.is_some() { self.apply_acp(v) } else { self.apply_line(v) };
         // While a question is still open (parallel tool calls: one answered, another waiting), it still needs you.
         if self.asking() && state.as_ref().is_some_and(|(s, _)| *s == SessionState::Working) {
             return None;
@@ -186,8 +193,7 @@ impl Chat {
             }
             "result" => {
                 self.drop_asks(); // the turn is over (or was stopped): nothing left can be answered
-                let secs = v["duration_ms"].as_u64().unwrap_or(0) / 1000;
-                let took = if secs >= 60 { format!("{}m {:02}s", secs / 60, secs % 60) } else { format!("{secs}s") };
+                let took = took_words(v["duration_ms"].as_u64().unwrap_or(0) / 1000);
                 if std::mem::take(&mut self.stopping) {
                     self.push(ChatKind::Meta { text: format!("Stopped by you after {took}") });
                 } else if v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success" {
@@ -212,15 +218,43 @@ impl Chat {
                 _ => TodoState::Pending,
             },
         });
-        let todos: Vec<Todo> = todos.collect();
+        self.show_plan(todos.collect());
+    }
+
+    /// The plan as it is now, where the last one was.
+    fn show_plan(&mut self, todos: Vec<Todo>) {
         match self.plan.and_then(|id| self.item(id)) {
             Some(ChatKind::Plan { todos: old }) => *old = todos,
             _ => self.plan = Some(self.push(ChatKind::Plan { todos })),
         }
     }
 
+    /// The first lines the agent gets.
+    pub fn opening(&mut self) -> Vec<String> {
+        if self.acp.is_some() { self.acp_opening() } else { vec![initialize()] }
+    }
+
+    /// A message from you: shown, and the lines that send it.
+    pub fn send(&mut self, text: &str) -> Vec<String> {
+        self.user(text);
+        if self.acp.is_some() { self.acp_prompt(text) } else { vec![user_line(text)] }
+    }
+
+    /// Stops the turn.
+    pub fn interrupt(&mut self) -> Vec<String> {
+        if self.acp.is_some() { self.acp_interrupt() } else { vec![interrupt_line(&crate::store::uuid())] }
+    }
+
+    /// Who's talking, for what Loom says about it.
+    pub fn agent_name(&self) -> String {
+        self.acp.as_ref().map_or("Claude".into(), |a| a.name.clone())
+    }
+
     /// Answers a permission request: the line to send Claude, or None if there's no such request (any more).
     pub fn answer(&mut self, request: &str, allow: bool) -> Option<String> {
+        if self.acp.is_some() {
+            return self.acp_answer(request, allow);
+        }
         let (item, input) = self.asks.remove(request)?;
         if let Some(ChatKind::Ask { allowed, .. }) = self.item(item) {
             *allowed = Some(allow);
@@ -401,6 +435,11 @@ fn iso_ms(t: &str) -> Option<u64> {
     let doy = (153 * ((m + 9) % 12) + 2) / 5 + day - 1;
     let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
     u64::try_from(((days * 24 + hh) * 60 + mm) * 60_000 + ss * 1000 + ms).ok()
+}
+
+/// Seconds as "8s" or "1m 12s".
+fn took_words(secs: u64) -> String {
+    if secs >= 60 { format!("{}m {:02}s", secs / 60, secs % 60) } else { format!("{secs}s") }
 }
 
 fn now_ms() -> u64 {

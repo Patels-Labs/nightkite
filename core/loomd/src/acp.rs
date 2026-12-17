@@ -1,0 +1,436 @@
+//! Chat with an agent that speaks the Agent Client Protocol (agentclientprotocol.com): JSON-RPC 2.0 as lines on its
+//! stdin and stdout. Loom is the client. It declares no file system or terminal of its own, so the agent reads,
+//! writes and runs commands itself, under its own sandbox and rules; Loom shows what it does and answers its
+//! permission requests.
+//!
+//! A conversation: `initialize`, then `session/new` (or `session/load` / `session/resume` for one it has run
+//! before), then a `session/prompt` per message, whose reply ends the turn. Meanwhile the agent streams
+//! `session/update` notifications (its words, tool calls, its plan) and may ask `session/request_permission`.
+
+use std::collections::HashMap;
+
+use loom_proto::{ChatKind, SessionState, Todo, TodoState};
+use serde_json::{json, Value};
+
+use super::{cap, diff, now_ms, tail, Chat, MAX_LINE, MAX_TEXT};
+
+/// JSON-RPC's "method not found", for requests Loom doesn't serve (it said it has no file system or terminal).
+const NOT_FOUND: i64 = -32601;
+/// ACP's "authentication required".
+const AUTH_REQUIRED: i64 = -32000;
+
+/// The ACP side of a chat.
+#[derive(Default)]
+pub struct Acp {
+    /// The agent's name, for what Loom says ("Allow Antigravity to run this command?").
+    pub name: String,
+    /// The line that starts it, for signing in from a terminal (its terminal sign-in method appends to it).
+    pub command: String,
+    cwd: String,
+    /// The agent's id for a conversation to pick up again; the one in use once ready.
+    resume: Option<String>,
+    session: Option<String>,
+    next: u64,
+    /// Requests Loom sent and is waiting on, by id.
+    pending: HashMap<u64, Pending>,
+    /// Messages sent before the conversation was ready.
+    queued: Vec<String>,
+    can_load: bool,
+    can_resume: bool,
+    /// The terminal sign-in method's arguments, when it offers one.
+    login: Option<Vec<String>>,
+    /// A loaded conversation's replay is being skipped: Loom already shows it.
+    skip_replay: bool,
+    /// Tool call id → the item showing it.
+    tools: HashMap<String, u32>,
+    /// The message streaming in now, by its id (chunks without one belong to the same message).
+    message: Option<Option<String>>,
+}
+
+#[derive(Clone)]
+enum Pending {
+    Initialize,
+    Session { load: bool },
+    Prompt { started: u64 },
+}
+
+impl Acp {
+    pub fn new(name: &str, command: &str, cwd: &str, resume: Option<String>) -> Acp {
+        Acp { name: name.into(), command: command.into(), cwd: cwd.into(), resume, ..Default::default() }
+    }
+
+    fn request(&mut self, method: &str, params: Value, what: Pending) -> String {
+        self.next += 1;
+        self.pending.insert(self.next, what);
+        json!({ "jsonrpc": "2.0", "id": self.next, "method": method, "params": params }).to_string()
+    }
+
+    /// The conversation's id, once the agent has given one (to keep, and load again later).
+    pub fn session_id(&self) -> Option<&str> {
+        self.session.as_deref()
+    }
+}
+
+impl Chat {
+    pub fn acp_opening(&mut self) -> Vec<String> {
+        let Some(a) = self.acp.as_mut() else { return vec![] };
+        let line = a.request(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
+                "clientInfo": { "name": "loom", "title": "Loom", "version": env!("CARGO_PKG_VERSION") },
+            }),
+            Pending::Initialize,
+        );
+        vec![line]
+    }
+
+    /// A message from you: sent now if the conversation is ready, else once it is.
+    pub fn acp_prompt(&mut self, text: &str) -> Vec<String> {
+        let Some(a) = self.acp.as_mut() else { return vec![] };
+        let Some(session) = a.session.clone() else {
+            a.queued.push(text.to_string());
+            // It isn't starting one (signing in stopped it): start one now, the message goes after.
+            let starting = a.pending.values().any(|p| matches!(p, Pending::Initialize | Pending::Session { .. }));
+            return if starting { vec![] } else { vec![self.acp_open_session()] };
+        };
+        let started = now_ms();
+        vec![a.request("session/prompt", json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }), Pending::Prompt { started })]
+    }
+
+    /// Stops the turn: `session/cancel`, and every open permission request answered "cancelled".
+    pub fn acp_interrupt(&mut self) -> Vec<String> {
+        let Some(session) = self.acp.as_ref().and_then(|a| a.session.clone()) else { return vec![] };
+        let mut out = vec![json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }).to_string()];
+        for (_, (item, ask)) in std::mem::take(&mut self.asks) {
+            if let Some(ChatKind::Ask { allowed, .. }) = self.item(item) {
+                *allowed = Some(false);
+            }
+            out.push(json!({ "jsonrpc": "2.0", "id": ask["id"], "result": { "outcome": { "outcome": "cancelled" } } }).to_string());
+        }
+        out
+    }
+
+    /// Answers a permission request: the option of the kind asked for (allow or reject, once rather than always).
+    pub fn acp_answer(&mut self, request: &str, allow: bool) -> Option<String> {
+        let (item, ask) = self.asks.remove(request)?;
+        if let Some(ChatKind::Ask { allowed, .. }) = self.item(item) {
+            *allowed = Some(allow);
+        }
+        let options = ask["options"].as_array().cloned().unwrap_or_default();
+        let kinds: &[&str] = if allow { &["allow_once", "allow_always"] } else { &["reject_once", "reject_always"] };
+        let chosen = kinds.iter().find_map(|k| options.iter().find(|o| o["kind"] == *k)).and_then(|o| o["optionId"].as_str());
+        let outcome = match chosen {
+            Some(id) => json!({ "outcome": "selected", "optionId": id }),
+            None => json!({ "outcome": "cancelled" }),
+        };
+        Some(json!({ "jsonrpc": "2.0", "id": ask["id"], "result": { "outcome": outcome } }).to_string())
+    }
+
+    fn acp_open_session(&mut self) -> String {
+        let has_items = !self.items.is_empty();
+        let a = self.acp.as_mut().expect("an ACP chat");
+        let cwd = a.cwd.clone();
+        match a.resume.clone() {
+            // Loom still shows it: pick it up without a replay where the agent can.
+            Some(id) if has_items && a.can_resume => a.request("session/resume", json!({ "sessionId": id, "cwd": cwd, "mcpServers": [] }), Pending::Session { load: false }),
+            Some(id) if a.can_load => {
+                a.skip_replay = has_items;
+                a.request("session/load", json!({ "sessionId": id, "cwd": cwd, "mcpServers": [] }), Pending::Session { load: true })
+            }
+            _ => a.request("session/new", json!({ "cwd": cwd, "mcpServers": [] }), Pending::Session { load: false }),
+        }
+    }
+
+    /// One line of the agent's output. Lines to send back go to `outbox`.
+    pub(super) fn apply_acp(&mut self, v: &Value) -> Option<(SessionState, String)> {
+        let method = v["method"].as_str();
+        match (method, v.get("id")) {
+            (Some(m), Some(id)) => self.acp_request(m, id.clone(), &v["params"]),
+            (Some("session/update"), None) => {
+                self.acp_update(&v["params"]["update"]);
+                None
+            }
+            (Some(_), None) => None,
+            (None, Some(id)) => self.acp_reply(id.as_u64()?, v),
+            (None, None) => None,
+        }
+    }
+
+    fn acp_reply(&mut self, id: u64, v: &Value) -> Option<(SessionState, String)> {
+        let what = self.acp.as_mut()?.pending.remove(&id)?;
+        let error = v.get("error").filter(|e| !e.is_null());
+        let name = self.acp.as_ref()?.name.clone();
+        match (what, error) {
+            (Pending::Initialize, Some(e)) => {
+                self.note(format!("{name} couldn’t start: {}", message(e)));
+                Some((SessionState::Idle, String::new()))
+            }
+            (Pending::Initialize, None) => {
+                let r = &v["result"];
+                let a = self.acp.as_mut()?;
+                a.can_load = r["agentCapabilities"]["loadSession"] == true;
+                a.can_resume = r["agentCapabilities"]["sessionCapabilities"]["resume"].is_object();
+                a.login = r["authMethods"].as_array().and_then(|ms| {
+                    let m = ms.iter().find(|m| m["type"] == "terminal")?;
+                    Some(m["args"].as_array().map(|xs| xs.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default())
+                });
+                let line = self.acp_open_session();
+                self.outbox.push(line);
+                None
+            }
+            (Pending::Session { .. }, Some(e)) if e["code"].as_i64() == Some(AUTH_REQUIRED) => {
+                let a = self.acp.as_mut()?;
+                a.queued.clear();  // sent again once you've signed in
+                let command = match &a.login {
+                    Some(args) => [a.command.as_str()].into_iter().chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" "),
+                    None => String::new(),
+                };
+                self.push(ChatKind::SignIn { agent: name.clone(), command });
+                Some((SessionState::NeedsYou, format!("Sign in to {name}")))
+            }
+            (Pending::Session { load }, Some(e)) => {
+                // A conversation it can't load any more: start a new one rather than leave you stuck.
+                if load || self.acp.as_ref()?.resume.is_some() {
+                    let a = self.acp.as_mut()?;
+                    a.resume = None;
+                    a.skip_replay = false;
+                    let line = self.acp_open_session();
+                    self.outbox.push(line);
+                    self.note(format!("{name} couldn’t pick up the last conversation ({}), so this is a new one.", message(e)));
+                    return None;
+                }
+                self.acp.as_mut()?.queued.clear();
+                self.note(format!("{name} couldn’t start a conversation: {}", message(e)));
+                Some((SessionState::Idle, String::new()))
+            }
+            (Pending::Session { .. }, None) => {
+                let a = self.acp.as_mut()?;
+                a.session = v["result"]["sessionId"].as_str().map(str::to_string).or_else(|| a.resume.clone());
+                a.skip_replay = false;
+                self.replaying = false;
+                let queued = std::mem::take(&mut self.acp.as_mut()?.queued);
+                let working = !queued.is_empty();
+                for text in queued {
+                    let lines = self.acp_prompt(&text);
+                    self.outbox.extend(lines);
+                }
+                working.then(|| (SessionState::Working, "Thinking".into()))
+            }
+            (Pending::Prompt { started }, result) => {
+                self.streaming = None;
+                if let Some(a) = self.acp.as_mut() {
+                    a.message = None;
+                }
+                self.drop_asks();
+                let took = super::took_words(now_ms().saturating_sub(started) / 1000);
+                let stopped = std::mem::take(&mut self.stopping);
+                let text = match (result, v["result"]["stopReason"].as_str()) {
+                    (Some(e), _) => format!("Stopped after {took}: {}", message(e)),
+                    (None, Some("cancelled")) => format!("Stopped by you after {took}"),
+                    _ if stopped => format!("Stopped by you after {took}"),
+                    (None, Some("refusal")) => format!("{name} declined, after {took}"),
+                    (None, Some("max_tokens")) => format!("Stopped after {took}: it ran out of room to answer"),
+                    (None, Some("max_turn_requests")) => format!("Stopped after {took}: it reached its limit of steps"),
+                    _ => format!("Worked for {took}"),
+                };
+                self.push(ChatKind::Meta { text });
+                Some((SessionState::Idle, String::new()))
+            }
+        }
+    }
+
+    /// A request from the agent: permission, which waits for you; anything else is refused (Loom said it has no
+    /// file system or terminal, so a well-behaved agent asks for neither).
+    fn acp_request(&mut self, method: &str, id: Value, params: &Value) -> Option<(SessionState, String)> {
+        if method != "session/request_permission" {
+            self.outbox.push(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": NOT_FOUND, "message": format!("Loom doesn’t provide {method}") } }).to_string());
+            return None;
+        }
+        self.streaming = None;
+        let name = self.acp.as_ref()?.name.clone();
+        let call = &params["toolCall"];
+        // The call it's about, as Loom knows it, with whatever this request adds.
+        let known = call["toolCallId"].as_str().and_then(|t| self.acp.as_ref()?.tools.get(t).copied());
+        if let Some(item) = known {
+            self.acp_tool_update(item, call);
+        }
+        let shown = known.and_then(|i| self.items.binary_search_by_key(&i, |it| it.id).ok()).map(|i| self.items[i].kind.clone());
+        let (tool, arg) = match shown {
+            Some(ChatKind::Tool { tool, arg, .. }) => (tool, arg),
+            _ => (tool_name(call), tool_arg(call)),
+        };
+        let title = match tool.as_str() {
+            "Bash" => format!("Allow {name} to run this command?"),
+            "Edit" => format!("Allow {name} to edit this file?"),
+            "Read" => format!("Allow {name} to read this file?"),
+            "WebFetch" => format!("Allow {name} to fetch this page?"),
+            _ => call["title"].as_str().map(|t| format!("Allow {name}: {}?", cap(t, 200))).unwrap_or_else(|| format!("Allow {name} to go on?")),
+        };
+        let key = format!("acp-{id}");
+        let item = self.push(ChatKind::Ask { request: key.clone(), tool: tool.clone(), title, arg: arg.clone(), allowed: None });
+        self.asks.insert(key, (item, json!({ "id": id, "options": params["options"] })));
+        Some((SessionState::NeedsYou, format!("Wants to {}", if arg.is_empty() { tool.to_lowercase() } else { cap(&arg, 120) })))
+    }
+
+    fn acp_update(&mut self, u: &Value) {
+        if self.acp.as_ref().is_some_and(|a| a.skip_replay) {
+            return;
+        }
+        match u["sessionUpdate"].as_str() {
+            Some("agent_message_chunk") => {
+                let Some(text) = u["content"]["text"].as_str() else { return };
+                let msg = u["messageId"].as_str().map(str::to_string);
+                let same = self.acp.as_ref().and_then(|a| a.message.clone()) == Some(msg.clone());
+                match self.streaming.filter(|_| same) {
+                    Some(id) => {
+                        if let Some(ChatKind::Text { text: t }) = self.item(id)
+                            && t.len() < MAX_TEXT
+                        {
+                            t.push_str(&cap(text, MAX_TEXT));
+                        }
+                    }
+                    None => {
+                        self.streaming = Some(self.push(ChatKind::Text { text: cap(text, MAX_TEXT) }));
+                        if let Some(a) = self.acp.as_mut() {
+                            a.message = Some(msg);
+                        }
+                    }
+                }
+            }
+            // A replayed conversation's own messages.
+            Some("user_message_chunk") => {
+                if let Some(text) = u["content"]["text"].as_str() {
+                    self.streaming = None;
+                    match self.items.last_mut() {
+                        Some(last) if matches!(&last.kind, ChatKind::User { .. }) => {
+                            if let ChatKind::User { text: t } = &mut last.kind {
+                                t.push_str(text);
+                            }
+                            self.changed.insert(last.id);
+                        }
+                        _ => {
+                            self.push(ChatKind::User { text: cap(text, MAX_TEXT) });
+                        }
+                    }
+                }
+            }
+            Some("tool_call") => {
+                self.streaming = None;
+                let Some(call_id) = u["toolCallId"].as_str() else { return };
+                if let Some(item) = self.acp.as_ref().and_then(|a| a.tools.get(call_id).copied()) {
+                    self.acp_tool_update(item, u);
+                    return;
+                }
+                let tool = tool_name(u);
+                let note = if tool == "Bash" { u["title"].as_str().map(|t| cap(t, MAX_LINE)).unwrap_or_default() } else { String::new() };
+                let at = if self.replaying { 0 } else { now_ms() };
+                let item = self.push(ChatKind::Tool { tool, arg: tool_arg(u), result: None, failed: false, diff: vec![], added: 0, removed: 0, note, output: vec![], at, took: 0 });
+                if let Some(a) = self.acp.as_mut() {
+                    a.tools.insert(call_id.to_string(), item);
+                }
+                self.acp_tool_update(item, u);
+            }
+            Some("tool_call_update") => {
+                let Some(item) = u["toolCallId"].as_str().and_then(|t| self.acp.as_ref()?.tools.get(t).copied()) else { return };
+                self.acp_tool_update(item, u);
+            }
+            Some("plan") => {
+                let todos = u["entries"].as_array().map(Vec::as_slice).unwrap_or_default().iter().take(50).map(|e| Todo {
+                    text: cap(e["content"].as_str().unwrap_or(""), MAX_LINE),
+                    state: match e["status"].as_str() {
+                        Some("completed") => TodoState::Completed,
+                        Some("in_progress") => TodoState::InProgress,
+                        _ => TodoState::Pending,
+                    },
+                });
+                self.show_plan(todos.collect());
+            }
+            _ => {}
+        }
+    }
+
+    /// What a `tool_call` or `tool_call_update` says about a call: its content (an edit's diff, a command's output),
+    /// and how it went once done. Fields it leaves out are kept.
+    fn acp_tool_update(&mut self, item: u32, u: &Value) {
+        let replaying = self.replaying;
+        let Some(ChatKind::Tool { tool, arg, result, failed, diff: d, added, removed, note, output, at, took }) = self.item(item) else { return };
+        if arg.is_empty() {
+            *arg = tool_arg(u);
+        }
+        if tool == "Bash" && note.is_empty() && let Some(t) = u["title"].as_str() {
+            *note = cap(t, MAX_LINE);
+        }
+        if let Some(content) = u["content"].as_array() {
+            let mut text = String::new();
+            for c in content {
+                match c["type"].as_str() {
+                    Some("diff") => {
+                        let input = json!({ "old_string": c["oldText"].as_str().unwrap_or(""), "new_string": c["newText"].as_str().unwrap_or("") });
+                        (*d, *added, *removed) = diff("Edit", &input);
+                        if arg.is_empty() || !arg.starts_with('/') {
+                            *arg = c["path"].as_str().map(|p| cap(p, MAX_LINE)).unwrap_or_else(|| arg.clone());
+                        }
+                        *tool = "Edit".into();
+                    }
+                    Some("content") => {
+                        if let Some(t) = c["content"]["text"].as_str() {
+                            text.push_str(t);
+                            text.push('\n');
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !text.is_empty() {
+                *output = tail(&Value::String(text));
+            }
+        }
+        if let Some(out) = u["rawOutput"].as_str().or_else(|| u["rawOutput"]["output"].as_str()).filter(|_| output.is_empty()) {
+            *output = tail(&Value::String(out.to_string()));
+        }
+        match u["status"].as_str() {
+            Some(s @ ("completed" | "failed")) => {
+                *failed = s == "failed";
+                *result = Some(output.last().map(|l| cap(l.trim(), 120)).unwrap_or_else(|| if *failed { "failed".into() } else { "done".into() }));
+                if *at > 0 && !replaying {
+                    *took = now_ms().saturating_sub(*at).min(u32::MAX as u64) as u32;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A tool call's kind as the names the apps already know (so "Ran 2 commands, read a file" reads the same).
+fn tool_name(u: &Value) -> String {
+    match u["kind"].as_str() {
+        Some("execute") => "Bash",
+        Some("read") => "Read",
+        Some("edit" | "delete" | "move") => "Edit",
+        Some("search") => "Grep",
+        Some("fetch") => "WebFetch",
+        Some("think") => "Think",
+        _ => return u["name"].as_str().or_else(|| u["title"].as_str()).map(|t| cap(t, 40)).unwrap_or_else(|| "Tool".into()),
+    }
+    .into()
+}
+
+/// What it's called on: a command, a path, a pattern; else its title.
+fn tool_arg(u: &Value) -> String {
+    let raw = &u["rawInput"];
+    let s = |k: &str| raw.get(k).and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_array().map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))));
+    let found = match u["kind"].as_str() {
+        Some("execute") => s("command").or_else(|| s("cmd")).or_else(|| s("CommandLine")),
+        Some("read" | "edit" | "delete" | "move") => u["locations"][0]["path"].as_str().map(str::to_string).or_else(|| s("path")).or_else(|| s("file_path")).or_else(|| s("AbsolutePath")),
+        Some("search") => s("pattern").or_else(|| s("query")),
+        Some("fetch") => s("url").or_else(|| s("query")),
+        _ => None,
+    };
+    cap(found.or_else(|| u["title"].as_str().map(str::to_string)).unwrap_or_default().lines().next().unwrap_or(""), MAX_LINE)
+}
+
+fn message(e: &Value) -> String {
+    cap(e["message"].as_str().unwrap_or("it gave no reason"), MAX_LINE)
+}

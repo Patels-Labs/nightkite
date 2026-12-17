@@ -155,6 +155,11 @@ struct ChatPane: View {
             }
         case let .meta(text):
             Text(text).loomText(.footnote).textSelection(.enabled)
+        // ponytail: words only; the sign-in card (a button that opens a terminal) comes with the agent screens.
+        case let .signIn(agent, command):
+            Text(command.isEmpty ? "\(agent) needs you to sign in. Sign in from its own app, then send your message again."
+                 : "\(agent) needs you to sign in. Run \(command) in a terminal, then send your message again.")
+                .loomText(.footnote).textSelection(.enabled)
         }
     }
 

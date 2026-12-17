@@ -283,6 +283,7 @@ extension Agent {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .shell: "Terminal"
+        case .acp: "Agent"
         }
     }
 }

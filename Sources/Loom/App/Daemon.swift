@@ -85,6 +85,8 @@ final class Daemon {
     private(set) var archiveAfter: UInt32 = 7
     /// Agents run from a path you chose, not the PATH.
     private(set) var agentPaths: [Agent: String] = [:]
+    /// The ACP agents Loom can start: those it knows, then yours.
+    private(set) var agents: [AcpAgent] = []
     /// Claude's rate limits as it last reported them (empty: not yet).
     private(set) var limits: [Limit] = []
     /// Relay as loomd last sent it (nil: not yet).
@@ -356,6 +358,8 @@ final class Daemon {
         case let .prefs(days, paths):
             archiveAfter = days
             agentPaths = paths
+        case let .agents(a):
+            if agents != a { agents = a }
         case let .limits(l, _):
             if limits != l { limits = l }
         case let .relay(connect, answer, port, devices, waiting, server, reached, problem):

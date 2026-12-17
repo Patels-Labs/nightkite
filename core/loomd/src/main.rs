@@ -1,6 +1,7 @@
 //! loomd: Loom's daemon. Owns terminals (and later agents) so they outlive any window.
 //! Usage: loomd [--socket PATH] | loomd --self-test
 
+mod agents;
 mod chat;
 mod files;
 mod handover;
@@ -61,6 +62,8 @@ struct Daemon {
     handing_over: bool,
     listener_fd: i32,
     relay: relay::Relay,
+    /// Where each ACP agent's program was found on the PATH (None: not there), once looked for.
+    agents_found: HashMap<String, Option<String>>,
 }
 
 struct Proc {
@@ -82,6 +85,7 @@ impl Daemon {
     /// `adopted`: terminals a daemon before this one handed over, whose sessions carry on.
     fn new(socket: &Path, changed: mpsc::UnboundedSender<u32>, adopted: &HashSet<u32>) -> Daemon {
         Daemon {
+            agents_found: HashMap::new(),
             watches: HashMap::new(),
             changed,
             socket: socket.to_path_buf(),
@@ -496,14 +500,22 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             d.subscribers.insert(conn, out.clone());
             let (prefs, limits, out) = (reply(None, d.store.prefs()), reply(None, d.store.limits()), out.clone());
             let relay = (!d.relay.live.contains_key(&conn)).then(|| reply(None, d.relay.status()));
+            let agents = reply(None, DaemonMsg::Agents { agents: agents::all(&d.store.acp_agents, &d.agents_found) });
+            let look = d.agents_found.is_empty();
             tokio::task::spawn_local(async move {
                 let _ = out.send(prefs).await;
                 let _ = out.send(limits).await;
+                let _ = out.send(agents).await;
                 if let Some(relay) = relay {
                     let _ = out.send(relay).await;
                 }
             });
-            Ok(DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() })
+            let state = DaemonMsg::State { folders: d.store.folders.clone(), sessions: d.store.sessions.clone() };
+            drop(d);
+            if look {
+                find_agents(daemon);
+            }
+            Ok(state)
         }
         ClientMsg::SetArchiveAfter { days } => {
             {
@@ -515,6 +527,36 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             broadcast(daemon, prefs);
             archive_now(daemon);
             Ok(DaemonMsg::Done)
+        }
+        ClientMsg::FindAgents => {
+            find_agents(daemon);
+            let d = daemon.borrow();
+            Ok(DaemonMsg::Agents { agents: agents::all(&d.store.acp_agents, &d.agents_found) })
+        }
+        ClientMsg::AddAgent { name, command } => {
+            {
+                let mut d = daemon.borrow_mut();
+                let a = agents::custom(&name, &command, &d.store.acp_agents)?;
+                d.store.acp_agents.push(a);
+                d.store.save();
+            }
+            find_agents(daemon);
+            let d = daemon.borrow();
+            Ok(DaemonMsg::Agents { agents: agents::all(&d.store.acp_agents, &d.agents_found) })
+        }
+        ClientMsg::RemoveAgent { id } => {
+            let agents = {
+                let mut d = daemon.borrow_mut();
+                let before = d.store.acp_agents.len();
+                d.store.acp_agents.retain(|a| a.id != id);
+                if d.store.acp_agents.len() == before {
+                    return Err("that agent isn’t one you added".into());
+                }
+                d.store.save();
+                DaemonMsg::Agents { agents: agents::all(&d.store.acp_agents, &d.agents_found) }
+            };
+            broadcast(daemon, agents.clone());
+            Ok(agents)
         }
         ClientMsg::SetAgentPath { agent, path } => {
             let prefs = {
@@ -575,15 +617,24 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             Ok(DaemonMsg::Done)
         }
-        ClientMsg::NewSession { folder, agent, title, prompt, chat, cols, rows } => {
+        ClientMsg::NewSession { folder, agent, title, prompt, chat, acp, cols, rows } => {
             let Some(path) = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)) else {
                 return Err(format!("no folder {folder}"));
             };
+            // An ACP agent is one already set up here (a device can't name a command of its own), and always a chat.
+            let acp = match agent {
+                Agent::Acp => {
+                    let id = acp.ok_or("which agent?")?;
+                    let a = agents::find(&daemon.borrow().store.acp_agents, &id).ok_or(format!("no agent “{id}”"))?;
+                    Some((a.id, a.name))
+                }
+                _ => None,
+            };
             // Where Claude hasn't been trusted yet, the terminal asks first (print mode wouldn't).
-            let chat = chat && agent == Agent::Claude && chat::trusted(&path);
+            let chat = agent == Agent::Acp || (chat && agent == Agent::Claude && chat::trusted(&path));
             let prompt = prompt.map(|p| p.replace('\0', "")).filter(|p| !p.trim().is_empty());
             let title = title.map(|t| t.replace('\0', "")).filter(|t| !t.trim().is_empty()).or_else(|| prompt.as_deref().map(title_from));
-            let id = daemon.borrow_mut().store.new_session(folder, agent, title).id;
+            let id = daemon.borrow_mut().store.new_session(folder, agent, title, acp).id;
             daemon.borrow_mut().store.update(&id, |s| s.chat = chat);
             let started = launch(daemon, &id, false, prompt.as_deref(), cols, rows, Some((conn, out, attached)));
             // It never ran: New Agent shows why, and no dead session is left behind for each try.
@@ -670,13 +721,18 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 // Ended: start it again with this as its next message.
                 return launch(daemon, &session, true, Some(&text), 100, 30, None);
             };
+            let name = daemon.borrow().chats.get(&session).map_or("Claude".into(), |c| c.agent_name());
+            let signing_in = s.state == SessionState::NeedsYou && !daemon.borrow().chats.get(&session).is_some_and(|c| c.asking());
             match s.state {
-                SessionState::NeedsYou => return Err("Answer Claude’s question first.".into()),
-                SessionState::Working | SessionState::Starting => return Err("Claude is still working. Stop it, or wait until it’s done.".into()),
+                // Waiting for you to sign in, not on a question: this message is the try again.
+                SessionState::NeedsYou if !signing_in => return Err(format!("Answer {name}’s question first.")),
+                SessionState::Working | SessionState::Starting => return Err(format!("{name} is still working. Stop it, or wait until it’s done.")),
                 _ => {}
             }
-            let _ = p.send(chat::user_line(&text));
-            daemon.borrow_mut().chats.entry(session.clone()).or_default().user(&text);
+            let lines = daemon.borrow_mut().chats.entry(session.clone()).or_default().send(&text);
+            for l in lines {
+                let _ = p.send(l);
+            }
             flush_soon(daemon, &session);
             set_state(daemon, &session, s.terminal, SessionState::Working, "Thinking".into());
             Ok(DaemonMsg::Done)
@@ -704,7 +760,11 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             {
                 c.stopping = true;
             }
-            let _ = p.send(chat::interrupt_line(&store::uuid()));
+            let lines = daemon.borrow_mut().chats.get_mut(&session).map(|c| c.interrupt()).unwrap_or_default();
+            for l in lines {
+                let _ = p.send(l);
+            }
+            flush_soon(daemon, &session);
             Ok(DaemonMsg::Done)
         }
         ClientMsg::Limits { limits } => {
@@ -718,6 +778,9 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             if chat && s.agent != Agent::Claude {
                 return Err("Only Claude Code has a chat view for now".into());
+            }
+            if !chat && s.agent == Agent::Acp {
+                return Err(format!("{} runs as a chat only", s.title));
             }
             let path = daemon.borrow().store.folder(s.folder).map(|f| PathBuf::from(&f.path)).ok_or("the session's folder is gone")?;
             if chat && !chat::trusted(&path) {
@@ -828,7 +891,8 @@ fn not_found(last: &[String]) -> bool {
 }
 
 /// Starts a chat session's agent with pipes, and the tasks that feed it and read it.
-fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>, cwd: String, env: Vec<(String, String)>, prompt: Option<&str>) -> std::io::Result<u32> {
+#[allow(clippy::too_many_arguments)]
+fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>, cwd: String, env: Vec<(String, String)>, prompt: Option<&str>, acp: Option<chat::acp::Acp>) -> std::io::Result<u32> {
     use std::process::Stdio;
     use tokio::io::AsyncBufReadExt;
     let cwd_for_history = cwd.clone();
@@ -851,13 +915,22 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
         d.procs.insert(id, Proc { input: input.clone(), kill: kill.clone() });
         id
     };
-    // A chat this daemon hasn't kept (it restarted, or the session was in the terminal) starts from the transcript.
-    let transcript = chat::transcript(&cwd_for_history, session);
-    daemon.borrow_mut().chats.entry(session.to_string()).or_insert_with(|| Chat::from_transcript(&transcript));
-    let _ = input.send(chat::initialize());
-    if let Some(p) = prompt {
-        let _ = input.send(chat::user_line(p));
-        daemon.borrow_mut().chats.entry(session.to_string()).or_default().user(p);
+    // A Claude chat this daemon hasn't kept (it restarted, or the session was in the terminal) starts from the
+    // transcript. An ACP agent replays its own when it loads the conversation.
+    let opening = {
+        let mut d = daemon.borrow_mut();
+        let c = d.chats.entry(session.to_string()).or_insert_with(|| if acp.is_some() { Chat::default() } else { Chat::from_transcript(&chat::transcript(&cwd_for_history, session)) });
+        c.acp = acp;
+        let mut lines = c.opening();
+        if let Some(p) = prompt {
+            lines.extend(c.send(p));
+        }
+        lines
+    };
+    for l in opening {
+        let _ = input.send(l);
+    }
+    if prompt.is_some() {
         flush_soon(daemon, session);
     }
     tokio::task::spawn_local(async move {
@@ -879,6 +952,7 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
         }
     });
     let (d, session) = (daemon.clone(), session.to_string());
+    let replies = input.clone();
     tokio::task::spawn_local(async move {
         let mut r = tokio::io::BufReader::new(stdout);
         let mut line = Vec::new();
@@ -898,7 +972,20 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
                         for path in chat::edits(&v) {
                             edited(&d, &session, &path);
                         }
-                        let Some(state) = d.borrow_mut().chats.get_mut(&session).map(|c| c.apply(&v)) else { continue };
+                        let Some((state, out, acp_session)) = d.borrow_mut().chats.get_mut(&session).map(|c| {
+                            let state = c.apply(&v);
+                            (state, std::mem::take(&mut c.outbox), c.acp.as_ref().and_then(|a| a.session_id().map(str::to_string)))
+                        }) else { continue };
+                        for l in out {
+                            let _ = replies.send(l);
+                        }
+                        // An ACP agent's id for the conversation, kept so it can be loaded again.
+                        if let Some(id) = acp_session && d.borrow().store.session(&session).is_some_and(|s| s.acp_session.as_deref() != Some(&id)) {
+                            let changed = d.borrow_mut().store.update(&session, |s| s.acp_session = Some(id));
+                            if let Some(session) = changed {
+                                broadcast(&d, DaemonMsg::SessionChanged { session });
+                            }
+                        }
                         flush_soon(&d, &session);
                         if let Some((state, detail)) = state {
                             set_state(&d, &session, Some(id), state, detail);
@@ -915,7 +1002,7 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
             c.drop_asks();
             let tail = tail.borrow().clone();
             if failed && !tail.is_empty() {
-                c.note(format!("Claude stopped: {tail}"));
+                c.note(format!("{} stopped: {tail}", c.agent_name()));
             }
         }
         flush_soon(&d, &session);
@@ -1068,7 +1155,15 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         (s, cwd, d.socket.to_string_lossy().into_owned())
     };
     // Trust is checked at each start: it may have been withdrawn since. Untrusted, the terminal asks.
-    let chat = session.chat && session.agent == Agent::Claude && chat::trusted(Path::new(&cwd));
+    let chat = session.chat && (session.agent == Agent::Acp || (session.agent == Agent::Claude && chat::trusted(Path::new(&cwd))));
+    // An ACP agent: the one this session names, still set up here.
+    let acp = match session.agent {
+        Agent::Acp => {
+            let id = session.acp.clone().unwrap_or_default();
+            Some(agents::find(&daemon.borrow().store.acp_agents, &id).ok_or(format!("the agent “{id}” isn’t set up here any more"))?)
+        }
+        _ => None,
+    };
     if session.chat && !chat {
         daemon.borrow_mut().store.update(id, |s| s.chat = false);
     }
@@ -1080,10 +1175,15 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
             env.push((var.into(), p.clone()));
         }
     }
-    let started = if chat {
+    let started = if let Some(a) = &acp {
+        // Its own id for the conversation, to load it again.
+        let backend = chat::acp::Acp::new(&a.name, &a.command, &cwd, session.acp_session.clone().filter(|_| resume));
+        let args = vec!["-l".into(), "-i".into(), "-c".into(), format!("exec {}", a.command)];
+        start_chat(daemon, &session.id, login_shell(), args, cwd, env, prompt, Some(backend))
+    } else if chat {
         // Chat reports through its own output, and takes the prompt as its first message.
         let args = vec!["-l".into(), "-i".into(), "-c".into(), chat::command(&session.id, resume)];
-        start_chat(daemon, &session.id, login_shell(), args, cwd, env, prompt)
+        start_chat(daemon, &session.id, login_shell(), args, cwd, env, prompt, None)
     } else {
         let (program, args) = match agent_command(&session, resume, prompt) {
             None => (None, vec![]),
@@ -1157,6 +1257,8 @@ fn agent_command(s: &Session, resume: bool, prompt: Option<&str>) -> Option<Stri
         (Agent::Claude, true) => Some(format!("exec \"${{LOOM_CLAUDE:-claude}}\" --settings \"$LOOM_SETTINGS\" --resume {}", s.id)),
         (Agent::Codex, false) => Some(format!("exec \"${{LOOM_CODEX:-codex}}\"{prompt}")),
         (Agent::Codex, true) => Some("exec \"${LOOM_CODEX:-codex}\" resume --last".into()),
+        // Always a chat (`launch` starts it there); never a terminal.
+        (Agent::Acp, _) => None,
     }
 }
 
@@ -1189,7 +1291,7 @@ mod tests {
 
     #[test]
     fn prompts_travel_in_the_environment_and_name_the_session() {
-        let s = store::Store::load(std::env::temp_dir().join("never-saved.json")).new_session(1, Agent::Claude, None);
+        let s = store::Store::load(std::env::temp_dir().join("never-saved.json")).new_session(1, Agent::Claude, None, None);
         assert_eq!(agent_command(&s, false, Some("it's $HOME")).unwrap(), format!("exec \"${{LOOM_CLAUDE:-claude}}\" --settings \"$LOOM_SETTINGS\" --session-id {} -- \"$LOOM_PROMPT\"", s.id));
         assert_eq!(agent_command(&s, true, None).unwrap(), format!("exec \"${{LOOM_CLAUDE:-claude}}\" --settings \"$LOOM_SETTINGS\" --resume {}", s.id));
         assert_eq!(title_from("  Fix the login bug\nmore detail"), "Fix the login bug");
@@ -1200,6 +1302,21 @@ mod tests {
         assert!(!not_found(&["Bye".into()]));
         assert!(!not_found(&["  ⎿  zsh: command not found: foo".into(), "> ".into()]), "quoted by the agent");
     }
+}
+
+/// Looks for the ACP agents' programs, then tells everyone what was found.
+fn find_agents(daemon: &Shared) {
+    let programs = agents::programs(&daemon.borrow().store.acp_agents);
+    let d = daemon.clone();
+    tokio::task::spawn_local(async move {
+        let found = agents::locate(login_shell(), programs).await;
+        let agents = {
+            let mut db = d.borrow_mut();
+            db.agents_found.extend(found);
+            DaemonMsg::Agents { agents: agents::all(&db.store.acp_agents, &db.agents_found) }
+        };
+        broadcast(&d, agents);
+    });
 }
 
 fn login_shell() -> String {
