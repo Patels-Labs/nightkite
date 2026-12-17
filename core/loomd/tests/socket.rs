@@ -585,7 +585,8 @@ fn a_chat_session_streams_asks_and_resumes() {
     assert!(matches!(c.request(7, ClientMsg::ChatSend { session: s.id.clone(), text: "fail".into(), images: vec![] }), DaemonMsg::SessionChanged { .. }));
     c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Meta { text } if text == "Claude stopped: boom: no credits")));
     let argv = std::fs::read_to_string(&log).unwrap();
-    let runs: Vec<&str> = argv.lines().collect();
+    // Chats only: a quick look at what Claude offers (no session) runs it too.
+    let runs: Vec<&str> = argv.lines().filter(|l| l.contains("--session-id") || l.contains("--resume")).collect();
     assert!(runs.len() == 2 && runs[0].contains(&format!("--session-id {}", s.id)) && runs[1].contains(&format!("--resume {}", s.id)), "{argv}");
 
     // Switching to the terminal restarts it there, resuming.

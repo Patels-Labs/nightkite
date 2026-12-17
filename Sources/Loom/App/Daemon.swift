@@ -74,6 +74,8 @@ final class Daemon {
     @ObservationIgnored private var watched: [UInt32: Int] = [:]
     /// Conversations of the chat sessions someone is looking at (`follow`), by session id, in item order.
     private(set) var chats: [String: [ChatItem]] = [:]
+    /// What each followed chat's agent offers (models, effort, modes, commands) and how full its context is.
+    private(set) var chatInfo: [String: ChatInfo] = [:]
     @ObservationIgnored private var followed: [String: Int] = [:]
     /// Terminals' last lines, for the overview's tiles (`peek`).
     private(set) var peeks: [UInt32: [String]] = [:]
@@ -243,6 +245,7 @@ final class Daemon {
         if n > 1 { followed[session] = n - 1; return }
         followed[session] = nil
         chats[session] = nil
+        chatInfo[session] = nil
         conn?.send(.chatDetach(session: session))
     }
 
@@ -381,6 +384,8 @@ final class Daemon {
                 if let i = list.lastIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
             }
             chats[session] = list
+        case let .chatInfo(session, info):
+            if followed[session] != nil, chatInfo[session] != info { chatInfo[session] = info }
         case let .exited(id):
             peeks[id] = nil
             screens.remove(id)

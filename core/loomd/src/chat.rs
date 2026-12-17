@@ -485,6 +485,35 @@ impl Chat {
         }
     }
 
+    /// What this agent offered in another chat (or a quick look at it), while this one hasn't started: so the
+    /// app's controls and `/` list work before the first message.
+    pub fn adopt(&mut self, o: &ChatInfo) {
+        if !self.info.models.is_empty() || !self.info.commands.is_empty() {
+            return;
+        }
+        self.set_info(|i| {
+            i.models = o.models.clone();
+            i.efforts = o.efforts.clone();
+            i.modes = o.modes.clone();
+            i.commands = o.commands.clone();
+            i.images = o.images;
+            if i.mode.is_empty() { i.mode = o.mode.clone() }
+        });
+    }
+
+    /// What it offers, to remember for its other chats (not what's chosen here, nor this context).
+    pub fn offers(&self) -> Option<ChatInfo> {
+        (!self.info.models.is_empty() || !self.info.commands.is_empty()).then(|| ChatInfo {
+            models: self.info.models.clone(),
+            efforts: self.info.efforts.clone(),
+            modes: self.info.modes.clone(),
+            commands: self.info.commands.clone(),
+            images: self.info.images,
+            mode: "default".into(),
+            ..ChatInfo::default()
+        })
+    }
+
     fn set_info(&mut self, f: impl FnOnce(&mut ChatInfo)) {
         let before = self.info.clone();
         f(&mut self.info);
@@ -831,6 +860,11 @@ pub fn command(session: &str, resume: bool) -> String {
         "exec \"${{LOOM_CLAUDE:-claude}}\" -p --input-format stream-json --output-format stream-json --verbose \
          --include-partial-messages --permission-prompts host --permission-prompt-tool stdio {id}"
     )
+}
+
+/// Starts Claude just to ask what it offers (models, commands): no message is sent, so it saves no conversation.
+pub fn probe_command() -> String {
+    "exec \"${LOOM_CLAUDE:-claude}\" -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio".into()
 }
 
 /// The first line every chat process gets.

@@ -2,6 +2,7 @@ import AppKit
 import LoomKit
 import Shuttle
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A chat session at full size: the conversation in one 680 pt column on the content surface, and a glass
 /// composer floating at the bottom.
@@ -19,43 +20,59 @@ struct ChatPane: View {
     @State private var scrolling = false
     /// It has been placed at the end once: later moves glide, the first doesn't.
     @State private var placed = false
+    /// How many blocks there were when you scrolled away from the end: the jump button counts what came since.
+    @State private var seen = 0
     /// When this turn started: when you sent, or when it was found working.
     @State private var since: Date?
     /// Sends so far: the send button glints on each.
     @State private var sends = 0
+    /// Going with the next message.
+    @State private var attachments: [Attachment] = []
+    /// Typed while the agent worked: sent when it's done (or now, with Send Now).
+    @State private var queued: (text: String, attachments: [Attachment])?
+    /// The `/` or `@` list's highlighted row.
+    @State private var pick = 0
+    /// A list closed with esc stays closed until the draft changes.
+    @State private var dismissed: String?
+    @State private var modelOpen = false
+    @State private var contextOpen = false
+    @State private var dropping = false
+    @State private var pasteMonitor: Any?
     @FocusState private var composing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var items: [ChatItem] { daemon.chats[session.id] ?? [] }
+    private var info: ChatInfo { daemon.chatInfo[session.id] ?? ChatInfo() }
     /// Who you're talking to: Claude, or an ACP agent by its name.
     private var who: String { session.agent == .acp ? session.agentName : "Claude" }
     /// Sending is for between turns; the daemon refuses it otherwise.
     private var canSend: Bool { session.state == .idle || session.state == .ended }
+    private var working: Bool { session.state == .working || session.state == .starting || session.state == .needsYou }
     private var draft: String {
         get { Workspace.shared.drafts[session.id] ?? "" }
         nonmutating set { Workspace.shared.drafts[session.id] = newValue.isEmpty ? nil : newValue }
     }
+    private var trigger: Trigger? { draft == dismissed ? nil : Trigger.of(draft) }
 
     var body: some View {
         let blocks = Block.from(items)
         let firstAsk = blocks.first { if case .ask = $0.kind { true } else { false } }?.id
         let lastYours = blocks.last { if case .user = $0.kind { true } else { false } }?.id
+        let lastFooter = blocks.last { if case .footer = $0.kind { true } else { false } }?.id
         ScrollView {
             VStack(alignment: .leading, spacing: Space.s16) {  // not lazy: its height animates, so growth eases in (chats keep at most 400 items)
                 // Only once it has loaded: an existing chat would flash this while its items arrive.
                 if blocks.isEmpty && daemon.chats[session.id] != nil {
-                    Text("\(who) is ready in \(folder?.name ?? "this folder"). What should it do?")
-                        .loomText(.footnote)
-                        .frame(maxWidth: .infinity)
+                    EmptyChat(who: who, folder: folder?.name ?? "this folder")
                 }
                 ForEach(blocks) {
-                    block(for: $0, last: $0.id == blocks.last?.id, primaryAsk: $0.id == firstAsk, yours: $0.id == lastYours)
+                    block(for: $0, last: $0.id == blocks.last?.id, primaryAsk: $0.id == firstAsk, yours: $0.id == lastYours, latestFooter: $0.id == lastFooter)
                         // New things rise into place; the conversation above makes room smoothly rather than jumping.
                         .transition(.asymmetric(insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Space.s8)), removal: .opacity))
                 }
-                // From the moment you send until it's done: it's thinking, and for how long. (A running step says
-                // what it's doing itself.)
-                if let since, !Self.stepRunning(blocks) {
+                // From the moment you send until it's done: it's thinking, and for how long. (A running step, or
+                // thinking that streams, says what it's doing itself.)
+                if let since, !Self.liveShown(blocks, working: session.state == .working) {
                     Thinking(since: since).transition(.opacity)
                 }
             }
@@ -88,7 +105,9 @@ struct ChatPane: View {
             if phase == .interacting || phase == .decelerating { scrolling = true }
             if phase == .idle, scrolling {
                 scrolling = false
-                following = ctx.geometry.contentOffset.y >= Self.end(ctx.geometry) - 48
+                let atEnd = ctx.geometry.contentOffset.y >= Self.end(ctx.geometry) - 48
+                if following, !atEnd { seen = blocks.count }
+                withAnimation(Motion.quick.animation) { following = atEnd }
             }
         }
         // An offset, not the bottom edge: a position held to the edge snaps there on every change.
@@ -97,11 +116,32 @@ struct ChatPane: View {
             if placed { withAnimation(Motion.smooth.animation) { scroll.scrollTo(y: end) } } else { scroll.scrollTo(y: end) }
             placed = !items.isEmpty
         }
-        .onChange(of: session.state, initial: true) { _, now in
+        .onChange(of: session.state, initial: true) { old, now in
             if now == .working || now == .starting { since = since ?? .now } else { since = nil }
+            // Between turns: what you queued goes now.
+            if now == .idle, old != .idle, let q = queued {
+                queued = nil
+                send(q.text, q.attachments)
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            composer.animation(Motion.smooth.animation, value: Block.plan(items, working: session.state == .working))
+            VStack(spacing: Space.s8) {
+                if !following && !blocks.isEmpty {
+                    JumpToLatest(new: max(0, blocks.count - seen)) {
+                        following = true
+                        withAnimation(Motion.smooth.animation) { scroll.scrollTo(edge: .bottom) }
+                    }
+                    .transition(.scale(scale: Scale.appear).combined(with: .opacity))
+                }
+                composer
+            }
+            .animation(Motion.bouncy.animation, value: following)
+            .animation(Motion.smooth.animation, value: Block.plan(items, working: session.state == .working))
+        }
+        .overlay(alignment: .bottom) { menu }
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in
+            take(providers)
+            return true
         }
         // Already loaded (back on its tab), nothing changes to place it: once the composer has its room, go to the end.
         .task(id: session.id) {
@@ -112,14 +152,24 @@ struct ChatPane: View {
         }
         .onAppear {
             daemon.follow(session.id)
+            daemon.watch(session.folder)
             composing = true
+            pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in pasted(e) ? nil : e }
         }
-        .onDisappear { daemon.unfollow(session.id) }
+        .onDisappear {
+            daemon.unfollow(session.id)
+            daemon.unwatch(session.folder)
+            if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
+        }
     }
 
-    /// Whether the last thing is a step still running (it shows what it's doing itself).
-    static func stepRunning(_ blocks: [Block]) -> Bool {
-        if case let .tools(t)? = blocks.last?.kind { t.last?.result == nil } else { false }
+    /// Whether the conversation already shows what's live (a running step, or thinking streaming in).
+    static func liveShown(_ blocks: [Block], working: Bool) -> Bool {
+        switch blocks.last?.kind {
+        case let .tools(t)?: t.last?.result == nil
+        case let .thinking(_, took)?: working && took == 0
+        default: false
+        }
     }
 
     /// The offset that shows the end. (The container already leaves out the insets, the composer's among them.)
@@ -128,18 +178,20 @@ struct ChatPane: View {
     }
 
     // ponytail: every delta rebuilds the blocks and re-parses visible Markdown; cache per item if long chats lag.
-    @ViewBuilder private func block(for b: Block, last: Bool, primaryAsk: Bool, yours: Bool) -> some View {
+    @ViewBuilder private func block(for b: Block, last: Bool, primaryAsk: Bool, yours: Bool, latestFooter: Bool) -> some View {
         switch b.kind {
-        case let .user(text, sent):
-            YourMessage(text: text, sent: sent, canSend: canSend, last: yours,
-                        edit: { draft = draft.isEmpty ? text : draft + "\n" + text; composing = true },
-                        again: { send(again: text) })
+        case let .user(text, sent, images):
+            YourMessage(text: text, sent: sent, images: images, canSend: canSend, who: who, last: yours,
+                        edit: { draft = draft.isEmpty ? text : text + "\n" + draft; composing = true },
+                        again: { send(text, []) })
         case let .text(text):
-            MarkdownView(text: text, breaks: true)  // agents break lines on purpose
+            MarkdownView(text: text, breaks: true, code: { code, lang in AnyView(CodeTile(code: code, language: lang)) })
                 .loomText(.body)
                 .contentTransition(.identity)  // streamed words appear as they come; only the room for them eases
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(who): \(text)")
+        case let .thinking(text, took):
+            ThinkingBlock(text: text, took: took, live: last && took == 0 && session.state == .working)
         case let .tools(tools):
             ToolsFold(tools: tools, folder: folder?.path, open: openTools.contains(b.id), running: last && session.state == .working) {
                 withAnimation(Motion.smooth.animation) {
@@ -153,53 +205,401 @@ struct ChatPane: View {
                     arg: tool == "Bash" ? "$ \(arg)" : arg, primary: primaryAsk) { allow in
                 await answer(request, allow)
             }
+            .transition(.scale(scale: Scale.appear).combined(with: .opacity))
+        case let .answered(allowed, what):
+            AnsweredRow(allowed: allowed, what: what)
+        case let .footer(text, reply):
+            TurnFooter(text: text, reply: reply, latest: latestFooter)
         case let .meta(text):
             Text(text).loomText(.footnote).textSelection(.enabled)
+        case let .error(text):
+            ErrorRow(text: text, retry: lastSent.map { t in { send(t, []) } })
         case let .signIn(agent, command):
             SignInCard(agent: agent, command: command) { signIn(command) }
         }
     }
 
+    /// Your last message, for Try Again.
+    private var lastSent: String? {
+        for it in items.reversed() { if case let .user(t) = it.kind { return t } }
+        return nil
+    }
+
+    // MARK: Composer
+
     private var composer: some View {
-        let text = Binding(get: { draft }, set: { draft = $0 })
-        return VStack(alignment: .leading, spacing: Space.s8) {
-            if let plan = Block.plan(items, working: session.state == .working) {
-                PlanList(todos: plan).padding(.bottom, Space.s4).transition(.opacity)
+        let text = Binding(get: { draft }, set: { new in
+            // A long paste folds into a chip.
+            let added = new.count - draft.count
+            if added > 0, new.hasPrefix(draft), Attachment.isLong(String(new.dropFirst(draft.count))) {
+                withAnimation(Motion.bouncy.animation) { attachments.append(Attachment(kind: .paste(String(new.dropFirst(draft.count))))) }
+                return
             }
-            TextField(session.state == .ended ? "Message \(who) to pick up where it left off" : "Reply to \(who)", text: text, axis: .vertical)
+            draft = new
+            pick = 0
+        })
+        let plan = Block.plan(items, working: session.state == .working)
+        return VStack(alignment: .leading, spacing: Space.s8) {
+            if let plan { PlanList(todos: plan).padding(.bottom, Space.s4).transition(.opacity) }
+            if let q = queued {
+                HStack(spacing: Space.s8) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Queued · sends when \(who) finishes").loomText(.footnote)
+                        Text(q.text).lineLimit(1).truncationMode(.tail)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Send Now") { sendNow() }.buttonStyle(QuietCapsuleButtonStyle.small).font(.system(size: 12))
+                    ActionButton(symbol: "xmark", help: "Take it back") {
+                        withAnimation(Motion.quick.animation) { draft = draft.isEmpty ? q.text : draft; attachments = q.attachments; queued = nil }
+                    }
+                }
+                .padding(EdgeInsets(top: 6, leading: Space.s12, bottom: 6, trailing: 6))
+                .cardSurface()
+                .transition(.scale(scale: Scale.appear, anchor: .bottom).combined(with: .opacity))
+            }
+            if !attachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Space.s8) {
+                        ForEach(attachments) { a in
+                            AttachmentChip(attachment: a, folder: folder?.path) { withAnimation(Motion.quick.animation) { attachments.removeAll { $0.id == a.id } } }
+                        }
+                    }
+                    .padding(.top, 6).padding(.bottom, 2).padding(.trailing, Space.s8)
+                }
+                .animation(Motion.smooth.animation, value: attachments)
+            }
+            TextField(placeholder, text: text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .focused($composing)
-                .onSubmit { send() }
-            HStack(spacing: Space.s8) {
+                .onSubmit { submit() }
+                .onKeyPress(.upArrow) { move(-1) }
+                .onKeyPress(.downArrow) { move(1) }
+                .onKeyPress(.tab) { complete() }
+                .onKeyPress(.escape) { escape() }
+                .onKeyPress(keys: [.tab], phases: .down) { press in press.modifiers.contains(.shift) ? cycleMode() : .ignored }
+                .padding(.trailing, Space.s8)
+            HStack(spacing: Space.s4) {
+                Button(action: chooseFiles) {
+                    Image(systemName: "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).frame(width: Height.h28, height: Height.h28)
+                }
+                .buttonStyle(HoverButtonStyle(radius: Radius.lgMax))
+                .padding(.leading, -Space.s8)
+                .help("Attach files and images  ⌘⇧A")
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .accessibilityLabel("Attach")
+                if !info.modes.isEmpty { modeMenu }
                 if let failure { Text(failure).font(LoomFont.footnote.font).foregroundStyle(.red).lineLimit(1) }
                 Spacer(minLength: 0)
-                ZStack {  // one place for Send and Stop, so the glint outlives the swap to Stop
-                if !canSend {
-                    Button { Task { await daemon.request(.chatInterrupt(session: session.id)) } } label: {
-                        Image(systemName: "stop.fill").font(.system(size: 13))
+                if !info.models.isEmpty || !info.efforts.isEmpty {
+                    Button { modelOpen.toggle() } label: {
+                        HStack(spacing: Space.s4) {
+                            Text(modelName)
+                            if let e = info.efforts.first(where: { $0.id == info.effort }) { Text(e.name).foregroundStyle(.secondary) }
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                        }
+                        .font(.system(size: 12))
+                        .padding(.horizontal, Space.s8)
+                        .frame(height: Height.h24)
+                        .contentShape(Capsule())
+                        .contentTransition(.opacity)
                     }
-                    .buttonStyle(SendButtonStyle())
-                    .help(session.state == .needsYou ? "Stop instead of answering" : "Stop")
-                    .accessibilityLabel("Stop")
-                } else {
-                    Button { send() } label: { Image(systemName: "arrow.up").font(.system(size: 13, weight: .medium)) }
-                        .buttonStyle(SendButtonStyle())
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .help("Send ↩")
-                        .accessibilityLabel("Send")
+                    .buttonStyle(HoverButtonStyle(radius: Radius.md))
+                    .help("Model and effort")
+                    .popover(isPresented: $modelOpen, arrowEdge: .top) {
+                        ModelPopover(info: info, fast: session.agent == .claude, choose: { m, e in
+                            set(model: m, effort: e)
+                            if m != nil { Task { try? await Task.sleep(for: .milliseconds(180)); modelOpen = false } }
+                        }, openTerminal: {
+                            modelOpen = false
+                            Task { if case let .error(m) = await daemon.request(.setView(session: session.id, chat: false)) { failure = m } }
+                        })
+                    }
+                    .animation(Motion.glide.animation, value: modelName)
                 }
+                if let context = info.context {
+                    Button { contextOpen.toggle() } label: { ContextRing(fraction: context.fraction).frame(width: Height.h28, height: Height.h28).contentShape(Circle()) }
+                        .buttonStyle(HoverButtonStyle(radius: Radius.lgMax))
+                        .help("\(Int((context.fraction * 100).rounded()))% of context used")
+                        .accessibilityLabel("Context, \(Int((context.fraction * 100).rounded()))% used")
+                        .popover(isPresented: $contextOpen, arrowEdge: .top) {
+                            ContextPopover(context: context, compact: info.commands.contains { $0.name == "compact" } && canSend ? {
+                                contextOpen = false
+                                send("/compact", [])
+                            } : nil)
+                        }
+                }
+                ZStack {  // one place for Send and Stop, so the glint outlives the swap to Stop
+                    if working && trimmed.isEmpty && attachments.isEmpty {
+                        Button { Task { await daemon.request(.chatInterrupt(session: session.id)) } } label: {
+                            RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(.white).frame(width: 10, height: 10)
+                        }
+                        .buttonStyle(SendButtonStyle())
+                        .keyboardShortcut(".", modifiers: .command)
+                        .help(session.state == .needsYou ? "Stop instead of answering  ⌘." : "Stop  ⌘.")
+                        .accessibilityLabel("Stop")
+                        .transition(.opacity)
+                    } else {
+                        Button { submit() } label: { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
+                            .buttonStyle(SendButtonStyle())
+                            .disabled(trimmed.isEmpty && attachments.isEmpty)
+                            .help(working ? "Queue  ↩" : "Send  ↩")
+                            .accessibilityLabel(working ? "Queue" : "Send")
+                            .transition(.opacity)
+                    }
                 }
                 .glint(trigger: sends, in: Circle())  // it committed: the one light of §2
+                .animation(Motion.quick.animation, value: working && trimmed.isEmpty && attachments.isEmpty)
             }
             .frame(height: Height.h28)
         }
         .loomText(.body)
         .padding(EdgeInsets(top: Space.s12, leading: Space.s16, bottom: Space.s8, trailing: Space.s8))
+        .background(dropping ? Ink.ink.color.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: Radius.lgMax, style: .continuous))
         .glassSurface(radius: Radius.lgMax)
+        .animation(Motion.snap.animation, value: dropping)
+        .animation(Motion.smooth.animation, value: queued?.text)
         .frame(maxWidth: 680)
         .padding(.horizontal, Space.s24)
         .padding(.bottom, Space.s16)
+    }
+
+    private var placeholder: String {
+        if dropping { return "Drop to attach" }
+        if working { return "\(who) is working · ↩ queues your message" }
+        return session.state == .ended ? "Message \(who) to pick up where it left off" : "Reply to \(who)"
+    }
+
+    private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var modelName: String { info.models.first { $0.id == info.model }?.name ?? (info.model.isEmpty ? "Default" : info.model) }
+
+    private var modeMenu: some View {
+        let current = info.modes.first { $0.id == info.mode }
+        return Menu {
+            ForEach(info.modes) { m in
+                Button { set(mode: m.id) } label: {
+                    if m.id == info.mode { Label(m.name, systemImage: "checkmark") } else { Text(m.name) }
+                    if !m.detail.isEmpty { Text(m.detail) }
+                }
+            }
+            Divider()
+            Text("⇧⇥ cycles modes")
+        } label: {
+            HStack(spacing: Space.s4) {
+                Image(systemName: Self.modeSymbol(info.mode)).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(current?.name ?? "Mode").font(.system(size: 12)).contentTransition(.opacity)
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(HoverButtonStyle(radius: Radius.md))
+        .menuIndicator(.visible)
+        .fixedSize()
+        .help("Permission mode  ⇧⇥")
+        .animation(Motion.quick.animation, value: info.mode)
+    }
+
+    static func modeSymbol(_ id: String) -> String {
+        switch id.lowercased() {
+        case "acceptedits", "accept-edits": "pencil"
+        case "plan": "list.bullet"
+        case "auto", "bypasspermissions": "shield"
+        default: "hand.raised"
+        }
+    }
+
+    // MARK: The / and @ lists
+
+    @ViewBuilder private var menu: some View {
+        if let trigger, composing {
+            let rows = rows(for: trigger)
+            PickList(title: title(for: trigger), rows: rows, selected: $pick,
+                     hints: trigger.isCommand ? ["↑↓ choose", "⇥ complete", "↩ run", "esc close"] : ["↑↓ choose", "↩ add", "Drop files here too"]) { r in choose(r) }
+                .frame(maxWidth: 680, alignment: .leading)
+                .padding(.horizontal, Space.s24 + Space.s8)
+                .padding(.bottom, composerHeight + Space.s16 + Space.s8)
+                .frame(maxWidth: .infinity)
+                .transition(.scale(scale: Scale.appear, anchor: .bottomLeading).combined(with: .opacity))
+                .animation(Motion.bouncy.animation, value: trigger.isCommand)
+        }
+    }
+
+    /// Roughly how tall the composer is now, to sit the lists above it.
+    private var composerHeight: CGFloat {
+        var h: CGFloat = 76 + CGFloat(max(0, draft.split(separator: "\n", omittingEmptySubsequences: false).count - 1)) * 17
+        if !attachments.isEmpty { h += 58 }
+        if queued != nil { h += 52 }
+        if let p = Block.plan(items, working: session.state == .working) { h += 28 + CGFloat(p.count) * 24 }
+        return h
+    }
+
+    private func title(for t: Trigger) -> String {
+        switch t {
+        case .command: "Commands and skills"
+        case .mention: "Files in \(folder?.name ?? "this folder")"
+        }
+    }
+
+    private func rows(for t: Trigger) -> [PickList.Row] {
+        switch t {
+        case let .command(q):
+            return Block.commands(info.commands, matching: q).prefix(60).map {
+                PickList.Row(id: $0.name, symbol: nil, mark: "/", title: $0.name, match: q, detail: $0.detail, trailing: $0.hint)
+            }
+        case let .mention(q):
+            let entries = daemon.files[session.folder]?.tree.entries ?? []
+            let ql = q.lowercased()
+            let hits = entries.filter { ql.isEmpty || $0.path.lowercased().contains(ql) }
+                .sorted { a, b in
+                    let an = (a.path as NSString).lastPathComponent.lowercased().hasPrefix(ql), bn = (b.path as NSString).lastPathComponent.lowercased().hasPrefix(ql)
+                    return an != bn ? an : a.path.count < b.path.count
+                }
+            return hits.prefix(40).map { e in
+                let name = (e.path as NSString).lastPathComponent, dir = (e.path as NSString).deletingLastPathComponent
+                return PickList.Row(id: e.path, symbol: e.dir ? "folder" : "doc", mark: nil, title: name + (e.dir ? "/" : ""), match: q,
+                                    detail: dir.isEmpty ? "" : dir + "/", trailing: e.status ?? "")
+            }
+        }
+    }
+
+    private func choose(_ r: PickList.Row) {
+        guard let t = trigger else { return }
+        switch t {
+        case .command: draft = "/\(r.id) "
+        case let .mention(q): draft = String(draft.dropLast(q.count + 1)) + "@\(r.id) "
+        }
+        pick = 0
+    }
+
+    private func move(_ by: Int) -> KeyPress.Result {
+        guard let t = trigger else {
+            // ↑ in an empty box: your last message back, to edit.
+            if by < 0, draft.isEmpty, let last = lastSent { draft = last; return .handled }
+            return .ignored
+        }
+        let n = rows(for: t).count
+        guard n > 0 else { return .handled }
+        withAnimation(Motion.follow.animation) { pick = (pick + by + n) % n }
+        return .handled
+    }
+
+    private func complete() -> KeyPress.Result {
+        guard let t = trigger, let r = rows(for: t)[safe: pick] else { return .ignored }
+        choose(r)
+        return .handled
+    }
+
+    private func escape() -> KeyPress.Result {
+        guard trigger != nil else { return .ignored }
+        dismissed = draft
+        return .handled
+    }
+
+    private func cycleMode() -> KeyPress.Result {
+        guard !info.modes.isEmpty else { return .ignored }
+        let i = info.modes.firstIndex { $0.id == info.mode } ?? -1
+        set(mode: info.modes[(i + 1) % info.modes.count].id)
+        return .handled
+    }
+
+    // MARK: Sending
+
+    /// ↩: picks from an open list, else sends (or queues, while the agent works).
+    private func submit() {
+        if let t = trigger, let r = rows(for: t)[safe: pick] {
+            if case .command = t, !r.title.isEmpty {
+                // A command runs at once unless it takes something.
+                if info.commands.first(where: { $0.name == r.id })?.hint.isEmpty ?? true { draft = ""; send("/\(r.id)", []); return }
+            }
+            choose(r)
+            return
+        }
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+        let (t, a) = (trimmed, attachments)
+        draft = ""
+        withAnimation(Motion.quick.animation) { attachments = [] }
+        if working {
+            withAnimation(Motion.smooth.animation) { queued = queued.map { ($0.text + "\n\n" + t, $0.attachments + a) } ?? (t, a) }
+            return
+        }
+        send(t, a)
+    }
+
+    /// Stops the turn; what's queued goes as soon as it has.
+    private func sendNow() {
+        Task { await daemon.request(.chatInterrupt(session: session.id)) }
+    }
+
+    /// Sends words with attachments: files as @mentions, long pastes in a fence, images alongside.
+    private func send(_ text: String, _ attached: [Attachment]) {
+        var words = text
+        var images: [ChatImage] = []
+        for a in attached {
+            switch a.kind {
+            case let .image(i, _): images.append(i)
+            case let .file(path): words += (words.isEmpty ? "" : " ") + "@" + AttachmentChip.relative(path, folder?.path).replacingOccurrences(of: " ", with: "\\ ")
+            case let .paste(p): words += "\n\n```\n\(p)\n```"
+            }
+        }
+        if !images.isEmpty, !info.images, !info.models.isEmpty { failure = "\(who) doesn’t take images"; return }
+        if words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { words = "What’s in this image?" }
+        failure = nil
+        following = true  // you sent it: show it, and what comes back
+        since = .now
+        sends += 1
+        Task {
+            if case let .error(message) = await daemon.request(.chatSend(session: session.id, text: words, images: images)) {
+                failure = message
+                since = nil
+                if draft.isEmpty { draft = text; attachments = attached }  // give it back
+            }
+        }
+    }
+
+    private func set(model: String? = nil, effort: String? = nil, mode: String? = nil) {
+        Task {
+            if case let .error(m) = await daemon.request(.chatSet(session: session.id, model: model, effort: effort, mode: mode)) { failure = m }
+        }
+    }
+
+    // MARK: Attaching
+
+    private func chooseFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        if let path = folder?.path { panel.directoryURL = URL(filePath: path) }
+        guard panel.runModal() == .OK else { return }
+        withAnimation(Motion.bouncy.animation) { attachments += panel.urls.compactMap(Attachment.from) }
+    }
+
+    private func take(_ providers: [NSItemProvider]) {
+        for p in providers {
+            if p.canLoadObject(ofClass: URL.self) {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, let a = Attachment.from(url) else { return }
+                    Task { @MainActor in withAnimation(Motion.bouncy.animation) { attachments.append(a) } }
+                }
+            } else if p.canLoadObject(ofClass: NSImage.self) {
+                _ = p.loadObject(ofClass: NSImage.self) { image, _ in
+                    guard let image = image as? NSImage, let a = Attachment.from(image) else { return }
+                    Task { @MainActor in withAnimation(Motion.bouncy.animation) { attachments.append(a) } }
+                }
+            }
+        }
+    }
+
+    /// ⌘V with an image (and no text) on the clipboard, while typing: it attaches.
+    private func pasted(_ e: NSEvent) -> Bool {
+        guard composing, e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, e.charactersIgnoringModifiers == "v" else { return false }
+        let pb = NSPasteboard.general
+        guard pb.string(forType: .string) == nil else { return false }
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
+            withAnimation(Motion.bouncy.animation) { attachments += urls.compactMap(Attachment.from) }
+            return true
+        }
+        guard let image = NSImage(pasteboard: pb), let a = Attachment.from(image) else { return false }
+        withAnimation(Motion.bouncy.animation) { attachments.append(a) }
+        return true
     }
 
     /// Signing in happens in a terminal: a shell in this folder, with the agent's sign-in command typed for you.
@@ -209,24 +609,6 @@ struct ChatPane: View {
                   let t = shell.terminal else { failure = "Couldn’t open a terminal"; return }
             Workspace.shared.open(shell.id)
             daemon.input(Data((command + "\r").utf8), to: t)
-        }
-    }
-
-    /// Sends what's in the reply box, or `again` (a message sent before) without touching the box.
-    private func send(again: String? = nil) {
-        let text = (again ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, canSend else { return }
-        if again == nil { draft = "" }
-        failure = nil
-        sends += 1
-        following = true  // you sent it: show it, and what comes back
-        since = .now
-        Task {
-            if case let .error(message) = await daemon.request(.chatSend(session: session.id, text: text)) {
-                failure = message
-                since = nil
-                if again == nil { draft = draft.isEmpty ? text : text + "\n" + draft }  // give it back, ahead of anything typed since
-            }
         }
     }
 
@@ -242,6 +624,14 @@ struct ChatPane: View {
     static func markdown(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
+}
+
+private extension Trigger {
+    var isCommand: Bool { if case .command = self { true } else { false } }
+}
+
+private extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
 
 /// A run of tool calls under a line that says what they did and how long it took, and opens them. While the last
@@ -327,6 +717,7 @@ private struct ToolsFold: View {
         var body: some View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Space.s8) {
+                    Image(systemName: Block.glyph(tool.tool)).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 14)
                     Text(Block.toolName(tool.tool)).fontWeight(.semibold).frame(width: 52, alignment: .leading).lineLimit(1)
                     Group {
                         if tool.tool == "Bash", !tool.note.isEmpty { Text(tool.note) } else { Text(inFolder).font(.system(size: 12, design: .monospaced)) }
@@ -357,7 +748,7 @@ private struct ToolsFold: View {
                     .textSelection(.enabled)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(EdgeInsets(top: -Space.s4, leading: 60, bottom: Space.s12, trailing: 0))
+                    .padding(EdgeInsets(top: -Space.s4, leading: 82, bottom: Space.s12, trailing: 0))
                     .transition(.opacity)
                 }
             }
@@ -465,20 +856,34 @@ private struct EditCard: View {
     }
 }
 
-/// Your message. Hovering it shows when you sent it, and Copy, Edit (back into the composer) and Send Again.
+/// Your message, with previews of its images. Hovering it shows when you sent it, and Copy, Edit (back into the
+/// reply box) and Send Again, 20 ms apart; your latest keeps them shown. Copy answers with a check and "Copied".
 /// (Agents can't rewind a conversation, so there's no undo or branch.)
 private struct YourMessage: View {
     let text: String
     let sent: UInt64
+    let images: [String]
     let canSend: Bool
-    /// Your latest message keeps its actions shown; the rest show them on hover.
+    let who: String
     let last: Bool
     let edit: () -> Void
     let again: () -> Void
     @State private var hovering = false
+    @State private var copied = false
 
     var body: some View {
+        let shown = hovering || last || copied
         VStack(alignment: .trailing, spacing: Space.s4) {
+            if !images.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(Array(images.enumerated()), id: \.offset) { _, b in
+                        if let image = Preview.image(b) {
+                            Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 44, height: 44)
+                                .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+                        }
+                    }
+                }
+            }
             Text(text)
                 .loomText(.body)
                 .lineSpacing(4)
@@ -487,19 +892,26 @@ private struct YourMessage: View {
                 .padding(.vertical, Space.s8)
                 .cardSurface()
             HStack(spacing: 2) {
-                if let when = Block.when(sent) { Text(when).padding(.trailing, 6) }
-                action("doc.on.doc", "Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
+                Group {
+                    if copied {
+                        Text("Copied").foregroundStyle(Ink.ink.color)
+                    } else if let when = Block.when(sent) {
+                        Text(when).foregroundStyle(.secondary)
+                    }
                 }
-                action("pencil", "Edit", edit)
-                action("arrow.clockwise", "Send Again", again).disabled(!canSend)
+                .font(LoomFont.footnote.font)
+                .padding(.trailing, 6)
+                .transition(.opacity)
+                .opacity(shown ? 1 : 0)
+                CopyButton(text: { text }, copied: $copied).opacity(shown ? 1 : 0).animation(Motion.snap.animation.delay(shown ? 0.02 : 0), value: shown)
+                ActionButton(symbol: "square.and.pencil", help: "Edit in the reply box", action: edit)
+                    .opacity(shown ? 1 : 0).animation(Motion.snap.animation.delay(shown ? 0.04 : 0), value: shown)
+                ActionButton(symbol: "arrow.clockwise", help: canSend ? "Send again" : "Waits until \(who) finishes", enabled: canSend, action: again)
+                    .opacity(shown ? 1 : 0).animation(Motion.snap.animation.delay(shown ? 0.06 : 0), value: shown)
             }
-            .font(LoomFont.footnote.font)
-            .foregroundStyle(.secondary)
             .frame(height: Height.h24)
-            .opacity(hovering || last ? 1 : 0)
-            .animation(Motion.snap.animation, value: hovering)
+            .animation(Motion.snap.animation, value: shown)
+            .animation(Motion.quick.animation, value: copied)
         }
         .frame(maxWidth: 480, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -510,15 +922,6 @@ private struct YourMessage: View {
         .accessibilityAction(named: "Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
         .accessibilityAction(named: "Edit", edit)
         .accessibilityAction(named: "Send Again") { if canSend { again() } }
-    }
-
-    private func action(_ symbol: String, _ label: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Image(systemName: symbol).font(.system(size: 13)).frame(width: Height.h24, height: Height.h24)
-        }
-        .buttonStyle(HoverButtonStyle(radius: Radius.xs))
-        .help(label == "Edit" ? "Edit: back into the reply box" : label)
-        .accessibilityLabel(label)
     }
 }
 

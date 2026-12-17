@@ -229,3 +229,17 @@ private final class Mutex: @unchecked Sendable {
     #expect(Block.when(ago(60), now: now) == "1 minute ago")
     #expect(Block.when(ago(26 * 3600), now: now)?.hasPrefix("Yesterday at") == true)
 }
+
+@Test func whatAnAgentOffersAndTheNewItemsDecodeAndRead() throws {
+    let json = #"{"type":"chatInfo","session":"s1","info":{"models":[{"id":"opus","name":"Opus 5.5","detail":"Best"}],"model":"opus","efforts":[{"id":"high","name":"High"}],"modes":[{"id":"default","name":"Ask before edits"}],"mode":"default","commands":[{"name":"compact","hint":"[instructions]"},{"name":"review"},{"name":"code-review"}],"context":{"used":53000,"max":1000000,"parts":[{"name":"Messages","tokens":9000}]},"images":true}}"#
+    guard case let .chatInfo(session, info)? = DaemonMsg(json: Data(json.utf8)) else { Issue.record("not chatInfo"); return }
+    #expect(session == "s1" && info.model == "opus" && info.models[0].detail == "Best" && info.images)
+    #expect(info.context?.fraction == 0.053 && Block.tokens(53000) == "53k" && Block.tokens(1_000_000) == "1M" && Block.tokens(9500) == "9.5k")
+    #expect(Block.commands(info.commands, matching: "rev").map(\.name) == ["review", "code-review"], "prefix matches first")
+    let items = #"{"type":"chat","session":"s1","reset":true,"items":[{"id":1,"kind":"user","text":"look","images":["AAA"]},{"id":2,"kind":"thinking","text":"hm","took":4000},{"id":3,"kind":"text","text":"Fixed."},{"id":4,"kind":"meta","text":"Worked for 7s · Opus 5.5"},{"id":5,"kind":"ask","request":"r","tool":"Bash","title":"t","arg":"ls","allowed":true},{"id":6,"kind":"error","text":"Overloaded"}]}"#
+    guard case let .chat(_, list, _)? = DaemonMsg(json: Data(items.utf8)) else { Issue.record("not chat"); return }
+    #expect(Block.from(list).map(\.kind) == [
+        .user("look", sent: 0, images: ["AAA"]), .thinking("hm", took: 4000), .text("Fixed."),
+        .footer("Worked for 7s · Opus 5.5", reply: "Fixed."), .answered(allowed: true, what: "ls"), .error("Overloaded"),
+    ])
+}

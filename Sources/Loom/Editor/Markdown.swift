@@ -8,8 +8,11 @@ struct MarkdownView: View {
     /// Keep single line breaks inside a paragraph (chat replies), rather than joining the lines as Markdown does.
     var breaks = false
 
+    /// How a code block is drawn, when not as plain indented text (the chat draws a tile with Copy).
+    var code: ((_ text: String, _ language: String) -> AnyView)?
+
     enum Block: Equatable {
-        case heading(Int, String), paragraph(String), item(String, String), quote(String), code(String), rule
+        case heading(Int, String), paragraph(String), item(String, String), quote(String), code(String, lang: String = ""), rule
     }
 
     var body: some View {
@@ -30,7 +33,9 @@ struct MarkdownView: View {
                 case let .quote(t):
                     Text(Self.inline(t)).foregroundStyle(.secondary).padding(.leading, Space.s12)
                         .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 3) }
-                case let .code(t):
+                case let .code(t, lang) where code != nil:
+                    code?(t, lang)
+                case let .code(t, _):
                     Text(t).font(.system(size: 12, design: .monospaced)).lineSpacing(4).padding(.leading, Space.s16)
                 case .rule:
                     Divider()
@@ -47,17 +52,17 @@ struct MarkdownView: View {
     }
 
     static func blocks(_ text: String, breaks: Bool = false) -> [Block] {
-        var out: [Block] = [], para: [String] = [], fence: [String]? = nil
+        var out: [Block] = [], para: [String] = [], fence: [String]? = nil, lang = ""
         func flush() {
             if !para.isEmpty { out.append(.paragraph(para.joined(separator: breaks ? "\n" : " "))); para = [] }
         }
         for raw in text.components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if var f = fence {
-                if line.hasPrefix("```") || line.hasPrefix("~~~") { out.append(.code(f.joined(separator: "\n"))); fence = nil } else { f.append(raw); fence = f }
+                if line.hasPrefix("```") || line.hasPrefix("~~~") { out.append(.code(f.joined(separator: "\n"), lang: lang)); fence = nil } else { f.append(raw); fence = f }
                 continue
             }
-            if line.hasPrefix("```") || line.hasPrefix("~~~") { flush(); fence = []; continue }
+            if line.hasPrefix("```") || line.hasPrefix("~~~") { flush(); fence = []; lang = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces).lowercased(); continue }
             if line.isEmpty { flush(); continue }
             if let h = line.firstIndex(where: { $0 != "#" }), line.hasPrefix("#"), line[h] == " ", line.distance(from: line.startIndex, to: h) <= 6 {
                 flush(); out.append(.heading(line.distance(from: line.startIndex, to: h), String(line[h...]).trimmingCharacters(in: .whitespaces))); continue
@@ -74,7 +79,7 @@ struct MarkdownView: View {
             if raw.hasPrefix("    ") || raw.hasPrefix("\t") { flush(); out.append(.code(String(raw.drop { $0 == " " || $0 == "\t" }))); continue }
             para.append(line)
         }
-        if let f = fence { out.append(.code(f.joined(separator: "\n"))) }
+        if let f = fence { out.append(.code(f.joined(separator: "\n"), lang: lang)) }
         flush()
         return out
     }

@@ -114,7 +114,7 @@ private struct ChatPreview: View {
     static func lines(_ blocks: [Block], working: Bool) -> [(text: String, quiet: Bool)] {
         blocks.enumerated().compactMap { i, b in
             switch b.kind {
-            case let .user(t, _): (t, true)
+            case let .user(t, _, _): (t, true)
             case let .text(t): (t, false)
             case let .ask(_, tool, _, arg): ("Waiting for you to allow: \(arg.isEmpty ? tool : arg)", false)
             case let .tools(run) where working && i == blocks.count - 1:

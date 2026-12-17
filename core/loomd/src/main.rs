@@ -66,6 +66,10 @@ struct Daemon {
     agents_found: HashMap<String, Option<String>>,
     /// Looking for them now (one login shell at a time), and whether to look again after (the list changed).
     finding_agents: bool,
+    /// What each kind of chat agent offers ("claude", or an ACP agent's id), from its last chat or a quick look.
+    offers: HashMap<String, loom_proto::ChatInfo>,
+    /// A quick look at what Claude offers is under way.
+    probing: bool,
     find_again: bool,
 }
 
@@ -90,6 +94,8 @@ impl Daemon {
         Daemon {
             agents_found: HashMap::new(),
             finding_agents: false,
+            offers: HashMap::new(),
+            probing: false,
             find_again: false,
             watches: HashMap::new(),
             changed,
@@ -703,7 +709,16 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 let cwd = daemon.borrow().store.folder(s.folder).map(|f| f.path.clone()).unwrap_or_default();
                 daemon.borrow_mut().chats.insert(session.clone(), Chat::from_transcript(&chat::transcript(&cwd, &session)));
             }
+            // What its agent offers, from another chat of it, so the controls work before it starts.
+            let key = s.acp.clone().unwrap_or_else(|| "claude".into());
+            let cached = daemon.borrow().offers.get(&key).cloned();
+            if let Some(o) = &cached {
+                daemon.borrow_mut().chats.entry(session.clone()).or_default().adopt(o);
+            }
             daemon.borrow_mut().chats.entry(session.clone()).or_default().follow(&session, conn, out.clone());
+            if cached.is_none() && s.agent == Agent::Claude {
+                probe_claude(daemon);
+            }
             Ok(DaemonMsg::Done)
         }
         ClientMsg::ChatDetach { session } => {
@@ -1005,10 +1020,14 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
                         for path in chat::edits(&v) {
                             edited(&d, &session, &path);
                         }
-                        let Some((state, out, acp_session)) = d.borrow_mut().chats.get_mut(&session).map(|c| {
+                        let Some((state, out, acp_session, offers)) = d.borrow_mut().chats.get_mut(&session).map(|c| {
                             let state = c.apply(&v);
-                            (state, std::mem::take(&mut c.outbox), c.acp.as_ref().and_then(|a| a.session_id().map(str::to_string)))
+                            (state, std::mem::take(&mut c.outbox), c.acp.as_ref().and_then(|a| a.session_id().map(str::to_string)), c.offers())
                         }) else { continue };
+                        if let Some(o) = offers {
+                            let key = d.borrow().store.session(&session).and_then(|s| s.acp.clone()).unwrap_or_else(|| "claude".into());
+                            d.borrow_mut().offers.insert(key, o);
+                        }
                         for l in out {
                             let _ = replies.send(l);
                         }
@@ -1043,6 +1062,75 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
         ended(&d, &session, id, missing);
     });
     Ok(id)
+}
+
+/// Asks Claude what it offers (once per daemon, until a chat tells it): a short-lived process that gets only
+/// `initialize`. Its answer goes to every Claude chat that has nothing yet.
+fn probe_claude(daemon: &Shared) {
+    if std::mem::replace(&mut daemon.borrow_mut().probing, true) {
+        return;
+    }
+    let mut env: Vec<(String, String)> = vec![];
+    if let Some(p) = daemon.borrow().store.agent_paths.get(&Agent::Claude) {
+        env.push(("LOOM_CLAUDE".into(), p.clone()));
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let child = tokio::process::Command::new(login_shell())
+        .args(["-l", "-i", "-c", &chat::probe_command()])
+        .current_dir(home)
+        .envs(env)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn();
+    let Ok(mut child) = child else {
+        daemon.borrow_mut().probing = false;
+        return;
+    };
+    let d = daemon.clone();
+    tokio::task::spawn_local(async move {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let mut stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        if let Some(i) = stdin.as_mut() {
+            let _ = i.write_all(format!("{}\n", chat::initialize()).as_bytes()).await;
+        }
+        let mut probe = Chat::default();
+        if let Some(out) = stdout {
+            let mut lines = tokio::io::BufReader::new(out).lines();
+            let read = async {
+                while let Ok(Some(l)) = lines.next_line().await {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&l) {
+                        probe.apply(&v);
+                        if probe.offers().is_some() {
+                            break;
+                        }
+                    }
+                }
+            };
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(20), read).await;
+        }
+        let _ = child.start_kill();
+        let mut dm = d.borrow_mut();
+        dm.probing = false;
+        let Some(o) = probe.offers() else { return };
+        dm.offers.entry("claude".into()).or_insert(o.clone());
+        let claude: Vec<String> = dm.store.sessions.iter().filter(|s| s.agent == Agent::Claude).map(|s| s.id.clone()).collect();
+        let mut touched = vec![];
+        for id in claude {
+            if let Some(c) = dm.chats.get_mut(&id) {
+                c.adopt(&o);
+                if c.dirty() {
+                    touched.push(id);
+                }
+            }
+        }
+        drop(dm);
+        for id in touched {
+            flush_soon(&d, &id);
+        }
+    });
 }
 
 /// The input of a session's running chat process.

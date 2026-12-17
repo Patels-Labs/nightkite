@@ -6,9 +6,17 @@ public struct Block: Identifiable, Equatable, Sendable {
     public let kind: Kind
 
     public enum Kind: Equatable, Sendable {
-        /// Your message, and when you sent it (Unix ms; 0 when not known).
-        case user(String, sent: UInt64)
+        /// Your message, when you sent it (Unix ms; 0 when not known), and previews of its images.
+        case user(String, sent: UInt64, images: [String])
         case text(String), meta(String)
+        /// The agent thinking; `took` ms once done (0: still thinking, or not known).
+        case thinking(String, took: UInt32)
+        /// A turn that went wrong.
+        case error(String)
+        /// A question you answered, as a line: what it was about and whether you allowed it.
+        case answered(allowed: Bool, what: String)
+        /// The end of a turn: how long it worked (and on which model), and the reply's words, to copy.
+        case footer(String, reply: String)
         case tools([ChatItem.Tool])
         case edit(arg: String, diff: [String], added: UInt32, removed: UInt32, failed: Bool)
         case ask(request: String, tool: String, title: String, arg: String)
@@ -20,9 +28,13 @@ public struct Block: Identifiable, Equatable, Sendable {
         var out: [Block] = []
         for it in items {
             switch it.kind {
-            case let .user(t): out.append(Block(id: it.id, kind: .user(t, sent: it.sent)))
+            case let .user(t): out.append(Block(id: it.id, kind: .user(t, sent: it.sent, images: it.images)))
             case let .text(t): if !t.isEmpty { out.append(Block(id: it.id, kind: .text(t))) }
+            case let .meta(t) where t.hasPrefix("Worked for"):
+                out.append(Block(id: it.id, kind: .footer(t, reply: reply(since: out))))
             case let .meta(t): if !t.isEmpty { out.append(Block(id: it.id, kind: .meta(t))) }
+            case let .thinking(t, took): out.append(Block(id: it.id, kind: .thinking(t, took: took)))
+            case let .error(t): out.append(Block(id: it.id, kind: .error(t)))
             case let .tool(t) where !t.diff.isEmpty:
                 out.append(Block(id: it.id, kind: .edit(arg: t.arg, diff: t.diff, added: t.added, removed: t.removed, failed: t.failed)))
             case let .tool(t):
@@ -36,12 +48,50 @@ public struct Block: Identifiable, Equatable, Sendable {
             case let .ask(request, tool, title, arg, allowed):
                 switch allowed {
                 case nil: out.append(Block(id: it.id, kind: .ask(request: request, tool: tool, title: title, arg: arg)))
-                case false?: out.append(Block(id: it.id, kind: .meta("Denied: \(arg.isEmpty ? tool : arg)")))
-                case true?: break  // the tool's own row says what happened
+                case let a?: out.append(Block(id: it.id, kind: .answered(allowed: a, what: arg.isEmpty ? tool : arg)))
                 }
             }
         }
         return out
+    }
+
+    /// The agent's words since your last message, for copying a reply.
+    private static func reply(since blocks: [Block]) -> String {
+        var parts: [String] = []
+        for b in blocks.reversed() {
+            if case .user = b.kind { break }
+            if case let .text(t) = b.kind { parts.append(t) }
+        }
+        return parts.reversed().joined(separator: "\n\n")
+    }
+
+    /// The SF Symbol for a tool, so a list of steps scans by shape.
+    public static func glyph(_ tool: String) -> String {
+        switch group(tool) {
+        case "Bash": "terminal"
+        case "Read": "doc.text"
+        case "Edit": "square.and.pencil"
+        case "Search": "magnifyingglass"
+        case "WebSearch", "WebFetch": "globe"
+        case "Agent": "person.2"
+        default: "wrench.and.screwdriver"
+        }
+    }
+
+    /// Token counts as people read them: "950", "53k", "1M".
+    public static func tokens(_ n: UInt64) -> String {
+        if n >= 1_000_000 { let m = Double(n) / 1_000_000; return m == m.rounded() ? "\(Int(m))M" : String(format: "%.1fM", m) }
+        if n >= 10_000 { return "\(n / 1000)k" }
+        if n >= 1000 { return String(format: "%.1fk", Double(n) / 1000) }
+        return "\(n)"
+    }
+
+    /// The commands whose names match what's typed after `/`, prefix matches first.
+    public static func commands(_ all: [ChatCommand], matching q: String) -> [ChatCommand] {
+        let q = q.lowercased()
+        guard !q.isEmpty else { return all }
+        let prefix = all.filter { $0.name.lowercased().hasPrefix(q) }
+        return prefix + all.filter { !$0.name.lowercased().hasPrefix(q) && $0.name.lowercased().contains(q) }
     }
 
     /// The plan to pin above the composer: the agent's latest, while it has steps left, or until the turn that
