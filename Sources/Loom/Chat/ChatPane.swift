@@ -383,9 +383,16 @@ struct ChatPane: View {
     private var modeMenu: some View {
         MenuChip(help: "Permission mode  ⇧⇥", accessibility: "Permission mode, \(info.modes.first { $0.id == info.mode }?.name ?? "")",
                  open: modeOpen, action: { closing?.cancel(); modeOpen.toggle() }) {
-            Text(info.modes.first { $0.id == info.mode }?.name ?? "Mode").contentTransition(.opacity)
+            let name = info.modes.first { $0.id == info.mode }?.name ?? "Mode"
+            HStack(spacing: 6) {
+                Image(systemName: ModePopover.symbol(info.mode, name))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.symbolEffect(.replace))
+                Text(name).contentTransition(.opacity)
+            }
         }
-        // Anchored at its start, which stays put: the chip grows rightwards as its words change.
+        // Anchored at its glyph, which stays put: the chip grows rightwards as its words change.
         .overlay(alignment: .leading) { Color.clear.frame(width: 30, height: Height.h28).allowsHitTesting(false)
         .popover(isPresented: $modeOpen, arrowEdge: .top) {
             ModePopover(modes: info.modes, chosen: info.mode) { m in
