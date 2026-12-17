@@ -56,6 +56,9 @@ struct Daemon {
     /// Prompts each terminal session's agent has taken (its UserPromptSubmit hooks), so a check that outlives a
     /// turn can tell.
     turns: HashMap<String, u64>,
+    /// When a key went to a terminal session that was waiting on you: its answer. A permission Notification that
+    /// arrives just after is late (the question is already answered), so it doesn't put the session back to waiting.
+    answered: HashMap<String, std::time::Instant>,
     /// The socket's lock and listener, for a handover.
     lock_fd: i32,
     /// Handing over to a new daemon: new clients are turned away (they retry and reach the new one).
@@ -110,6 +113,7 @@ impl Daemon {
             relaunch: HashSet::new(),
             edits: HashMap::new(),
             turns: HashMap::new(),
+            answered: HashMap::new(),
             lock_fd: -1,
             handing_over: false,
             listener_fd: -1,
@@ -352,6 +356,7 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                 }
                 KIND_INPUT if hello && (!device || daemon.borrow().relay.answer) => {
                     interrupt_check(&daemon, frame.channel, &frame.payload);
+                    note_answer(&daemon, frame.channel, &frame.payload);
                     send(&daemon, frame.channel, Cmd::Input(frame.payload));
                 }
                 // A device typing while control is off: say why, rather than dropping it silently (not for every key).
@@ -451,13 +456,15 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             if let Some((state, detail)) = hooks::state(&event) {
                 let detail = shown(daemon, &session, detail);
+                let answered = daemon.borrow().answered.get(&session).copied();
                 let changed = daemon.borrow_mut().store.update(&session, |s| {
                     // Only a running session moves; a late hook can't revive an ended one. While it waits on you, a
                     // parallel tool starting doesn't hide the question; finishing, stopping or a new prompt do.
-                    // ponytail: a late permission Notification after the answer can leave it waiting until the next event.
                     let starts_tool = event.get("hook_event_name").and_then(|e| e.as_str()) == Some("PreToolUse");
+                    let late = event.get("hook_event_name").and_then(|e| e.as_str()) == Some("Notification") && state == SessionState::NeedsYou
+                        && answered.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1));
                     // A chat reports through its own output; a hook would be from the terminal it replaced.
-                    if s.terminal.is_some() && !s.chat && !(s.state == SessionState::NeedsYou && starts_tool) {
+                    if s.terminal.is_some() && !s.chat && !(s.state == SessionState::NeedsYou && starts_tool) && !late {
                         s.state = state;
                         s.detail = detail;
                     }
@@ -708,21 +715,13 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         ClientMsg::ChatAttach { session } => {
             let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
             // First look since this daemon started: what came before is in Claude's transcript.
-            // ponytail: read on the event loop (capped at 16 MB); move to spawn_blocking if it shows up in latency.
+            // ponytail: read on the event loop (capped at 16 MB). Moving it off needs every path that creates a chat
+            // (a model picked, a message sent) to wait for the load, or the history is lost; only if it shows in latency.
             if s.agent == Agent::Claude && !daemon.borrow().chats.contains_key(&session) {
                 let cwd = daemon.borrow().store.folder(s.folder).map(|f| f.path.clone()).unwrap_or_default();
                 daemon.borrow_mut().chats.insert(session.clone(), Chat::from_transcript(&chat::transcript(&cwd, &session)));
             }
-            // What its agent offers, from another chat of it, so the controls work before it starts.
-            let key = s.acp.clone().unwrap_or_else(|| "claude".into());
-            let cached = daemon.borrow().offers.get(&key).cloned();
-            if let Some(o) = &cached {
-                daemon.borrow_mut().chats.entry(session.clone()).or_default().adopt(o);
-            }
-            daemon.borrow_mut().chats.entry(session.clone()).or_default().follow(&session, conn, out.clone());
-            if cached.is_none() && s.agent == Agent::Claude {
-                probe_claude(daemon);
-            }
+            attach_chat(daemon, &session, &s, conn, out);
             Ok(DaemonMsg::Done)
         }
         ClientMsg::ChatDetach { session } => {
@@ -1086,6 +1085,20 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
 
 /// Asks Claude what it offers (once per daemon, until a chat tells it): a short-lived process that gets only
 /// `initialize`. Its answer goes to every Claude chat that has nothing yet.
+/// Follows a session's chat on `conn`, with what its agent offers (from another chat of it) so the controls work
+/// before it starts.
+fn attach_chat(daemon: &Shared, session: &str, s: &Session, conn: u64, out: &Out) {
+    let key = s.acp.clone().unwrap_or_else(|| "claude".into());
+    let cached = daemon.borrow().offers.get(&key).cloned();
+    if let Some(o) = &cached {
+        daemon.borrow_mut().chats.entry(session.to_string()).or_default().adopt(o);
+    }
+    daemon.borrow_mut().chats.entry(session.to_string()).or_default().follow(session, conn, out.clone());
+    if cached.is_none() && s.agent == Agent::Claude {
+        probe_claude(daemon);
+    }
+}
+
 fn probe_claude(daemon: &Shared) {
     if std::mem::replace(&mut daemon.borrow_mut().probing, true) {
         return;
@@ -1175,6 +1188,19 @@ fn running(daemon: &Shared, s: &Session) -> Option<mpsc::UnboundedSender<String>
 /// just before such a key goes to the terminal: the screen is read now and again shortly, and a new "Interrupted"
 /// line (Claude's, one more than before) in the same turn means the turn is over.
 /// ponytail: reads Claude Code's wording; a change there leaves the state to the next hook, as before.
+/// A key that answers a prompt (Return, y, n, a number, Esc), to a terminal session waiting on you (`Daemon::answered`).
+/// Not arrows: moving through the choices isn't an answer yet.
+fn note_answer(daemon: &Shared, terminal: u32, key: &[u8]) {
+    if !matches!(key, b"\r" | b"\x1b" | b"y" | b"Y" | b"n" | b"N" | [b'1'..=b'9']) {
+        return;
+    }
+    let mut d = daemon.borrow_mut();
+    let waiting = d.store.sessions.iter().find(|s| s.terminal == Some(terminal) && s.state == SessionState::NeedsYou).map(|s| s.id.clone());
+    if let Some(session) = waiting {
+        d.answered.insert(session, std::time::Instant::now());
+    }
+}
+
 fn interrupt_check(daemon: &Shared, terminal: u32, key: &[u8]) {
     if key != b"\x1b" && key != b"\x03" {
         return;

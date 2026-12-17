@@ -30,9 +30,9 @@ pub fn begin() -> u64 {
 
 /// The sessions that mention `query` (case-insensitive), in the order given; None if a newer search began. A
 /// transcript match carries the words around it, the most recent one; a title-only match carries none.
-// ponytail: ASCII case folding and a full read of each transcript; an index if search gets slow on big histories.
+// ponytail: a full read of each transcript; an index if search gets slow on big histories.
 pub fn run(query: &str, docs: Vec<Doc>, generation: u64) -> Option<Vec<SearchHit>> {
-    let q = query.trim().to_ascii_lowercase();
+    let q = fold(query.trim());
     if q.is_empty() {
         return Some(vec![]);
     }
@@ -47,7 +47,7 @@ pub fn run(query: &str, docs: Vec<Doc>, generation: u64) -> Option<Vec<SearchHit
         let said = d.transcript.and_then(|p| last_mention(&p, &q, raw.as_bytes()));
         let hit = match said {
             Some(h) => SearchHit { session: d.session, ..h },
-            None if d.title.to_ascii_lowercase().contains(&q) => SearchHit { session: d.session, before: String::new(), hit: String::new(), after: String::new() },
+            None if fold(&d.title).contains(&q) => SearchHit { session: d.session, before: String::new(), hit: String::new(), after: String::new() },
             None => continue,
         };
         hits.push(hit);
@@ -56,6 +56,30 @@ pub fn run(query: &str, docs: Vec<Doc>, generation: u64) -> Option<Vec<SearchHit
         }
     }
     Some(hits)
+}
+
+/// Lowercase, with a word-final sigma as any other (ς as σ), the same way `rfind_folded` folds letter by letter.
+fn fold(s: &str) -> String {
+    s.to_lowercase().replace('ς', "σ")
+}
+
+/// The last place `q` (folded) occurs in `text`, ignoring case, as a byte range of `text` itself: folding can
+/// change a letter's length (İ, ß), so positions in a lowercased copy wouldn't line up with the original.
+fn rfind_folded(text: &str, q: &str) -> Option<(usize, usize)> {
+    if q.is_ascii() {
+        return text.to_ascii_lowercase().rfind(q).map(|at| (at, q.len()));
+    }
+    let want: Vec<char> = q.chars().collect();
+    text.char_indices().rev().find_map(|(at, _)| {
+        let mut got = Vec::with_capacity(want.len());
+        for (i, c) in text[at..].char_indices() {
+            got.extend(c.to_lowercase().map(|c| if c == 'ς' { 'σ' } else { c }));
+            if got.len() >= want.len() {
+                return (got[..want.len()] == want[..] && got.len() == want.len()).then_some((at, i + c.len_utf8()));
+            }
+        }
+        None
+    })
 }
 
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
@@ -77,8 +101,9 @@ fn last_mention(path: &PathBuf, q: &str, raw: &[u8]) -> Option<SearchHit> {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
-        if !contains(&line, raw) {
-            continue; // most lines: no need to parse
+        // Most lines: no need to parse. (A query beyond ASCII is folded the slow way, letter by letter.)
+        if if q.is_ascii() { !contains(&line, raw) } else { !fold(&String::from_utf8_lossy(&line)).contains(q) } {
+            continue;
         }
         let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
         if v["isSidechain"] == true || v["isMeta"] == true || !matches!(v["type"].as_str(), Some("user" | "assistant")) {
@@ -88,8 +113,8 @@ fn last_mention(path: &PathBuf, q: &str, raw: &[u8]) -> Option<SearchHit> {
             if WRAPPERS.iter().any(|w| text.starts_with(w)) {
                 continue;
             }
-            if let Some(at) = text.to_ascii_lowercase().rfind(q) {
-                found = Some(snippet(text, at, q.len()));
+            if let Some((at, len)) = rfind_folded(text, q) {
+                found = Some(snippet(text, at, len));
             }
         }
     }
@@ -160,6 +185,14 @@ mod tests {
         assert!(run("token", docs(), stale).is_none());
         std::fs::write(&path, r#"{"type":"user","message":{"content":"say \"hi\" to <div> folks"}}"#).unwrap();
         assert_eq!(run("say \"HI\"", docs(), begin()).unwrap()[0].hit, "say \"hi\"");
+        // Beyond ASCII: case folded, and the hit is the original's own letters.
+        std::fs::write(&path, r#"{"type":"user","message":{"content":"Über die Straße, ÉCOLE"}}"#).unwrap();
+        let hit = run("über", docs(), begin()).unwrap();
+        assert_eq!(hit[0].hit, "Über");
+        assert_eq!(run("école", docs(), begin()).unwrap()[0].hit, "ÉCOLE");
+        std::fs::write(&path, r#"{"type":"user","message":{"content":"ο δρόμος ΟΔΟΣ"}}"#).unwrap();
+        assert_eq!(run("οδοσ", docs(), begin()).unwrap()[0].hit, "ΟΔΟΣ");
+        assert_eq!(run("ΟΔΟΣ", docs(), begin()).unwrap()[0].hit, "ΟΔΟΣ");
         let long = snippet(&format!("{} needle {}", "x ".repeat(100), "y ".repeat(100)), 201, 6);
         assert!(long.before.starts_with('…') && long.after.ends_with('…') && long.hit == "needle");
         let _ = std::fs::remove_file(path);

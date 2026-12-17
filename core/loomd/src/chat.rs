@@ -3,6 +3,7 @@
 //! keeps, so a client that attaches mid-turn sees the turn so far and any question still waiting.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::Ordering::Relaxed;
 use std::path::Path;
 
 use loom_proto::{ChatChoice, ChatCommand, ChatContext, ChatImage, ChatInfo, ChatItem, ChatKind, ChatPart, DaemonMsg, Reply, SessionState, Todo, TodoState};
@@ -32,7 +33,7 @@ pub struct Chat {
     pub items: Vec<ChatItem>,
     next: u32,
     /// Each follower's frames go through its own queue, so they arrive in order and none is dropped.
-    conns: HashMap<u64, mpsc::UnboundedSender<Vec<u8>>>,
+    conns: HashMap<u64, Follower>,
     /// Items changed since the last flush.
     changed: BTreeSet<u32>,
     pub flush_pending: bool,
@@ -631,19 +632,22 @@ impl Chat {
 
     pub fn follow(&mut self, session: &str, conn: u64, out: Out) {
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
-        // ponytail: a follower that stops reading lets its queue grow; it's coalesced (one frame per flush), so slowly.
+        let pending = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let drained = pending.clone();
         tokio::task::spawn_local(async move {
             while let Some(f) = rx.recv().await {
+                drained.fetch_sub(f.len().min(drained.load(Relaxed)), Relaxed);
                 if out.send(f).await.is_err() {
                     break;
                 }
             }
         });
-        for f in frames(session, &self.items, true) {
-            let _ = tx.send(f);
+        let follower = Follower { tx, pending };
+        // Only a follower that got the whole snapshot is kept, never one with half a chat.
+        let whole = frames(session, &self.items, true).into_iter().all(|f| follower.send(f)) && follower.send(info_frame(session, &self.info));
+        if whole {
+            self.conns.insert(conn, follower);
         }
-        let _ = tx.send(info_frame(session, &self.info));
-        self.conns.insert(conn, tx);
     }
 
     pub fn unfollow(&mut self, conn: u64) {
@@ -655,14 +659,14 @@ impl Chat {
         self.flush_pending = false;
         if std::mem::take(&mut self.info_changed) {
             let f = info_frame(session, &self.info);
-            self.conns.retain(|_, tx| tx.send(f.clone()).is_ok());
+            self.conns.retain(|_, c| c.send(f.clone()));
         }
         let changed: Vec<ChatItem> = std::mem::take(&mut self.changed).into_iter().filter_map(|id| self.items.iter().rev().find(|it| it.id == id).cloned()).collect();
         if changed.is_empty() {
             return;
         }
         let fs = frames(session, &changed, false);
-        self.conns.retain(|_, tx| fs.iter().all(|f| tx.send(f.clone()).is_ok()));
+        self.conns.retain(|_, c| fs.iter().all(|f| c.send(f.clone())));
     }
 
     pub fn dirty(&self) -> bool {
@@ -1161,4 +1165,26 @@ mod tests {
         assert_eq!(l["message"]["content"][1]["text"], "what's this?");
     }
 
+}
+
+/// One connection following a chat: its frames, queued until the connection takes them.
+struct Follower {
+    tx: mpsc::UnboundedSender<Vec<u8>>,
+    /// Bytes queued and not yet taken.
+    pending: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Follower {
+    /// More than this waiting, and the follower has stopped reading (a phone on a dead link): it's dropped, and gets a
+    /// fresh snapshot if it attaches again, rather than the daemon holding a queue that only grows.
+    const MOST_PENDING: usize = 32 << 20;
+
+    /// Queues a frame; false when the follower is gone or too far behind, so it's dropped.
+    fn send(&self, f: Vec<u8>) -> bool {
+        if self.pending.load(Relaxed) > Self::MOST_PENDING {
+            return false;
+        }
+        self.pending.fetch_add(f.len(), Relaxed);
+        self.tx.send(f).is_ok()
+    }
 }
