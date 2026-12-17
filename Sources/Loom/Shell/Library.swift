@@ -14,14 +14,10 @@ struct SearchView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: Space.s8) {
-                    Picker("Sessions", selection: Binding(get: { workspace.searchArchived }, set: { workspace.searchArchived = $0 })) {
-                        Text("All").tag(Bool?.none)
-                        Text("Active").tag(Bool?.some(false))
-                        Text("Archived").tag(Bool?.some(true))
+                    ChoiceTrack("Sessions", options: [.init(id: "all", name: "All"), .init(id: "active", name: "Active"), .init(id: "archived", name: "Archived")],
+                                chosen: workspace.searchArchived.map { $0 ? "archived" : "active" } ?? "all") { id in
+                        workspace.searchArchived = id == "all" ? nil : id == "archived"
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
                     .fixedSize()
                     Spacer(minLength: 0)
                     if answer != nil, !key.query.isEmpty { Text(results(groups)).loomText(.footnote) }

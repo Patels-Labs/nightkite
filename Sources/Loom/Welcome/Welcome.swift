@@ -425,7 +425,7 @@ private struct BringStep: View {
                             Toggle("Open \((path as NSString).lastPathComponent) in Loom", isOn: Binding(
                                 get: { welcome.picked.contains(path) },
                                 set: { on in if on { welcome.picked.append(path) } else { welcome.picked.removeAll { $0 == path } } }))
-                            .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                            .toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Ink.ink.color)  // as LoomSwitch draws it
                         }
                     }
                 }
@@ -547,10 +547,8 @@ private struct LookStep: View {
             StepHead(title: "Make it yours", line: "Pick a theme, an accent colour and an icon. Change these any time in Settings.")
             SettingsGroup {
                 SettingsRow(label: "Theme") {
-                    Picker("Theme", selection: $theme) {
-                        ForEach(Appearance.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
-                    }
-                    .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
+                    ChoiceTrack("Theme", options: Appearance.allCases.map { .init(id: $0.rawValue, name: $0.rawValue) }, chosen: theme) { theme = $0 }
+                        .fixedSize()
                 }
                 SettingsRow(label: "Accent colour") { AccentPicker() }
                 SettingsRow(label: "App icon") {
