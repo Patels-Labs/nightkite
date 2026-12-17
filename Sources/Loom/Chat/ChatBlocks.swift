@@ -105,56 +105,18 @@ struct AnsweredRow: View {
     }
 }
 
-/// A turn that went wrong, in words, with Try Again (your last message, sent again).
-struct ErrorRow: View {
-    let text: String
-    let retry: (() -> Void)?
-
-    var body: some View {
-        HStack(spacing: Space.s8) {
-            Image(systemName: "exclamationmark.triangle").font(.system(size: 13)).foregroundStyle(Diff.removed)
-            Text(text).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-            if let retry { Button("Try Again", action: retry).quietButton() }
-        }
-        .accessibilityElement(children: .contain)
-    }
-}
-
-/// A code block in a reply: a tile with its language and Copy, highlighted like the editor. Long lines scroll
-/// sideways inside it.
+/// A code fence in a reply: LoomKit's code block, highlighted by the editor's highlighter once it answers.
 struct CodeTile: View {
     let code: String
     let language: String
-    @State private var copied = false
     @State private var spans: [Highlighter.Span] = []
     @State private var token = Token()
     final class Token {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Space.s4) {
-                Text(language.isEmpty ? "code" : language).loomText(.footnote)
-                Spacer(minLength: 0)
-                if copied { Text("Copied").font(LoomFont.footnote.font).foregroundStyle(Ink.ink.color).transition(.opacity) }
-                CopyButton(text: { code }, copied: $copied, help: "Copy code")
-            }
-            .padding(.leading, Space.s12)
-            .padding(.trailing, Space.s4)
-            .frame(height: 34)
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(highlighted)
-                    .font(.system(size: 12, design: .monospaced))
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, Space.s12)
-                    .padding(.bottom, Space.s12)
-            }
-        }
-        .tileSurface()
-        .animation(Motion.quick.animation, value: copied)
-        .onAppear(perform: highlight)
-        .onChange(of: code) { highlight() }
+        CodeBlock(code: code, text: highlighted, language: language)
+            .onAppear(perform: highlight)
+            .onChange(of: code) { highlight() }
     }
 
     private var highlighted: AttributedString {

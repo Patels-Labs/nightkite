@@ -304,22 +304,6 @@ struct ContextPopover: View {
     }
 }
 
-/// The ring that says how full the context is; ink past 80%.
-struct ContextRing: View {
-    let fraction: Double
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(Color.primary.opacity(0.1), lineWidth: 2)
-            Circle().trim(from: 0, to: max(0.02, fraction))
-                .stroke(fraction >= 0.8 ? AnyShapeStyle(Ink.ink.color) : AnyShapeStyle(.secondary), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .frame(width: 13, height: 13)
-        .animation(Motion.smooth.animation, value: fraction)
-    }
-}
-
 /// A chip in the composer's bar: an attachment, with × on hover.
 struct AttachmentChip: View {
     let attachment: Attachment
