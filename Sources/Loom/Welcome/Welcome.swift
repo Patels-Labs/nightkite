@@ -257,26 +257,6 @@ private struct StepHead: View {
     }
 }
 
-/// A page's parts arriving in order as it comes in (`page.switch`, `delay.stagger`): each rises 8 pt and fades in
-/// over 180 ms (ease-out), 20 ms after the one before, at most 6 steps. Under Reduce Motion they just fade.
-private struct Arrive: ViewModifier {
-    let order: Int
-    @State private var here = false
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(here ? 1 : 0)
-            .offset(y: here || Motion.reduced ? 0 : 8)
-            .onAppear {
-                withAnimation(.easeOut(duration: 0.18).delay(Motion.reduced ? 0 : Double(min(order, 6)) * 0.02)) { here = true }
-            }
-    }
-}
-
-private extension View {
-    func arrive(_ order: Int) -> some View { modifier(Arrive(order: order)) }
-}
-
 // MARK: - Hello
 
 /// The icon is where the opening's threads land, and the title writes itself in letter by letter.
@@ -307,65 +287,6 @@ private struct HelloPage: View {
         }
         .onAppear { if intro.revealed { shown = true } }
         .onChange(of: intro.revealed) { shown = intro.revealed }  // a replay writes it in again
-    }
-}
-
-/// Text that writes itself in, each letter rising out of a blur a beat after the one before (as Arc's opening does):
-/// a spring per glyph, so the letters keep their kerning. Under Reduce Motion it fades in whole.
-struct WrittenText: View {
-    let text: String
-    let shown: Bool
-    init(_ text: String, shown: Bool) {
-        self.text = text
-        self.shown = shown
-    }
-
-    /// Each letter starts 20 ms after the last and settles on its own spring.
-    static let stagger = 0.02
-    static let spring = Spring(duration: 0.6, bounce: 0.26)
-
-    var body: some View {
-        if Motion.reduced {
-            Text(text).opacity(shown ? 1 : 0).animation(Motion.quick.animation, value: shown)
-        } else {
-            let total = Double(text.count) * Self.stagger + Self.spring.settlingDuration
-            Text(text)
-                .textRenderer(Writing(elapsed: shown ? total : 0))
-                .animation(.linear(duration: total), value: shown)
-                .accessibilityLabel(text)
-        }
-    }
-
-    private struct Writing: TextRenderer, Animatable {
-        var elapsed: Double
-        var animatableData: Double {
-            get { elapsed }
-            set { elapsed = newValue }
-        }
-
-        func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-            var i = 0
-            for line in layout {
-                for run in line {
-                    for glyph in run {
-                        let t = max(0, elapsed - Double(i) * WrittenText.stagger)
-                        let v = WrittenText.spring.value(target: 1.0, time: t)
-                        let rest = 1 - v
-                        var g = ctx
-                        let box = glyph.typographicBounds.rect
-                        g.opacity = min(1, max(0, v))
-                        g.addFilter(.blur(radius: max(0, 10 * rest)))
-                        g.translateBy(x: 0, y: rest * box.height)
-                        // A slight turn about the letter's foot, settling upright.
-                        g.translateBy(x: box.minX, y: box.maxY)
-                        g.rotate(by: .degrees(20 * rest))
-                        g.translateBy(x: -box.minX, y: -box.maxY)
-                        g.draw(glyph)
-                        i += 1
-                    }
-                }
-            }
-        }
     }
 }
 

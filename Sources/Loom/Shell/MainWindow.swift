@@ -353,35 +353,30 @@ private struct EmptyState: View {
             Button("Open Folder…") { Workspace.shared.openFolder() }.prominentButton()
             let recent = RecentFolders.all.filter { FileManager.default.fileExists(atPath: $0.path) }.prefix(5)
             if !recent.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Recent").loomText(.headline).padding(.horizontal, Space.s12)
-                    VStack(spacing: 0) {
-                        ForEach(Array(recent), id: \.path) { r in
-                            Button {
-                                Task {
-                                    if case let .folderChanged(f) = await Daemon.shared.request(.addFolder(path: r.path)) { Workspace.shared.folder = f.id }
-                                }
-                            } label: {
-                                HStack(spacing: Space.s8) {
-                                    Image(systemName: "folder").foregroundStyle(.secondary)
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        Text(r.name)
-                                        Text((r.path as NSString).abbreviatingWithTildeInPath).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                                    }
-                                    .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                    Text(r.date.loomDay).font(.system(size: 11)).foregroundStyle(.secondary)
-                                }
-                                .padding(.horizontal, Space.s12)
-                                .frame(height: 42)
-                                .contentShape(Rectangle())
+                TileGroup("Recent") {
+                    ForEach(Array(recent), id: \.path) { r in
+                        Button {
+                            Task {
+                                if case let .folderChanged(f) = await Daemon.shared.request(.addFolder(path: r.path)) { Workspace.shared.folder = f.id }
                             }
-                            .buttonStyle(HoverButtonStyle(radius: Radius.md))
-                            .accessibilityLabel("Open \(r.name), \(r.path)")
+                        } label: {
+                            HStack(spacing: Space.s8) {
+                                Image(systemName: "folder").foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(r.name)
+                                    Text((r.path as NSString).abbreviatingWithTildeInPath).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                                }
+                                .lineLimit(1)
+                                Spacer(minLength: 0)
+                                Text(r.date.loomDay).font(.system(size: 11)).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, Space.s12)
+                            .frame(height: 42)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(HoverButtonStyle(radius: Radius.md))
+                        .accessibilityLabel("Open \(r.name), \(r.path)")
                     }
-                    .padding(.vertical, Space.s4)
-                    .background(Surface.tile, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                 }
                 .loomText(.body)
                 .frame(width: 380)

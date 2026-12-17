@@ -30,7 +30,7 @@ struct SearchView: View {
                     note("Nothing in \(key.archived == nil ? "any session" : key.archived == true ? "the archive" : "active sessions") mentions “\(key.query)”.")
                 }
                 ForEach(groups, id: \.folder.id) { g in
-                    TileGroup(title: g.folder.name) {
+                    TileGroup(g.folder.name) {
                         ForEach(g.rows, id: \.session.id) { row in
                             HitRow(session: row.session, hit: row.hit) { open(row.session) }
                         }
@@ -132,7 +132,7 @@ struct ArchiveView: View {
             VStack(alignment: .leading, spacing: 18) {
                 if months.isEmpty { note("No archived sessions.") }
                 ForEach(months, id: \.title) { m in
-                    TileGroup(title: m.title) {
+                    TileGroup(m.title) {
                         ForEach(m.sessions) { s in row(s) }
                     }
                 }
@@ -193,21 +193,6 @@ struct ArchiveView: View {
             if out.last?.title == title { out[out.count - 1].sessions.append(s) } else { out.append((title, [s])) }
         }
         return out
-    }
-}
-
-/// A heading over a tile of rows.
-private struct TileGroup<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).loomText(.headline).padding(.horizontal, Space.s12)
-            VStack(spacing: 0) { content }
-                .padding(.vertical, Space.s4)
-                .background(Surface.tile, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-        }
     }
 }
 

@@ -229,7 +229,7 @@ struct ChatPane: View {
         case let .meta(text):
             Text(text).loomText(.footnote).textSelection(.enabled)
         case let .error(text):
-            ErrorRow(text: text, retry: lastSent.map { t in { send(t, []) } })
+            InlineError(text, retry: lastSent.map { t in { send(t, []) } })
         case let .signIn(agent, command):
             SignInCard(agent: agent, command: command) { signIn(command) }
         }
@@ -325,7 +325,7 @@ struct ChatPane: View {
                     .animation(Motion.glide.animation, value: info.effort)
                 }
                 if let context = info.context {
-                    Button { contextOpen.toggle() } label: { ContextRing(fraction: context.fraction).frame(width: Height.h28, height: Height.h28).contentShape(Circle()) }
+                    Button { contextOpen.toggle() } label: { ProgressRing(context.fraction).frame(width: Height.h28, height: Height.h28).contentShape(Circle()) }
                         .buttonStyle(HoverButtonStyle(radius: Radius.lgMax))
                         .help("\(Int((context.fraction * 100).rounded()))% of context used")
                         .accessibilityLabel("Context, \(Int((context.fraction * 100).rounded()))% used")
@@ -1014,35 +1014,5 @@ private struct AskCard: View {
         .padding(Space.s12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .tileSurface()
-    }
-}
-
-/// Diff colours (the canvas's green and red, light and dark).
-enum Diff {
-    static let added = dynamic(light: (0x1A, 0x7F, 0x37, 1), dark: (0x56, 0xD3, 0x64, 1))
-    static let removed = dynamic(light: (0xCF, 0x22, 0x2E, 1), dark: (0xFF, 0x7B, 0x72, 1))
-    static let addedFill = dynamic(light: (0x1A, 0x7F, 0x37, 0.1), dark: (0x56, 0xD3, 0x64, 0.12))
-    static let removedFill = dynamic(light: (0xCF, 0x22, 0x2E, 0.08), dark: (0xFF, 0x7B, 0x72, 0.12))
-
-    private static func dynamic(light: (Int, Int, Int, Double), dark: (Int, Int, Int, Double)) -> Color {
-        Color(nsColor: NSColor(name: nil) { a in
-            let c = a.bestMatch(from: [.darkAqua, .vibrantDark]) != nil ? dark : light
-            return NSColor(srgbRed: CGFloat(c.0) / 255, green: CGFloat(c.1) / 255, blue: CGFloat(c.2) / 255, alpha: c.3)
-        })
-    }
-}
-
-/// Finds the window a view is in (kept in a box, so reading it doesn't redraw anything).
-struct HostWindow: NSViewRepresentable {
-    final class Box { weak var window: NSWindow? }
-    let box: Box
-    func makeNSView(context: Context) -> NSView { Probe(box: box) }
-    func updateNSView(_ view: NSView, context: Context) {}
-
-    private final class Probe: NSView {
-        let box: Box
-        init(box: Box) { self.box = box; super.init(frame: .zero) }
-        required init?(coder: NSCoder) { fatalError() }
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); box.window = window }
     }
 }
