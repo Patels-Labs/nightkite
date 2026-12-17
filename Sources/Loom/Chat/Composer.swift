@@ -212,15 +212,15 @@ struct ModePopover: View {
     let chosen: String
     let pick: (String) -> Void
 
-    /// Each mode's tile, by what it lets the agent do (Claude's ids, and the usual ACP ones): asking in orange,
-    /// editing freely in green, planning in blue, deciding for itself in purple, skipping permission in red.
-    static func icon(_ m: ChatChoice) -> (symbol: String, tile: Color) {
-        let id = (m.id + " " + m.name).lowercased()
-        if id.contains("bypass") || id.contains("dontask") || id.contains("yolo") || id.contains("skip") { return ("exclamationmark.shield.fill", Color(nsColor: .systemRed)) }
-        if id.contains("plan") { return ("list.bullet.clipboard.fill", Color(nsColor: .systemBlue)) }
-        if id.contains("accept") || m.id.lowercased().contains("edit") { return ("square.and.pencil", Color(nsColor: .systemGreen)) }  // by id: "Ask before edits" says edits too
-        if id.contains("auto") { return ("wand.and.sparkles", Color(nsColor: .systemPurple)) }
-        return ("hand.raised.fill", Color(nsColor: .systemOrange))
+    /// Each mode's symbol, by what it lets the agent do (Claude's ids, and the usual ACP ones): asking, editing freely,
+    /// planning, deciding for itself, skipping permission.
+    static func symbol(_ id: String, _ name: String) -> String {
+        let key = (id + " " + name).lowercased()
+        if key.contains("bypass") || key.contains("dontask") || key.contains("yolo") || key.contains("skip") { return "exclamationmark.shield.fill" }
+        if key.contains("plan") { return "list.bullet.clipboard.fill" }
+        if key.contains("accept") || id.lowercased().contains("edit") { return "square.and.pencil" }  // by id: "Ask before edits" says edits too
+        if key.contains("auto") { return "wand.and.sparkles" }
+        return "hand.raised.fill"
     }
 
     var body: some View {
@@ -228,8 +228,7 @@ struct ModePopover: View {
             Text("Permission mode").loomText(.headline).padding(.horizontal, Space.s12).padding(.top, Space.s4)
             ChoiceCard {
                 ForEach(modes) { m in
-                    let icon = Self.icon(m)
-                    ChoiceRow(symbol: icon.symbol, tile: icon.tile, title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
+                    ChoiceRow(symbol: Self.symbol(m.id, m.name), title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
                 }
             }
             HStack(spacing: Space.s8) {
