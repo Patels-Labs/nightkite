@@ -190,8 +190,8 @@ pub fn allowed(msg: &ClientMsg, answer: bool) -> Result<(), String> {
         // A bare shell from a device would run anything: agents only.
         NewSession { agent: loom_proto::Agent::Shell, .. } => Err("devices can start agents, not shells".into()),
         Hello { .. } | Subscribe | Attach { .. } | Detach { .. } | Peek { .. } | Diff { .. } | WatchFiles { .. } | UnwatchFiles { .. } | ChatAttach { .. } | ChatDetach { .. } => Ok(()),
-        ChatAnswer { .. } | ChatSend { .. } | ChatInterrupt { .. } | NewSession { .. } | ResumeSession { .. } | EndSession { .. } | SetView { .. } if answer => Ok(()),
-        ChatAnswer { .. } | ChatSend { .. } | ChatInterrupt { .. } | NewSession { .. } | ResumeSession { .. } | EndSession { .. } | SetView { .. } => {
+        ChatAnswer { .. } | ChatSend { .. } | ChatSet { .. } | ChatInterrupt { .. } | NewSession { .. } | ResumeSession { .. } | EndSession { .. } | SetView { .. } if answer => Ok(()),
+        ChatAnswer { .. } | ChatSend { .. } | ChatSet { .. } | ChatInterrupt { .. } | NewSession { .. } | ResumeSession { .. } | EndSession { .. } | SetView { .. } => {
             Err("controlling agents from devices is turned off on the Mac (Settings › Relay)".into())
         }
         _ => Err("devices can't do that".into()),

@@ -540,12 +540,12 @@ fn a_chat_session_streams_asks_and_resumes() {
     let mut items = Default::default();
     c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Ask { .. })));
     w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::NeedsYou && session.detail == "Wants to run make test"));
-    assert!(matches!(c.request(40, ClientMsg::ChatSend { session: s.id.clone(), text: "and also".into() }), DaemonMsg::Error { .. }), "a question waits first");
+    assert!(matches!(c.request(40, ClientMsg::ChatSend { session: s.id.clone(), text: "and also".into(), images: vec![] }), DaemonMsg::Error { .. }), "a question waits first");
     assert_eq!(c.request(4, ClientMsg::ChatAnswer { session: s.id.clone(), request: "r1".into(), allow: true }), DaemonMsg::Done);
     c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Meta { .. })));
     w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::Idle));
     let want = vec![
-        ChatKind::User { text: "run the tests".into() },
+        ChatKind::User { text: "run the tests".into(), images: vec![] },
         ChatKind::Text { text: "On it.".into() },
         ChatKind::Tool { tool: "Bash".into(), arg: "make test".into(), result: Some("3 passed".into()), failed: false, diff: vec![], added: 0, removed: 0, note: String::new(), output: vec!["ok".into(), "3 passed".into()], at: 0, took: 0 },
         ChatKind::Ask { request: "r1".into(), tool: "Bash".into(), title: "Allow Claude to run this command?".into(), arg: "make test".into(), allowed: Some(true) },
@@ -582,7 +582,7 @@ fn a_chat_session_streams_asks_and_resumes() {
     std::fs::write(transcripts.join(format!("{}.jsonl", s.id)), "{}\n").unwrap();
     c.request(6, ClientMsg::EndSession { id: s.id.clone() });
     w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::Ended));
-    assert!(matches!(c.request(7, ClientMsg::ChatSend { session: s.id.clone(), text: "fail".into() }), DaemonMsg::SessionChanged { .. }));
+    assert!(matches!(c.request(7, ClientMsg::ChatSend { session: s.id.clone(), text: "fail".into(), images: vec![] }), DaemonMsg::SessionChanged { .. }));
     c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Meta { text } if text == "Claude stopped: boom: no credits")));
     let argv = std::fs::read_to_string(&log).unwrap();
     let runs: Vec<&str> = argv.lines().collect();
@@ -898,7 +898,7 @@ fn an_acp_agent_signs_in_chats_asks_and_resumes() {
 
     // Signed in, the next message goes through: words, a plan, a command it asks to run.
     std::fs::write(&ok, "").unwrap();
-    assert_eq!(c.request(6, ClientMsg::ChatSend { session: s.id.clone(), text: "try again".into() }), DaemonMsg::Done);
+    assert_eq!(c.request(6, ClientMsg::ChatSend { session: s.id.clone(), text: "try again".into(), images: vec![] }), DaemonMsg::Done);
     c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Ask { .. })));
     w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::NeedsYou && session.detail == "Wants to run make test"));
     let request = items.values().find_map(|k| if let ChatKind::Ask { request, .. } = k { Some(request.clone()) } else { None }).unwrap();
@@ -909,8 +909,8 @@ fn an_acp_agent_signs_in_chats_asks_and_resumes() {
         ChatKind::Tool { tool, arg, result, failed, diff, added, removed, note, output, .. } => ChatKind::Tool { tool, arg, result, failed, diff, added, removed, note, output, at: 0, took: 0 },
         k => k,
     }).collect();
-    assert_eq!(kinds[0], ChatKind::User { text: "run the tests".into() });
-    assert!(kinds.contains(&ChatKind::User { text: "try again".into() }));
+    assert_eq!(kinds[0], ChatKind::User { text: "run the tests".into(), images: vec![] });
+    assert!(kinds.contains(&ChatKind::User { text: "try again".into(), images: vec![] }));
     assert!(kinds.contains(&ChatKind::Text { text: "On it.".into() }), "{kinds:?}");
     assert!(kinds.contains(&ChatKind::Plan { todos: vec![loom_proto::Todo { text: "Run the tests".into(), state: loom_proto::TodoState::Completed }] }));
     assert!(kinds.contains(&ChatKind::Tool { tool: "Bash".into(), arg: "make test".into(), result: Some("3 passed".into()), failed: false, diff: vec![], added: 0, removed: 0, note: "Run the tests".into(), output: vec!["ok".into(), "3 passed".into()], at: 0, took: 0 }), "{kinds:?}");

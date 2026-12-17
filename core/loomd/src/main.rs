@@ -712,10 +712,14 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             Ok(DaemonMsg::Done)
         }
-        ClientMsg::ChatSend { session, text } => {
+        ClientMsg::ChatSend { session, text, images } => {
             let text = text.replace('\0', "");
             if text.trim().is_empty() {
                 return Err("nothing to send".into());
+            }
+            const KINDS: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+            if images.len() > 10 || images.iter().any(|i| !KINDS.contains(&i.media_type.as_str()) || i.data.len() > 7_000_000 || i.preview.len() > 60_000) {
+                return Err("Images go as PNG, JPEG, GIF or WebP, up to 10 of 5 MB each.".into());
             }
             let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
             if !s.chat {
@@ -726,6 +730,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                     return Err(format!("{} is switching views. Try again in a moment.", s.title));
                 }
                 // Ended: start it again with this as its next message.
+                daemon.borrow_mut().chats.entry(session.clone()).or_default().next_images = images;
                 return launch(daemon, &session, true, Some(&text), 100, 30, None);
             };
             let name = daemon.borrow().chats.get(&session).map_or("Claude".into(), |c| c.agent_name());
@@ -736,12 +741,28 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 SessionState::Working | SessionState::Starting => return Err(format!("{name} is still working. Stop it, or wait until it’s done.")),
                 _ => {}
             }
-            let lines = daemon.borrow_mut().chats.entry(session.clone()).or_default().send(&text);
+            let lines = daemon.borrow_mut().chats.entry(session.clone()).or_default().send_with(&text, &images);
             for l in lines {
                 let _ = p.send(l);
             }
             flush_soon(daemon, &session);
             set_state(daemon, &session, s.terminal, SessionState::Working, "Thinking".into());
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::ChatSet { session, model, effort, mode } => {
+            let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
+            if !s.chat {
+                return Err(format!("{} isn’t a chat", s.title));
+            }
+            let p = running(daemon, &s);
+            let idle = s.state == SessionState::Idle;
+            let lines = daemon.borrow_mut().chats.entry(session.clone()).or_default().choose(model, effort, mode, p.is_some(), idle);
+            if let Some(p) = p {
+                for l in lines {
+                    let _ = p.send(l);
+                }
+            }
+            flush_soon(daemon, &session);
             Ok(DaemonMsg::Done)
         }
         ClientMsg::ChatAnswer { session, request, allow } => {
@@ -934,7 +955,8 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
         c.acp = acp;
         let mut lines = c.opening();
         if let Some(p) = prompt {
-            lines.extend(c.send(p));
+            let images = std::mem::take(&mut c.next_images);
+            lines.extend(c.send_with(p, &images));
         }
         lines
     };
