@@ -51,7 +51,10 @@ struct SettingsView: View {
         SettingsLayout(selection: Binding(get: { page }, set: { page = $0; sub = nil })) { p in
             VStack(alignment: .leading, spacing: 18) {
                 header(p)
-                content(p)
+                // Stacked, so a page coming in sits where the one leaving was, not under it.
+                ZStack(alignment: .topLeading) {
+                    VStack(alignment: .leading, spacing: 18) { content(p) }
+                }
             }
         }
         .tint(Ink.ink.color)  // native controls in the picked accent
@@ -69,14 +72,14 @@ struct SettingsView: View {
         if let sub, p == page {
             SettingsTitle(sub.rawValue) {
                 Button { withAnimation(Motion.quick.animation) { self.sub = nil } } label: {
-                    HStack(spacing: 2) {
-                        Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
-                        Text(p.rawValue)
-                    }
+                    Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
+                        .frame(width: Height.h28, height: Height.h28)
+                        .background(Color.primary.opacity(0.08), in: Circle())
+                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .buttonStyle(GlyphButtonStyle())
                 .keyboardShortcut(.cancelAction)
+                .help("Back to \(p.rawValue)")
                 .accessibilityLabel("Back to \(p.rawValue)")
                 .padding(.trailing, Space.s4)
             }
@@ -87,14 +90,25 @@ struct SettingsView: View {
 
     @ViewBuilder private func content(_ p: Page) -> some View {
         switch (p, p == page ? sub : nil) {
-        case (.about, .acknowledgements?): AcknowledgementsPage()
-        case (.about, .ours?): OursPage(daemon: daemon)
+        case (.about, .acknowledgements?): AcknowledgementsPage().transition(Self.push)
+        case (.about, .ours?): OursPage(daemon: daemon).transition(Self.push)
         case (.general, _): GeneralPage(daemon: daemon)
         case (.agents, _): AgentsPage()
         case (.relay, _): RelayPage(daemon: daemon)
         case (.shortcuts, _): ShortcutsPage().disabled(page != .shortcuts)  // a hidden page stops listening
-        case (.about, nil): AboutPage(daemon: daemon) { s in withAnimation(Motion.quick.animation) { sub = s } }
+        case (.about, nil): AboutPage(daemon: daemon) { s in withAnimation(.easeOut(duration: 0.18)) { sub = s } }.transition(Self.back)
         }
+    }
+
+    /// `page.switch`, sideways: the page you open comes in from the trailing side, 8 pt, over 180 ms; going back,
+    /// the other way. The old one leaves at once (60 ms).
+    static var push: AnyTransition {
+        .asymmetric(insertion: .opacity.combined(with: .offset(x: Motion.reduced ? 0 : 8)).animation(.easeOut(duration: 0.18).delay(0.06)),
+                    removal: .opacity.animation(.easeOut(duration: 0.06)))
+    }
+    static var back: AnyTransition {
+        .asymmetric(insertion: .opacity.combined(with: .offset(x: Motion.reduced ? 0 : -8)).animation(.easeOut(duration: 0.18).delay(0.06)),
+                    removal: .opacity.animation(.easeOut(duration: 0.06)))
     }
 }
 
@@ -110,6 +124,7 @@ private func mono(_ s: String) -> some View {
 private struct GeneralPage: View {
     let daemon: Daemon
     @AppStorage(Appearance.key) private var theme = Appearance.auto.rawValue
+    @AppStorage(WindowTint.key) private var tint = WindowTint.glass.rawValue
     @AppStorage(AppIcon.key) private var icon = ""
     @AppStorage(Intro.soundKey) private var introSound = true
     @State private var login = SMAppService.mainApp.status
@@ -118,10 +133,12 @@ private struct GeneralPage: View {
     var body: some View {
         SettingsGroup(title: "Appearance") {
             SettingsRow(label: "Theme") {
-                Picker("Theme", selection: $theme) {
-                    ForEach(Appearance.allCases, id: \.rawValue) { Text($0.rawValue).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
+                ChoiceTrack("Theme", options: Appearance.allCases.map { .init(id: $0.rawValue, name: $0.rawValue) }, chosen: theme) { theme = $0 }
+                    .fixedSize()
+            }
+            SettingsRow(label: "Window", detail: "How much of the desktop shows through") {
+                ChoiceTrack("Window", options: WindowTint.allCases.map { .init(id: $0.rawValue, name: $0.rawValue) }, chosen: tint) { tint = $0 }
+                    .fixedSize()
             }
             SettingsRow(label: "Accent colour") { AccentPicker() }
             SettingsRow(label: "App icon", detail: "The Dock shows it while Loom is open") {
@@ -134,14 +151,12 @@ private struct GeneralPage: View {
 
         SettingsGroup(title: "Sessions", foot: "Archived sessions stay searchable. Loom never deletes a session unless you do.") {
             SettingsRow(label: "Archive after", detail: "Days without activity, for sessions that aren’t running") {
-                Picker("Archive after", selection: Binding(get: { daemon.archiveAfter }, set: { days in
-                    Task { await daemon.request(.setArchiveAfter(days: days)) }
-                })) {
-                    ForEach([UInt32(3), 7, 14, 30], id: \.self) { Text("\($0) days").tag($0) }
-                    Divider()
-                    Text("Never").tag(UInt32(0))
+                SettingsPicker(title: "Archive after",
+                               options: [3, 7, 14, 30].map { .init(id: "\($0)", name: "\($0) days", detail: "") }
+                                   + [.init(id: "0", name: "Never", detail: "Sessions stay until you archive them")],
+                               chosen: "\(daemon.archiveAfter)") { id in
+                    Task { await daemon.request(.setArchiveAfter(days: UInt32(id) ?? 7)) }
                 }
-                .labelsHidden().controlSize(.small).fixedSize()
             }
         }
 
@@ -150,11 +165,10 @@ private struct GeneralPage: View {
                 if login == .requiresApproval {
                     Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(QuietCapsuleButtonStyle.small)
                 }
-                Toggle("Open Loom at login", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
-                    .toggleStyle(.switch).labelsHidden()
+                LoomSwitch("Open Loom at login", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
             }
             SettingsRow(label: "Opening sound", detail: "With the light, when Loom opens for the first time") {
-                Toggle("Opening sound", isOn: $introSound).toggleStyle(.switch).labelsHidden()
+                LoomSwitch("Opening sound", isOn: $introSound)
             }
             SettingsRow(label: "Welcome", detail: "The opening and the first steps, as on first launch") {
                 Button("Show Again") { Welcome.shared.replay() }.buttonStyle(QuietCapsuleButtonStyle.small)
@@ -466,10 +480,10 @@ private struct ShortcutsPage: View {
     var body: some View {
         SettingsGroup(foot: "A preset moves the commands another editor has its own keys for (quick open, source control) onto those keys. The rest are Loom’s own.") {
             SettingsRow(label: "Keys like") {
-                Picker("Keys like", selection: Binding(get: { shortcuts.preset ?? .loom }, set: { shortcuts.preset = $0 })) {
-                    ForEach(Keymap.allCases) { Text($0.rawValue).tag($0) }
+                SettingsPicker(title: "Keys like", options: Keymap.allCases.map { .init(id: $0.rawValue, name: $0.rawValue, detail: "") },
+                               chosen: (shortcuts.preset ?? .loom).rawValue) { id in
+                    if let k = Keymap.allCases.first(where: { $0.rawValue == id }) { shortcuts.preset = k }
                 }
-                .labelsHidden().controlSize(.small).fixedSize()
             }
         }
         SettingsGroup(title: "Agents") {
@@ -522,12 +536,8 @@ private struct AboutPage: View {
         .padding(.top, Space.s16)
 
         SettingsGroup(title: "Loom", foot: "Loom is built on ideas from Orca (MIT) and Herdr (Apache-2.0).") {
-            SettingsRow(label: "Acknowledgements", detail: "The open-source work inside Loom") {
-                Button("Open") { open(.acknowledgements) }.buttonStyle(QuietCapsuleButtonStyle.small)
-            }
-            SettingsRow(label: "Made for Loom", detail: "Loom’s own core and libraries: loomd, Shuttle, LoomKit") {
-                Button("Open") { open(.ours) }.buttonStyle(QuietCapsuleButtonStyle.small)
-            }
+            NavRow(label: "Acknowledgements", detail: "The open-source work inside Loom") { open(.acknowledgements) }
+            NavRow(label: "Made for Loom", detail: "Loom’s own core and libraries: loomd, Shuttle, LoomKit") { open(.ours) }
             SettingsRow(label: "Core") { mono(daemon.pid.map { "loomd running · pid \($0)" } ?? "loomd not connected") }
         }
     }
@@ -554,8 +564,23 @@ private struct AcknowledgementsPage: View {
         SettingsGroup(title: "In Loom’s core", foot: "Rust crates loomd is built on directly.") {
             ForEach(Self.crates.filter(\.direct), id: \.name) { link($0.name, $0.license + " · " + $0.version, $0.url) }
         }
-        SettingsGroup(title: "What they use", foot: "Built into loomd along with them.") {
-            ForEach(Self.crates.filter { !$0.direct }, id: \.name) { link($0.name, $0.license, $0.url, compact: true) }
+        let rest = Self.crates.filter { !$0.direct }
+        VStack(alignment: .leading, spacing: 6) {
+            Text("What they use · \(rest.count)").loomText(.headline).padding(.horizontal, Space.s12)
+            Flow(spacing: 6) {
+                ForEach(rest, id: \.name) { c in
+                    Button(c.name) { if let u = URL(string: c.url) { NSWorkspace.shared.open(u) } }
+                        .buttonStyle(QuietCapsuleButtonStyle.small)
+                        .font(.system(size: 12))
+                        .help("\(c.name) \(c.version) · \(c.license)")
+                        .accessibilityLabel("\(c.name), \(c.license)")
+                        .accessibilityHint("Opens its page in your browser")
+                }
+            }
+            .padding(Space.s12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardSurface()
+            Text("Built into loomd along with them. Each opens its page; hover one for its licence.").loomText(.footnote).padding(.horizontal, Space.s12)
         }
         SettingsGroup(title: "Resources") {
             link("SF Symbols", "Apple · symbols throughout the app", "https://developer.apple.com/sf-symbols/")
@@ -571,8 +596,9 @@ private struct AcknowledgementsPage: View {
         }
     }
 
-    private func link(_ name: String, _ detail: String, _ url: String, compact: Bool = false) -> some View {
-        Button { if let u = URL(string: url) { NSWorkspace.shared.open(u) } } label: {
+    private func link(_ name: String, _ detail: String, _ url: String) -> some View {
+        let compact = false
+        return Button { if let u = URL(string: url) { NSWorkspace.shared.open(u) } } label: {
             HStack(spacing: Space.s12) {
                 Text(name)
                 if compact { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
@@ -594,6 +620,7 @@ private struct AcknowledgementsPage: View {
 /// Loom's own pieces: what each does and where it lives. loomd, the one that runs, also says how it's doing.
 private struct OursPage: View {
     let daemon: Daemon
+    @State private var socketCopied = false
 
     var body: some View {
         SettingsGroup(title: "loomd · the core",
@@ -601,8 +628,10 @@ private struct OursPage: View {
             SettingsRow(label: "Status") { mono(daemon.pid.map { "running · pid \($0)" } ?? "not connected") }
             SettingsRow(label: "Protocol") { mono("version \(Wire.protocolVersion)") }
             SettingsRow(label: "Socket", detail: "Only your user can connect") {
-                Button("Reveal") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: Daemon.socket)]) }
-                    .buttonStyle(QuietCapsuleButtonStyle.small)
+                HStack(spacing: Space.s4) {
+                    mono((Daemon.socket as NSString).abbreviatingWithTildeInPath).frame(maxWidth: 220, alignment: .trailing)
+                    CopyButton(text: { Daemon.socket }, copied: $socketCopied, help: "Copy the socket’s path")
+                }
             }
             SettingsRow(label: "Looking after") {
                 let n = daemon.sessions.count
@@ -632,5 +661,108 @@ private struct OursPage: View {
         .padding(.horizontal, Space.s12)
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
+    }
+}
+
+
+/// A settings row that opens a page: the whole row is the button, with a chevron, as in System Settings.
+struct NavRow: View {
+    let label: String
+    let detail: String
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Space.s12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(label)
+                    if !detail.isEmpty { Text(detail).loomText(.footnote) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
+            .padding(.horizontal, Space.s12)
+            .frame(minHeight: detail.isEmpty ? 34 : 42)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(HoverButtonStyle(radius: Radius.sm))
+        .accessibilityLabel(label)
+        .accessibilityHint(detail)
+    }
+}
+
+/// A setting with a few choices: a quiet chip with the value, opening a popover of choices in a card.
+struct SettingsPicker: View {
+    struct Option: Identifiable { let id: String; let name: String; let detail: String }
+    let title: String
+    let options: [Option]
+    let chosen: String
+    let pick: (String) -> Void
+    @State private var open = false
+    @State private var closing: Task<Void, Never>?
+    /// The pick, shown at once while whoever keeps the setting catches up.
+    @State private var picked: String?
+
+    var body: some View {
+        let chosen = picked ?? self.chosen
+        return MenuChip(help: title, accessibility: "\(title), \(name)", open: open, filled: true, small: true, action: { closing?.cancel(); open.toggle() }) {
+            Text(name).contentTransition(.opacity)
+        }
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            ChoicePopover(title) {
+                ForEach(options) { o in
+                    ChoiceRow(title: o.name, detail: o.detail, chosen: o.id == chosen) {
+                        picked = o.id
+                        pick(o.id)
+                        closing?.cancel()
+                        closing = Task { try? await Task.sleep(for: .milliseconds(180)); if !Task.isCancelled { open = false } }
+                    }
+                }
+            }
+        }
+        .animation(Motion.quick.animation, value: chosen)
+        .onChange(of: self.chosen) { picked = nil }
+    }
+
+    private var name: String { let c = picked ?? chosen; return options.first { $0.id == c }?.name ?? c }
+}
+
+/// Views in rows that wrap, left to right, `spacing` apart.
+struct Flow: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(proposal.width ?? .infinity, subviews)
+        let h = rows.map { r in r.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0 }
+        return CGSize(width: proposal.width ?? rows.map { width($0, subviews) }.max() ?? 0, height: h.reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for r in rows(bounds.width, subviews) {
+            var x = bounds.minX
+            let h = r.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0
+            for i in r {
+                let s = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+                x += s.width + spacing
+            }
+            y += h + spacing
+        }
+    }
+
+    private func width(_ row: [Int], _ subviews: Subviews) -> CGFloat {
+        row.map { subviews[$0].sizeThatFits(.unspecified).width }.reduce(0, +) + spacing * CGFloat(max(0, row.count - 1))
+    }
+
+    private func rows(_ max: CGFloat, _ subviews: Subviews) -> [[Int]] {
+        var rows: [[Int]] = [[]], x: CGFloat = 0
+        for i in subviews.indices {
+            let w = subviews[i].sizeThatFits(.unspecified).width
+            if x > 0, x + w > max { rows.append([]); x = 0 }
+            rows[rows.count - 1].append(i)
+            x += w + spacing
+        }
+        return rows
     }
 }
