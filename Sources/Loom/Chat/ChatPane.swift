@@ -106,9 +106,9 @@ struct ChatPane: View {
         // Already loaded (back on its tab), nothing changes to place it: once the composer has its room, go to the end.
         .task(id: session.id) {
             try? await Task.sleep(for: .milliseconds(60))
+            guard !scrolling else { return }
             following = true
             scroll.scrollTo(edge: .bottom)
-            placed = !items.isEmpty
         }
         .onAppear {
             daemon.follow(session.id)
@@ -132,8 +132,8 @@ struct ChatPane: View {
         switch b.kind {
         case let .user(text, sent):
             YourMessage(text: text, sent: sent, canSend: canSend,
-                        edit: { draft = text; composing = true },
-                        again: { draft = text; send() })
+                        edit: { draft = draft.isEmpty ? text : draft + "\n" + text; composing = true },
+                        again: { send(again: text) })
         case let .text(text):
             Text(Self.markdown(text))
                 .loomText(.body)
@@ -169,7 +169,7 @@ struct ChatPane: View {
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .focused($composing)
-                .onSubmit(send)
+                .onSubmit { send() }
             HStack(spacing: Space.s8) {
                 if let failure { Text(failure).loomText(.footnote).foregroundStyle(.red).lineLimit(1) }
                 Spacer(minLength: 0)
@@ -181,7 +181,7 @@ struct ChatPane: View {
                     .help(session.state == .needsYou ? "Stop instead of answering" : "Stop")
                     .accessibilityLabel("Stop")
                 } else {
-                    Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)) }
+                    Button { send() } label: { Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)) }
                         .buttonStyle(SendButtonStyle())
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .help("Send ↩")
@@ -208,10 +208,11 @@ struct ChatPane: View {
         }
     }
 
-    private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Sends what's in the reply box, or `again` (a message sent before) without touching the box.
+    private func send(again: String? = nil) {
+        let text = (again ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, canSend else { return }
-        draft = ""
+        if again == nil { draft = "" }
         failure = nil
         following = true  // you sent it: show it, and what comes back
         since = .now
@@ -219,7 +220,7 @@ struct ChatPane: View {
             if case let .error(message) = await daemon.request(.chatSend(session: session.id, text: text)) {
                 failure = message
                 since = nil
-                draft = draft.isEmpty ? text : text + "\n" + draft  // give it back, ahead of anything typed since
+                if again == nil { draft = draft.isEmpty ? text : text + "\n" + draft }  // give it back, ahead of anything typed since
             }
         }
     }
