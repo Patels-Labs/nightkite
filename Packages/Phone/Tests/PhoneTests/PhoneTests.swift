@@ -105,6 +105,14 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     try await until { remote.grids[t].map { g in (0..<g.rows).contains { g.text(row: $0).contains("phone-ok") } } ?? false }
     remote.unwatch(t)
     #expect(remote.grids[t] == nil, "no screens once nobody looks")
+
+    // Into the background and straight back, as the app does: one link again, and it works.
+    remote.stop()
+    remote.start()
+    try await until { if case .online = remote.link { true } else { false } }
+    try await Task.sleep(for: .milliseconds(300))  // the old connection's close arrives late, and must change nothing
+    #expect(remote.link == .online("on this Mac"))
+    guard case .state = await remote.request(.subscribe) else { Issue.record("no reply after coming back"); return }
     remote.stop()
 }
 

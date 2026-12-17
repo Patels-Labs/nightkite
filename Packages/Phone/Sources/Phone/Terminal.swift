@@ -48,9 +48,15 @@ public struct TerminalPane: View {
         .background(P.terminal)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
+                if let notice = remote.notice {
+                    Text(notice).font(P.foot).foregroundStyle(P.removed).padding(.horizontal, 16).padding(.vertical, 10)
+                        .glassEffect(.regular, in: Capsule())
+                        .transition(.opacity)
+                }
                 if session.state == .needsYou { needsYou }
                 keys
             }
+            .animation(P.quick, value: remote.notice)
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
         }
@@ -149,9 +155,9 @@ public struct TerminalPane: View {
         HStack(spacing: 4) {
             ScrollView(.horizontal) {
                 HStack(spacing: 4) {
-                    key("esc", label: "Escape") { send("\u{1b}") }
-                    key("^C", label: "Control C") { send("\u{03}") }
-                    key("tab", label: "Tab") { send("\t") }
+                    key("esc", label: "Escape") { press("\u{1b}") }
+                    key("^C", label: "Control C") { press("\u{03}") }
+                    key("tab", label: "Tab") { press("\t") }
                     latch("ctrl", label: "Control", on: $ctrl)
                     latch("⌥", label: "Option", on: $alt)
                     arrow("chevron.left", "Left arrow", "D")
@@ -193,17 +199,25 @@ public struct TerminalPane: View {
     }
 
     private func arrow(_ symbol: String, _ label: String, _ code: String) -> some View {
-        Button { send("\u{1b}[" + code) } label: {
+        Button { press("\u{1b}[" + code) } label: {
             Image(systemName: symbol).font(.system(size: 15, weight: .medium)).frame(width: P.target, height: P.target).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
 
-    /// What the keyboard typed, through the latches: Ctrl makes a control character, ⌥ sends Esc first.
+    /// A key from the row: ⌥ still sends Esc first; either latch is used up by it.
+    private func press(_ s: String) {
+        send(alt ? "\u{1b}" + s : s)
+        ctrl = false
+        alt = false
+    }
+
+    /// What the keyboard typed, through the latches: Ctrl makes a control character, ⌥ sends Esc first. A newline
+    /// (pasted or dictated) is Return, as in a terminal.
     private func type(_ s: String) {
         var out = ""
-        for ch in s {
+        for ch in s.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r") {
             if ctrl, let a = ch.asciiValue, ch.isLetter || "@[\\]^_".contains(ch) {
                 out.unicodeScalars.append(Unicode.Scalar(a & 0x1F))
                 ctrl = false

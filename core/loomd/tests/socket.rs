@@ -717,6 +717,7 @@ fn a_device_pairs_watches_and_acts_only_when_allowed() {
     device.send(&ClientMsg::Peek { id: t });
     let DaemonMsg::Peek { lines, .. } = device.wait_msg(|m| matches!(m, DaemonMsg::Peek { .. })) else { unreachable!() };
     assert!(!lines.iter().any(|l| l.contains("dev-typed")), "typing is ignored while answering is off");
+    assert!(matches!(device.wait_event(|m| matches!(m, DaemonMsg::Error { .. })), DaemonMsg::Error { message } if message.contains("turned off")), "and the device is told why");
     c.request(6, ClientMsg::RelaySet { connect: None, answer: Some(true), server: None });
     c.wait_event(|m| matches!(m, DaemonMsg::Relay { answer: true, .. }));
     device.type_text(t, typed);

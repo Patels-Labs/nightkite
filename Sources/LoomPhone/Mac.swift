@@ -18,6 +18,9 @@ final class Paired {
     @ObservationIgnored private var waiting: Task<Void, Never>?
     /// Counts pairings, so one you cancelled can't finish later.
     @ObservationIgnored private var attempt = 0
+    /// A code just cancelled or refused, ignored for a moment: it's likely still in front of the camera.
+    @ObservationIgnored private var ignored: (code: String, until: Date)?
+    @ObservationIgnored private var lastScanned: String?
 
     init() {
         link = Keychain.get("mac").flatMap { String(data: $0, encoding: .utf8) }
@@ -25,12 +28,21 @@ final class Paired {
     }
 
     /// This device's private key, made on first use and kept in the Keychain (this device only).
+    /// A Keychain that can't be read just now (still locked after a restart) doesn't get a new key written over
+    /// the old one: the new one is used for this try only.
     nonisolated static var key: [UInt8] {
-        if let k = Keychain.get("device-key"), k.count == 32 { return [UInt8](k) }
-        var k = [UInt8](repeating: 0, count: 32)
-        loom_new_key(&k)
-        Keychain.set("device-key", Data(k))
-        return k
+        switch Keychain.read("device-key") {
+        case let .found(k) where k.count == 32: return [UInt8](k)
+        case .missing:
+            var k = [UInt8](repeating: 0, count: 32)
+            loom_new_key(&k)
+            Keychain.set("device-key", Data(k))
+            return k
+        default:
+            var k = [UInt8](repeating: 0, count: 32)
+            loom_new_key(&k)
+            return k
+        }
     }
 
     static func name(in link: String) -> String {
@@ -46,15 +58,18 @@ final class Paired {
     /// Pairs with the Mac a scanned or pasted `loom://pair` link names.
     func pair(_ url: String) {
         guard waiting == nil else { return }
+        if let ignored, ignored.code == url, Date() < ignored.until { return }
         guard url.hasPrefix("loom://pair?") else { failure = "That isn’t a Loom pairing code."; return }
         failure = nil
+        lastScanned = url
         pairing = .reaching
         attempt += 1
         let mine = attempt
+        let device = Link.deviceName
         waiting = Task {
             defer { if mine == attempt { waiting = nil } }
             do {
-                let handshake = try await Task.detached { try Link.dial(url, pair: true) }.value
+                let handshake = try await Task.detached { try Link.dial(url, pair: true, name: device) }.value
                 guard mine == attempt else { loom_link_free(handshake.link); return }
                 pairing = .compare(digits: handshake.digits)
                 let fd = try await Task.detached { try Link.verdict(handshake.link) }.value
@@ -67,6 +82,7 @@ final class Paired {
             } catch {
                 guard mine == attempt else { return }
                 pairing = .scan
+                ignored = (url, Date().addingTimeInterval(5))
                 failure = (error as? Link.Failure)?.message ?? error.localizedDescription
             }
         }
@@ -76,6 +92,7 @@ final class Paired {
     /// or you refuse there; a late yes is ignored here.)
     func cancelPairing() {
         attempt += 1
+        if case .compare = pairing, let last = lastScanned { ignored = (last, Date().addingTimeInterval(5)) }
         waiting = nil
         pairing = .scan
     }
@@ -116,11 +133,10 @@ enum Link {
         withUnsafeBytes(of: tuple) { raw in String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self) }
     }
 
-    static func dial(_ url: String, pair: Bool) throws -> Handshake {
+    static func dial(_ url: String, pair: Bool, name: String = "iPhone") throws -> Handshake {
         var out = LoomResult()
         let key = Paired.key
-        let device = deviceName
-        guard let link = loom_dial(url, key, device, pair, &out) else { throw Failure(message: text(out.error)) }
+        guard let link = loom_dial(url, key, name, pair, &out) else { throw Failure(message: text(out.error)) }
         return Handshake(link: link, digits: text(out.digits), via: text(out.via))
     }
 
@@ -139,8 +155,8 @@ enum Link {
         return (try DaemonConnection(fd: fd), h.via)
     }
 
-    /// What the Mac shows while pairing.
-    static var deviceName: String {
+    /// What the Mac shows while pairing. Read on the main thread.
+    @MainActor static var deviceName: String {
         #if canImport(UIKit)
         return UIDevice.current.name
         #else
@@ -157,12 +173,23 @@ enum Keychain {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.heetpatel.loom.phone", kSecAttrAccount as String: account]
     }
 
-    static func get(_ account: String) -> Data? {
+    enum Read { case found(Data), missing, unreadable }
+
+    static func read(_ account: String) -> Read {
         var q = query(account)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
+        switch SecItemCopyMatching(q as CFDictionary, &out) {
+        case errSecSuccess: return (out as? Data).map(Read.found) ?? .unreadable
+        case errSecItemNotFound: return .missing
+        default: return .unreadable
+        }
+    }
+
+    static func get(_ account: String) -> Data? {
+        if case let .found(d) = read(account) { return d }
+        return nil
     }
 
     static func set(_ account: String, _ data: Data) {

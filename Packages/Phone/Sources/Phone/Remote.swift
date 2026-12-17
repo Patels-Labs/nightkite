@@ -22,6 +22,8 @@ public final class Remote {
     public private(set) var sessions: [Session] = []
     public private(set) var chats: [String: [ChatItem]] = [:]
     public private(set) var grids: [UInt32: Shuttle.Grid] = [:]
+    /// Something the Mac said without being asked (typing refused, say), shown for a few seconds.
+    public private(set) var notice: String?
 
     @ObservationIgnored private let dial: Dial?
     @ObservationIgnored private var conn: DaemonConnection?
@@ -31,6 +33,8 @@ public final class Remote {
     @ObservationIgnored private var followed: [String: Int] = [:]
     @ObservationIgnored private var watched: [UInt32: Int] = [:]
     @ObservationIgnored private var running = false
+    /// Counts `start`s: a loop from before a `stop` sees a newer number and ends, so only one ever runs.
+    @ObservationIgnored private var generation = 0
 
     public init(macName: String, dial: Dial?) {
         self.macName = macName
@@ -43,19 +47,25 @@ public final class Remote {
     public func start() {
         guard !running, let dial else { return }
         running = true
+        generation += 1
+        let mine = generation
+        let current = { [unowned self] in running && generation == mine }
         Task {
             var wait = 1.0
-            while running {
+            while current() {
                 link = .connecting
                 do {
                     let (c, via) = try await dial()
-                    guard running else { c.close(); return }
+                    guard current() else { c.close(); return }
+                    let since = Date()
                     await hold(c, via: via)
-                    wait = 1
+                    // Back off again only if it held; one that drops at once shouldn't be redialled every second.
+                    if Date().timeIntervalSince(since) > 10 { wait = 1 }
                 } catch {
+                    guard current() else { return }
                     link = .offline(Self.words(error))
                 }
-                guard running else { return }
+                guard current() else { return }
                 try? await Task.sleep(for: .seconds(wait))
                 wait = min(wait * 2, 15)
             }
@@ -82,7 +92,7 @@ public final class Remote {
                     DispatchQueue.main.async { MainActor.assumeIsolated { self.receive(r) } }
                 }
             }, onClose: {
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.lost() } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.lost(c) } }
             })
             c.send(ClientMsg.subscribe.frame(req: 0))
             for s in followed.keys { c.send(ClientMsg.chatAttach(session: s).frame(req: 0)) }
@@ -90,7 +100,9 @@ public final class Remote {
         }
     }
 
-    private func lost() {
+    /// A connection closed. One that isn't the current one any more (a `stop` came between) changes nothing.
+    private func lost(_ c: DaemonConnection) {
+        guard conn === c else { return }
         conn = nil
         for p in pending.values { p.resume(returning: .error("Lost the connection to \(macName)")) }
         pending = [:]
@@ -147,6 +159,8 @@ public final class Remote {
     static let cols: UInt16 = 100, rows: UInt16 = 32
 
     /// Keystrokes to a terminal.
+    /// ponytail: writes on the main thread to a blocking socket; a stalled link that fills its buffer would stall
+    /// the UI too. Move writes to a queue if that shows.
     public func input(_ bytes: Data, to terminal: UInt32) { conn?.input(bytes, to: terminal) }
 
     // MARK: Following
@@ -188,7 +202,15 @@ public final class Remote {
 
     private func receive(_ r: Reply) {
         apply(r.msg)
-        if let req = r.req, req != 0, let p = pending.removeValue(forKey: req) { p.resume(returning: r.msg) }
+        if let req = r.req, req != 0, let p = pending.removeValue(forKey: req) {
+            p.resume(returning: r.msg)
+        } else if r.req == nil, case let .error(m) = r.msg {
+            notice = m
+            Task {
+                try? await Task.sleep(for: .seconds(4))
+                if notice == m { notice = nil }
+            }
+        }
     }
 
     func apply(_ msg: DaemonMsg) {

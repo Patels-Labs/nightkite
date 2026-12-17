@@ -57,16 +57,20 @@ public struct AgentsView: View {
             .animation(P.quick, value: waiting.map(\.id))
         }
         .background(P.ground)
-        .onChange(of: waiting.map(\.id), initial: true) { _, ids in
-            let now = Set(ids)
-            for s in now.subtracting(following) { remote.follow(s) }
-            for s in following.subtracting(now) { remote.unfollow(s) }
-            following = now
-        }
+        // On returning from a session too: leaving Agents for it unfollowed these.
+        .onAppear { follow(waiting.map(\.id)) }
+        .onChange(of: waiting.map(\.id)) { _, ids in follow(ids) }
         .onDisappear {
             for s in following { remote.unfollow(s) }
             following = []
         }
+    }
+
+    private func follow(_ ids: [String]) {
+        let now = Set(ids)
+        for s in now.subtracting(following) { remote.follow(s) }
+        for s in following.subtracting(now) { remote.unfollow(s) }
+        following = now
     }
 
     private var header: some View {
