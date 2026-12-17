@@ -118,7 +118,7 @@ private struct ChatPreview: View {
             case let .text(t): (t, false)
             case let .ask(_, tool, _, arg): ("Waiting for you to allow: \(arg.isEmpty ? tool : arg)", false)
             case let .tools(run) where working && i == blocks.count - 1:
-                if case let .tool(tool, arg, _, _, _, _, _) = run.last?.kind { ("Running \(arg.isEmpty ? tool : arg)", true) } else { nil }
+                run.last.map { (Block.doing($0), true) }
             default: nil
             }
         }

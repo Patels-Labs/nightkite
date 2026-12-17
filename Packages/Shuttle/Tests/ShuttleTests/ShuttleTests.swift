@@ -167,13 +167,15 @@ private final class Mutex: @unchecked Sendable {
 }
 
 @Test func chatItemsDecodeAsTheDaemonSendsThem() throws {
-    let json = #"{"type":"chat","session":"s1","reset":true,"items":[{"id":1,"kind":"user","text":"hi"},{"id":2,"kind":"tool","tool":"Edit","arg":"a.rs","diff":["-x","+y"],"added":1,"removed":1},{"id":3,"kind":"ask","request":"r1","tool":"Bash","title":"Allow?","arg":"ls","allowed":true},{"id":4,"kind":"sparkle"}]}"#
+    let json = #"{"type":"chat","session":"s1","reset":true,"items":[{"id":1,"kind":"user","text":"hi"},{"id":2,"kind":"tool","tool":"Edit","arg":"a.rs","diff":["-x","+y"],"added":1,"removed":1},{"id":3,"kind":"ask","request":"r1","tool":"Bash","title":"Allow?","arg":"ls","allowed":true},{"id":4,"kind":"sparkle"},{"id":5,"kind":"tool","tool":"Bash","arg":"make","result":"ok","note":"Build it","output":["ok"],"at":1000,"took":2500},{"id":6,"kind":"plan","todos":[{"text":"Find it","state":"inProgress"}]}]}"#
     let m = try #require(DaemonMsg(json: Data(json.utf8)))
     #expect(m == .chat(session: "s1", items: [
         ChatItem(id: 1, kind: .user("hi")),
-        ChatItem(id: 2, kind: .tool(tool: "Edit", arg: "a.rs", result: nil, failed: false, diff: ["-x", "+y"], added: 1, removed: 1)),
+        ChatItem(id: 2, kind: .tool(.init(tool: "Edit", arg: "a.rs", diff: ["-x", "+y"], added: 1, removed: 1))),
         ChatItem(id: 3, kind: .ask(request: "r1", tool: "Bash", title: "Allow?", arg: "ls", allowed: true)),
         ChatItem(id: 4, kind: .meta("")),
+        ChatItem(id: 5, kind: .tool(.init(tool: "Bash", arg: "make", result: "ok", note: "Build it", output: ["ok"], at: 1000, took: 2500))),
+        ChatItem(id: 6, kind: .plan([.init(text: "Find it", state: .inProgress)])),
     ], reset: true))
     let s = try JSONDecoder().decode(Session.self, from: Data(#"{"id":"a","folder":1,"agent":"claude","title":"t","state":"idle","created":1,"active":2}"#.utf8))
     #expect(!s.chat && !s.archived && s.detail.isEmpty)
@@ -199,4 +201,20 @@ private final class Mutex: @unchecked Sendable {
     #expect(DaemonMsg(json: Data(#"{"type":"relayPairing","name":"Phone","digits":"0472"}"#.utf8)) == .relayPairing(name: "Phone", digits: "0472"))
     let body = ClientMsg.relaySet(answer: true).frame.dropFirst(Wire.header)
     #expect(String(decoding: body, as: UTF8.self) == #"{"answer":true,"connect":null,"server":null,"type":"relaySet"}"#)
+}
+
+@Test func aRunOfStepsReadsAsALine() {
+    let t = { (tool: String, arg: String, at: UInt64, took: UInt32) in ChatItem.Tool(tool: tool, arg: arg, result: "", at: at, took: took) }
+    let run = [t("Bash", "cargo test", 1_000, 2_000), t("Read", "src/a.rs", 4_000, 100), t("Bash", "make", 5_000, 1_000), t("Grep", "foo", 70_000, 3_000)]
+    #expect(Block.summary(run) == "Ran 2 commands, read a file, searched")
+    #expect(Block.duration(run) == "1m 12s")
+    #expect(Block.summary([t("Edit", "/x/Main.swift", 0, 0)]) == "Edited Main.swift")
+    #expect(Block.duration([t("Read", "a", 0, 0)]) == nil, "a conversation read back has no times")
+    #expect(Block.duration([ChatItem.Tool(tool: "Bash", arg: "make", at: 1_000)]) == nil, "a run still going has no total yet")
+    #expect(Block.doing(ChatItem.Tool(tool: "Bash", arg: "make", note: "Build the app")) == "Build the app")
+    #expect(Block.doing(ChatItem.Tool(tool: "Read", arg: "/x/a.rs")) == "Reading a.rs")
+    let plan = { (s: ChatItem.Todo.State) in ChatItem(id: 9, kind: .plan([.init(text: "a", state: .completed), .init(text: "b", state: s)])) }
+    #expect(Block.plan([plan(.inProgress)])?.count == 2)
+    #expect(Block.plan([plan(.completed)]) == nil, "a finished plan isn't pinned")
+    #expect(Block.from([plan(.inProgress)]).isEmpty, "and it isn't in the conversation")
 }

@@ -508,11 +508,25 @@ fn a_chat_session_streams_asks_and_resumes() {
     let want = vec![
         ChatKind::User { text: "run the tests".into() },
         ChatKind::Text { text: "On it.".into() },
-        ChatKind::Tool { tool: "Bash".into(), arg: "make test".into(), result: Some("2 lines".into()), failed: false, diff: vec![], added: 0, removed: 0 },
+        ChatKind::Tool { tool: "Bash".into(), arg: "make test".into(), result: Some("3 passed".into()), failed: false, diff: vec![], added: 0, removed: 0, note: String::new(), output: vec!["ok".into(), "3 passed".into()], at: 0, took: 0 },
         ChatKind::Ask { request: "r1".into(), tool: "Bash".into(), title: "Allow Claude to run this command?".into(), arg: "make test".into(), allowed: Some(true) },
         ChatKind::Meta { text: "Worked for 2s".into() },
     ];
-    assert_eq!(items.values().cloned().collect::<Vec<_>>(), want);
+    // When the tool ran is the clock's; that it was stamped is enough.
+    let unclocked = |items: &std::collections::BTreeMap<u32, ChatKind>| -> Vec<ChatKind> {
+        items
+            .values()
+            .cloned()
+            .map(|k| match k {
+                ChatKind::Tool { tool, arg, result, failed, diff, added, removed, note, output, at, .. } => {
+                    assert!(at > 0, "stamped with when it started");
+                    ChatKind::Tool { tool, arg, result, failed, diff, added, removed, note, output, at: 0, took: 0 }
+                }
+                k => k,
+            })
+            .collect()
+    };
+    assert_eq!(unclocked(&items), want);
     assert!(matches!(c.request(5, ClientMsg::ChatAnswer { session: s.id.clone(), request: "r1".into(), allow: true }), DaemonMsg::Error { .. }), "answered once");
 
     // A client that comes later gets the whole conversation.
@@ -520,7 +534,7 @@ fn a_chat_session_streams_asks_and_resumes() {
     late.request(1, ClientMsg::ChatAttach { session: s.id.clone() });
     let mut seen = Default::default();
     late.chat_until(&s.id, &mut seen, |i| i.len() == 5);
-    assert_eq!(seen.values().cloned().collect::<Vec<_>>(), want);
+    assert_eq!(unclocked(&seen), want);
 
     // Ended, a message starts it again on the same conversation (Claude saved it); a failure says why.
     let munged: String = folder.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();

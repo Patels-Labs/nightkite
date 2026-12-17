@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 14
+    public static let protocolVersion: UInt32 = 15
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -138,12 +138,47 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
         case user(String)
         /// The agent's words; grows while it streams.
         case text(String)
-        /// `arg`: what it's called on. `result` once done. `diff`: an edit's lines, each "-" or "+" first.
-        /// `added`/`removed`: the edit's whole size (`diff` may show only part of it).
-        case tool(tool: String, arg: String, result: String?, failed: Bool, diff: [String], added: UInt32 = 0, removed: UInt32 = 0)
+        case tool(Tool)
+        /// The agent's plan as it last wrote it; one per conversation.
+        case plan([Todo])
         /// It asks to use a tool; `allowed` once answered.
         case ask(request: String, tool: String, title: String, arg: String, allowed: Bool?)
         case meta(String)
+    }
+
+    /// A tool call.
+    public struct Tool: Sendable, Equatable {
+        public var tool: String
+        /// What it's called on: a command, a file.
+        public var arg: String
+        /// Its outcome in a line, once done.
+        public var result: String?
+        public var failed: Bool
+        /// An edit's lines, each "-" or "+" first; `added`/`removed` its whole size (`diff` may show only part).
+        public var diff: [String]
+        public var added: UInt32
+        public var removed: UInt32
+        /// What it's for, in the agent's words (a command's description).
+        public var note: String
+        /// A command's last lines of output.
+        public var output: [String]
+        /// When it started, Unix milliseconds on the Mac; 0 when not known.
+        public var at: UInt64
+        /// How long it took, in milliseconds, once done.
+        public var took: UInt32
+
+        public init(tool: String, arg: String, result: String? = nil, failed: Bool = false, diff: [String] = [], added: UInt32 = 0, removed: UInt32 = 0,
+                    note: String = "", output: [String] = [], at: UInt64 = 0, took: UInt32 = 0) {
+            (self.tool, self.arg, self.result, self.failed, self.diff, self.added, self.removed) = (tool, arg, result, failed, diff, added, removed)
+            (self.note, self.output, self.at, self.took) = (note, output, at, took)
+        }
+    }
+
+    public struct Todo: Sendable, Equatable, Decodable {
+        public enum State: String, Sendable, Decodable { case pending, inProgress, completed }
+        public let text: String
+        public let state: State
+        public init(text: String, state: State) { (self.text, self.state) = (text, state) }
     }
 
     public init(id: UInt32, kind: Kind) {
@@ -151,7 +186,7 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
         self.kind = kind
     }
 
-    private enum K: String, CodingKey { case id, kind, text, tool, arg, result, failed, diff, added, removed, request, title, allowed }
+    private enum K: String, CodingKey { case id, kind, text, tool, arg, result, failed, diff, added, removed, note, output, at, took, todos, request, title, allowed }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -161,10 +196,13 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
         case "user": kind = .user(try text())
         case "text": kind = .text(try text())
         case "tool":
-            kind = .tool(tool: try c.decode(String.self, forKey: .tool), arg: try c.decodeIfPresent(String.self, forKey: .arg) ?? "",
-                         result: try c.decodeIfPresent(String.self, forKey: .result), failed: try c.decodeIfPresent(Bool.self, forKey: .failed) ?? false,
-                         diff: try c.decodeIfPresent([String].self, forKey: .diff) ?? [],
-                         added: try c.decodeIfPresent(UInt32.self, forKey: .added) ?? 0, removed: try c.decodeIfPresent(UInt32.self, forKey: .removed) ?? 0)
+            kind = .tool(Tool(tool: try c.decode(String.self, forKey: .tool), arg: try c.decodeIfPresent(String.self, forKey: .arg) ?? "",
+                              result: try c.decodeIfPresent(String.self, forKey: .result), failed: try c.decodeIfPresent(Bool.self, forKey: .failed) ?? false,
+                              diff: try c.decodeIfPresent([String].self, forKey: .diff) ?? [],
+                              added: try c.decodeIfPresent(UInt32.self, forKey: .added) ?? 0, removed: try c.decodeIfPresent(UInt32.self, forKey: .removed) ?? 0,
+                              note: try c.decodeIfPresent(String.self, forKey: .note) ?? "", output: try c.decodeIfPresent([String].self, forKey: .output) ?? [],
+                              at: try c.decodeIfPresent(UInt64.self, forKey: .at) ?? 0, took: try c.decodeIfPresent(UInt32.self, forKey: .took) ?? 0))
+        case "plan": kind = .plan(try c.decodeIfPresent([Todo].self, forKey: .todos) ?? [])
         case "ask":
             kind = .ask(request: try c.decode(String.self, forKey: .request), tool: try c.decode(String.self, forKey: .tool),
                         title: try c.decode(String.self, forKey: .title), arg: try c.decodeIfPresent(String.self, forKey: .arg) ?? "",

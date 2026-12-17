@@ -45,7 +45,13 @@ struct ChatPane: View {
         // Starts at the end, and stays there as the conversation grows, unless you've scrolled up to read.
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: Space.s8) {
+                if let plan = Block.plan(items) { PlanCard(todos: plan).transition(.move(edge: .bottom).combined(with: .opacity)) }
+                composer
+            }
+            .animation(Motion.smooth.animation, value: Block.plan(items))
+        }
         .onAppear {
             daemon.follow(session.id)
             composing = true
@@ -75,7 +81,7 @@ struct ChatPane: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel("Claude: \(text)")
         case let .tools(tools):
-            ToolsFold(tools: tools, open: openTools.contains(b.id), running: last && session.state == .working) {
+            ToolsFold(tools: tools, folder: folder?.path, open: openTools.contains(b.id), running: last && session.state == .working) {
                 withAnimation(Motion.smooth.animation) {
                     if openTools.remove(b.id) == nil { openTools.insert(b.id) }
                 }
@@ -155,19 +161,22 @@ struct ChatPane: View {
     }
 }
 
-/// A run of tool calls under one line that opens it. The one running now shows under it with a spinner.
+/// A run of tool calls under a line that says what they did and how long it took, and opens them. While the last
+/// one runs, it shows under the line in words, with how long it's been going.
 private struct ToolsFold: View {
-    let tools: [ChatItem]
+    let tools: [ChatItem.Tool]
+    let folder: String?
     let open: Bool
     let running: Bool
     let toggle: () -> Void
+    @State private var shown: Set<Int> = []
 
     var body: some View {
-        let current = running ? tools.last.flatMap(Row.init) : nil
+        let title = [Block.summary(tools), Block.duration(tools)].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: Space.s4) {
             Button(action: toggle) {
                 HStack(spacing: Space.s4) {
-                    Text(tools.count == 1 ? "1 step" : "\(tools.count) steps")
+                    Text(title).lineLimit(1)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
                         .rotationEffect(.degrees(open ? 90 : 0))
@@ -177,49 +186,141 @@ private struct ToolsFold: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(tools.count == 1 ? "1 step" : "\(tools.count) steps")
+            .accessibilityLabel(title)
             .accessibilityValue(open ? "expanded" : "collapsed")
             if open {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(tools.compactMap(Row.init)) { $0 }
+                    ForEach(Array(tools.enumerated()), id: \.offset) { i, t in
+                        Row(tool: t, folder: folder, shown: shown.contains(i)) {
+                            withAnimation(Motion.smooth.animation) { if shown.remove(i) == nil { shown.insert(i) } }
+                        }
+                    }
                 }
                 .padding(.leading, Space.s12)
                 .transition(.opacity)
-            } else if let current, current.result == nil {
-                HStack(spacing: Space.s8) {
-                    ProgressView().controlSize(.small).frame(width: 16, height: 16).accessibilityLabel("Running")
-                    Text(current.arg.isEmpty ? current.tool : current.arg).font(.system(size: 12, design: .monospaced)).lineLimit(1)
-                    Spacer(minLength: 0)
-                    Text("Running").font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                .frame(height: Height.h24)
+            } else if running, let current = tools.last, current.result == nil {
+                Live(tool: current)
             }
         }
         .clipped()
     }
 
-    struct Row: View, Identifiable {
-        let id: UInt32
-        let tool: String
-        let arg: String
-        let result: String?
-        let failed: Bool
+    /// The step running now: what it's doing, and for how long.
+    struct Live: View {
+        let tool: ChatItem.Tool
+        var body: some View {
+            HStack(spacing: Space.s8) {
+                ProgressView().controlSize(.small).frame(width: 16, height: 16).accessibilityHidden(true)
+                Text(Block.doing(tool)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if tool.at > 0 {
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        Text(Block.took(ctx.date.timeIntervalSince1970 - Double(tool.at) / 1000)).monospacedDigit()
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .frame(height: Height.h24)
+            .accessibilityElement(children: .combine)
+        }
+    }
 
-        init?(_ item: ChatItem) {
-            guard case let .tool(tool, arg, result, failed, _, _, _) = item.kind else { return nil }
-            (id, self.tool, self.arg, self.result, self.failed) = (item.id, Block.toolName(tool), arg, result, failed)
+    /// A step as a sentence: what it did and what for, then how it went. A command opens to what it ran and the
+    /// end of its output.
+    struct Row: View {
+        let tool: ChatItem.Tool
+        let folder: String?
+        let shown: Bool
+        let toggle: () -> Void
+
+        private var opens: Bool { tool.tool == "Bash" && !tool.arg.isEmpty }
+        /// A path inside the folder, from the folder.
+        private var inFolder: String {
+            guard let folder, tool.arg.hasPrefix(folder + "/") else { return tool.arg }
+            return String(tool.arg.dropFirst(folder.count + 1))
         }
 
         var body: some View {
-            HStack(spacing: Space.s8) {
-                Text(tool).fontWeight(.semibold).frame(width: 44, alignment: .leading).lineLimit(1)
-                Text(arg).font(.system(size: 12, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
-                Text(result ?? "").foregroundStyle(failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: Space.s8) {
+                    Text(Block.toolName(tool.tool)).fontWeight(.semibold).frame(width: 44, alignment: .leading).lineLimit(1)
+                    Group {
+                        if tool.tool == "Bash", !tool.note.isEmpty { Text(tool.note) } else { Text(inFolder).font(.system(size: 12, design: .monospaced)) }
+                    }
+                    .lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Text(tool.result ?? "").foregroundStyle(tool.failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).lineLimit(1)
+                    if opens {
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(shown ? 90 : 0))
+                    }
+                }
+                .font(.system(size: 12))
+                .frame(height: Height.h24)
+                .contentShape(Rectangle())
+                .onTapGesture { if opens { toggle() } }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(opens ? .isButton : [])
+                .accessibilityValue(opens ? (shown ? "expanded" : "collapsed") : "")
+                if shown {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("$ \(tool.arg)").foregroundStyle(.secondary)
+                        ForEach(Array(tool.output.enumerated()), id: \.offset) { _, line in
+                            Text(line).foregroundStyle(Self.bad(line) ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+                        }
+                    }
+                    .font(.system(size: 12, design: .monospaced))
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .padding(.horizontal, Space.s12)
+                    .padding(.vertical, Space.s8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Surface.tile, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                    .padding(EdgeInsets(top: Space.s4, leading: 52, bottom: Space.s8, trailing: 0))
+                    .transition(.opacity)
+                }
             }
-            .font(.system(size: 12))
-            .frame(height: Height.h24)
         }
+
+        static func bad(_ line: String) -> Bool { line.contains("FAIL") || line.contains("error") || line.contains("panicked") }
+    }
+}
+
+/// The agent's plan, pinned above the composer while it has steps left: done, the one it's on now, what's next.
+private struct PlanCard: View {
+    let todos: [ChatItem.Todo]
+
+    var body: some View {
+        let done = todos.count { $0.state == .completed }
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Plan · \(done) of \(todos.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                .frame(height: Height.h24)
+            ForEach(Array(todos.enumerated()), id: \.offset) { _, t in
+                HStack(spacing: Space.s8) {
+                    Group {
+                        switch t.state {
+                        case .completed: Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
+                        case .inProgress: ProgressView().controlSize(.small)
+                        case .pending: Image(systemName: "circle").foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 16, height: 16)
+                    Text(t.text).foregroundStyle(t.state == .completed ? .secondary : .primary).lineLimit(1)
+                }
+                .frame(height: Height.h24)
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(t.state == .completed ? "done" : t.state == .inProgress ? "in progress" : "to do")
+            }
+        }
+        .loomText(.body)
+        .padding(.horizontal, Space.s16)
+        .padding(.vertical, Space.s8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassSurface(radius: Radius.lgMax)
+        .frame(maxWidth: 680)
+        .padding(.horizontal, Space.s24)
     }
 }
 
