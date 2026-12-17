@@ -9,7 +9,10 @@ public struct NewAgentSheet: View {
     let cancel: () -> Void
     @State private var prompt = ""
     @State private var folder: UInt32?
-    @State private var agent: Agent = .claude
+    /// "claude", "codex" or "acp:<id>".
+    @State private var pick = "claude"
+    private var agent: Agent { pick == "codex" ? .codex : pick.hasPrefix("acp:") ? .acp : .claude }
+    private var acp: AcpAgent? { remote.agents.first { "acp:\($0.id)" == pick } }
     @State private var chat = true
     @State private var starting = false
     @State private var failure: String?
@@ -23,7 +26,7 @@ public struct NewAgentSheet: View {
 
     private var chosen: Folder? { remote.folders.first { $0.id == folder } ?? remote.folders.first }
     /// Chat is Claude's (it speaks JSON); Codex runs in its terminal.
-    private var chatAllowed: Bool { agent == .claude }
+    private var chatAllowed: Bool { agent == .claude || agent == .acp }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -67,23 +70,35 @@ public struct NewAgentSheet: View {
                     .menuIndicator(.hidden)
                 }
                 row("Agent") {
-                    Picker("Agent", selection: $agent) {
-                        Text("Claude Code").tag(Agent.claude)
-                        Text("Codex").tag(Agent.codex)
+                    // Claude Code, Codex, and the ACP agents installed on the Mac.
+                    Menu {
+                        Picker("Agent", selection: $pick) {
+                            Text("Claude Code").tag("claude")
+                            Text("Codex").tag("codex")
+                            ForEach(remote.agents.filter { $0.found != nil }) { a in Text(a.name).tag("acp:\(a.id)") }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(acp?.name ?? agent.name)
+                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 12, weight: .semibold))
+                        }
+                        .font(P.body).foregroundStyle(P.secondary).frame(minHeight: P.target)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
                 }
-                row("Open as") {
-                    Picker("Open as", selection: Binding(get: { chat && chatAllowed }, set: { chat = $0 })) {
-                        Text("Chat").tag(true)
-                        Text("Terminal").tag(false)
+                if agent != .acp {
+                    row("Open as") {
+                        Picker("Open as", selection: Binding(get: { chat && chatAllowed }, set: { chat = $0 })) {
+                            Text("Chat").tag(true)
+                            Text("Terminal").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                        .disabled(!chatAllowed)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .disabled(!chatAllowed)
                 }
             }
             .padding(.vertical, 4)
@@ -117,7 +132,7 @@ public struct NewAgentSheet: View {
         starting = true
         failure = nil
         Task {
-            switch await remote.start(in: f.id, agent: agent, prompt: prompt, chat: chat && chatAllowed) {
+            switch await remote.start(in: f.id, agent: agent, prompt: prompt, chat: agent == .acp || (chat && chatAllowed), acp: acp?.id) {
             case let .success(s): started(s)
             case let .failure(r): failure = r.message
             }

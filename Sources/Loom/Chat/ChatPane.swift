@@ -24,6 +24,8 @@ struct ChatPane: View {
     @FocusState private var composing: Bool
 
     private var items: [ChatItem] { daemon.chats[session.id] ?? [] }
+    /// Who you're talking to: Claude, or an ACP agent by its name.
+    private var who: String { session.agent == .acp ? session.agentName : "Claude" }
     /// Sending is for between turns; the daemon refuses it otherwise.
     private var canSend: Bool { session.state == .idle || session.state == .ended }
     private var draft: String {
@@ -38,7 +40,7 @@ struct ChatPane: View {
             VStack(alignment: .leading, spacing: Space.s16) {  // not lazy: its height animates, so growth eases in (chats keep at most 400 items)
                 // Only once it has loaded: an existing chat would flash this while its items arrive.
                 if blocks.isEmpty && daemon.chats[session.id] != nil {
-                    Text("Claude is ready in \(folder?.name ?? "this folder"). What should it do?")
+                    Text("\(who) is ready in \(folder?.name ?? "this folder"). What should it do?")
                         .loomText(.footnote)
                         .frame(maxWidth: .infinity)
                 }
@@ -139,7 +141,7 @@ struct ChatPane: View {
                 .contentTransition(.identity)  // streamed words appear as they come; only the room for them eases
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityLabel("Claude: \(text)")
+                .accessibilityLabel("\(who): \(text)")
         case let .tools(tools):
             ToolsFold(tools: tools, folder: folder?.path, open: openTools.contains(b.id), running: last && session.state == .working) {
                 withAnimation(Motion.smooth.animation) {
@@ -155,18 +157,15 @@ struct ChatPane: View {
             }
         case let .meta(text):
             Text(text).loomText(.footnote).textSelection(.enabled)
-        // ponytail: words only; the sign-in card (a button that opens a terminal) comes with the agent screens.
         case let .signIn(agent, command):
-            Text(command.isEmpty ? "\(agent) needs you to sign in. Sign in from its own app, then send your message again."
-                 : "\(agent) needs you to sign in. Run \(command) in a terminal, then send your message again.")
-                .loomText(.footnote).textSelection(.enabled)
+            SignInCard(agent: agent, command: command) { signIn(command) }
         }
     }
 
     private var composer: some View {
         let text = Binding(get: { draft }, set: { draft = $0 })
         return VStack(alignment: .leading, spacing: Space.s8) {
-            TextField(session.state == .ended ? "Message Claude to pick up where it left off" : "Reply to Claude", text: text, axis: .vertical)
+            TextField(session.state == .ended ? "Message \(who) to pick up where it left off" : "Reply to \(who)", text: text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .focused($composing)
@@ -197,6 +196,16 @@ struct ChatPane: View {
         .frame(maxWidth: 680)
         .padding(.horizontal, Space.s24)
         .padding(.bottom, Space.s16)
+    }
+
+    /// Signing in happens in a terminal: a shell in this folder, with the agent's sign-in command typed for you.
+    private func signIn(_ command: String) {
+        Task {
+            guard case let .sessionChanged(shell) = await daemon.request(.newSession(folder: session.folder, agent: .shell, title: "Sign in", cols: 100, rows: 30)),
+                  let t = shell.terminal else { failure = "Couldn’t open a terminal"; return }
+            Workspace.shared.open(shell.id)
+            daemon.input(Data((command + "\r").utf8), to: t)
+        }
     }
 
     private func send() {
@@ -459,6 +468,35 @@ private struct EditCard: View {
     private var shown: String {
         guard let folder, file.hasPrefix(folder + "/") else { return file }
         return String(file.dropFirst(folder.count + 1))
+    }
+}
+
+/// The agent needs you to sign in. Its own sign-in runs in a terminal; then you send your message again.
+private struct SignInCard: View {
+    let agent: String
+    let command: String
+    let open: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s8) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Sign in to \(agent)").fontWeight(.semibold)
+                Text(command.isEmpty ? "Sign in from \(agent)’s own app, then send your message again."
+                     : "It signs in with your account, in a terminal. When it’s done, send your message again.").loomText(.footnote)
+            }
+            if !command.isEmpty {
+                Text(command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                HStack(spacing: Space.s8) {
+                    Spacer(minLength: 0)
+                    Button("Sign In in a Terminal", action: open).buttonStyle(ProminentButtonStyle())
+                }
+            }
+        }
+        .loomText(.body)
+        .padding(EdgeInsets(top: Space.s12, leading: Space.s16, bottom: Space.s12, trailing: Space.s12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tileSurface()
+        .accessibilityElement(children: .contain)
     }
 }
 

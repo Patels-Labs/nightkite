@@ -26,8 +26,21 @@ struct NewAgentButton: View {
 private struct NewAgentForm: View {
     let daemon: Daemon
     let workspace: Workspace
-    @AppStorage("newAgent.agent") private var agent: Agent = .claude
+    /// Which agent: "claude", "codex", "shell", or "acp:<id>" for an ACP agent.
+    @AppStorage("newAgent.pick") private var pick = "claude"
     @AppStorage("newAgent.chat") private var chat = true
+
+    private var agent: Agent {
+        switch pick {
+        case "codex": .codex
+        case "shell": .shell
+        case _ where pick.hasPrefix("acp:"): .acp
+        default: .claude
+        }
+    }
+
+    private var acp: AcpAgent? { daemon.agents.first { "acp:\($0.id)" == pick } }
+    private var agentName: String { acp?.name ?? agent.name }
     @State private var prompt = ""
     @State private var folder: UInt32?
     @State private var starting = false
@@ -37,7 +50,7 @@ private struct NewAgentForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s12) {
             if agent != .shell {
-                TextField("What should \(agent.name) do?", text: $prompt, axis: .vertical)
+                TextField("What should \(agentName) do?", text: $prompt, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(4, reservesSpace: true)
                     .focused($promptFocused)
@@ -46,14 +59,7 @@ private struct NewAgentForm: View {
                     .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             }
             VStack(spacing: 0) {
-                row("Agent") {
-                    Picker("Agent", selection: $agent) {
-                        ForEach([Agent.claude, .codex, .shell], id: \.self) { Text($0.name).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .controlSize(.small)
-                    .fixedSize()
-                }
+                row("Agent") { agentMenu }
                 if agent == .claude {
                     row("Open as") {
                         Picker("Open as", selection: $chat) {
@@ -75,7 +81,7 @@ private struct NewAgentForm: View {
             }
             .labelsHidden()
             if let path = daemon.folders.first(where: { $0.id == folder })?.path {
-                Text(failure ?? "Runs in \((path as NSString).abbreviatingWithTildeInPath)." + (agent == .claude ? (chat ? " As a chat; it stays a chat." : " In a terminal; it stays a terminal.") : ""))
+                Text(failure ?? "Runs in \((path as NSString).abbreviatingWithTildeInPath)." + how)
                     .loomText(.footnote)
                     .foregroundStyle(failure == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
             }
@@ -109,6 +115,48 @@ private struct NewAgentForm: View {
         }
     }
 
+    /// Every agent: Claude Code and Codex, the ACP agents (one not installed says so), a terminal, adding one.
+    private var agentMenu: some View {
+        Menu {
+            item("claude", "Claude Code", note: "Chat or terminal")
+            item("codex", "Codex", note: "Terminal")
+            ForEach(daemon.agents) { a in
+                item("acp:\(a.id)", a.name, note: a.found == nil ? "Not installed" : "Chat, over ACP", off: a.found == nil)
+            }
+            Divider()
+            item("shell", "Terminal", note: "Your shell")
+            Divider()
+            Button("Add an Agent…") {
+                workspace.newAgentShown = false
+                SettingsView.show("Agents")
+            }
+        } label: {
+            Text(agentName)
+        }
+        .menuStyle(.button)
+        .controlSize(.small)
+        .fixedSize()
+        .accessibilityLabel("Agent, \(agentName)")
+        // An agent that's gone (removed, or not installed any more) falls back to Claude Code.
+        .onAppear { if agent == .acp, acp?.found == nil { pick = "claude" } }
+    }
+
+    private func item(_ key: String, _ name: String, note: String, off: Bool = false) -> some View {
+        Button { pick = key } label: {
+            if pick == key { Label("\(name) · \(note)", systemImage: "checkmark") } else { Text("\(name) · \(note)") }
+        }
+        .disabled(off)
+    }
+
+    /// How it runs, after where.
+    private var how: String {
+        switch agent {
+        case .claude: chat ? " As a chat; it stays a chat." : " In a terminal; it stays a terminal."
+        case .acp: " As a chat, over ACP."
+        default: ""
+        }
+    }
+
     private func row<C: View>(_ label: String, @ViewBuilder _ control: () -> C) -> some View {
         HStack(spacing: Space.s8) {
             Text(label)
@@ -124,7 +172,7 @@ private struct NewAgentForm: View {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             let reply = await daemon.request(.newSession(folder: folder, agent: agent, prompt: text.isEmpty || agent == .shell ? nil : text,
-                                                         chat: agent == .claude && chat, cols: 100, rows: 30))
+                                                         chat: (agent == .claude && chat) || agent == .acp, acp: acp?.id, cols: 100, rows: 30))
             starting = false
             switch reply {
             case let .sessionChanged(s):

@@ -23,7 +23,7 @@ public struct SessionView: View {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
                         Text(s.title).font(P.headline).lineLimit(1)
-                        Text(failure ?? s.line).font(P.foot).foregroundStyle(failure == nil ? P.secondary : P.removed).lineLimit(1)
+                        Text(failure ?? remote.line(s)).font(P.foot).foregroundStyle(failure == nil ? P.secondary : P.removed).lineLimit(1)
                     }
                 }
                 // Chat is Claude's; Codex and shells are terminals only.
