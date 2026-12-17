@@ -26,6 +26,7 @@ targets:
   Loom:
     type: application
     platform: macOS
+    scheme: {}   # build.sh builds this scheme; don't rely on Xcode autocreating it
     sources:
       - path: Sources/Loom
         type: syncedFolder           # new files show up in Xcode without regenerating
@@ -93,6 +94,7 @@ targets:
   LoomPhone:
     type: application
     platform: iOS
+    scheme: {}
     sources:
       - path: Sources/LoomPhone
         type: syncedFolder
