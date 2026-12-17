@@ -177,7 +177,7 @@ struct ModelPopover: View {
             if !info.efforts.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Effort").loomText(.headline).padding(.horizontal, Space.s12)
-                    ChoiceTrack("Effort", options: info.efforts.map { .init(id: $0.id, name: $0.name) }, chosen: info.effort) { choose(nil, $0) }
+                    ChoiceTrack("Effort", options: info.efforts.map { .init(id: $0.id, name: $0.name) }, chosen: info.effort, fill: true) { choose(nil, $0) }
                     Text("Higher effort thinks longer and uses more of your plan’s limits.")
                         .loomText(.footnote).fixedSize(horizontal: false, vertical: true).padding(.horizontal, Space.s12)
                 }
@@ -202,7 +202,7 @@ struct ModelPopover: View {
             }
         }
         .padding(Space.s8)  // concentric: the popover's corner, less 8, is the cards' 12
-        .frame(width: 344)
+        .frame(width: 392)  // room for six efforts in the native segmented control
     }
 }
 
