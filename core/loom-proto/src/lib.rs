@@ -174,7 +174,7 @@ pub enum ClientMsg {
     /// conversation; it must be idle. Replies `SessionChanged`.
     SetView { session: String, chat: bool },
 
-    /// Relay's two switches and its relay server (None: unchanged). Turning `connect` off closes the listener and
+    /// Relay's two switches (`answer`: "Let devices control agents") and its relay server (None: unchanged). Turning `connect` off closes the listener and
     /// every device. `server`: `token@host:port` of a loom-relay to wait on, or "" for none. Sends `Relay` to the
     /// app's subscribers. This and the other `Relay…` messages are refused from devices.
     RelaySet {

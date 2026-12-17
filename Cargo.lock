@@ -805,6 +805,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-remote"
+version = "0.1.0"
+dependencies = [
+ "loom-proto",
+ "loom-relay",
+ "quinn",
+ "rustls",
+ "snow",
+ "tokio",
+]
+
+[[package]]
 name = "loomd"
 version = "0.1.0"
 dependencies = [
@@ -813,6 +825,7 @@ dependencies = [
  "libc",
  "loom-proto",
  "loom-relay",
+ "loom-remote",
  "notify",
  "quinn",
  "rcgen",

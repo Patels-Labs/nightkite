@@ -8,7 +8,6 @@ mod highlight;
 mod hooks;
 mod limits;
 mod relay;
-mod relay_wire;
 mod search;
 mod selftest;
 mod store;
