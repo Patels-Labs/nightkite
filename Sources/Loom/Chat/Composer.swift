@@ -212,12 +212,24 @@ struct ModePopover: View {
     let chosen: String
     let pick: (String) -> Void
 
+    /// Each mode's tile, by what it lets the agent do (Claude's ids, and the usual ACP ones): asking in orange,
+    /// editing freely in green, planning in blue, deciding for itself in purple, skipping permission in red.
+    static func icon(_ m: ChatChoice) -> (symbol: String, tile: Color) {
+        let id = (m.id + " " + m.name).lowercased()
+        if id.contains("bypass") || id.contains("dontask") || id.contains("yolo") || id.contains("skip") { return ("exclamationmark.shield.fill", Color(nsColor: .systemRed)) }
+        if id.contains("plan") { return ("list.bullet.clipboard.fill", Color(nsColor: .systemBlue)) }
+        if id.contains("accept") || m.id.lowercased().contains("edit") { return ("square.and.pencil", Color(nsColor: .systemGreen)) }  // by id: "Ask before edits" says edits too
+        if id.contains("auto") { return ("wand.and.sparkles", Color(nsColor: .systemPurple)) }
+        return ("hand.raised.fill", Color(nsColor: .systemOrange))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Permission mode").loomText(.headline).padding(.horizontal, Space.s12).padding(.top, Space.s4)
             ChoiceCard {
                 ForEach(modes) { m in
-                    ChoiceRow(title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
+                    let icon = Self.icon(m)
+                    ChoiceRow(symbol: icon.symbol, tile: icon.tile, title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
                 }
             }
             HStack(spacing: Space.s8) {
@@ -228,7 +240,7 @@ struct ModePopover: View {
             .padding(.top, 6)
         }
         .padding(Space.s8)  // concentric: the popover's corner, less 8, is the cards' 12
-        .frame(width: 344)
+        .frame(width: 376)  // room for the tiles and a one-line description
     }
 }
 
