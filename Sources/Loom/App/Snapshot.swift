@@ -10,6 +10,8 @@ enum Snapshot {
     static var settings: String? { argument("--snapshot-settings") }
     /// `--snapshot-palette <query>`: with the command palette open on that query.
     static var palette: String? { argument("--snapshot-palette") }
+    /// `--snapshot-relay`: the sidebar's Relay popover, open (and captured instead of the window).
+    static var relay: Bool { CommandLine.arguments.contains("--snapshot-relay") }
     /// `--snapshot-welcome hello|bring|keys|agents|look|start`: with the welcome open on that step.
     static var welcome: String? { argument("--snapshot-welcome") }
 
@@ -59,7 +61,8 @@ enum Snapshot {
 
     /// The window to capture: the main one, or Settings.
     @MainActor private static var target: NSWindow? {
-        NSApp.windows.first { $0.isVisible && (settings == nil ? $0.canBecomeMain : $0.identifier?.rawValue.contains("settings") == true) }
+        if relay { return NSApp.windows.first { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
+        return NSApp.windows.first { $0.isVisible && (settings == nil ? $0.canBecomeMain : $0.identifier?.rawValue.contains("settings") == true) }
     }
 
     private static func argument(_ name: String) -> String? {

@@ -83,6 +83,7 @@ struct Sidebar: View {
             .padding(.top, Space.s12)
             UsageMeters(limits: daemon.limits)
                 .padding(.top, Space.s8)
+            RelayRow(daemon: daemon)
         }
         .padding(.horizontal, Space.s8)
         .padding(.bottom, Space.s8)
