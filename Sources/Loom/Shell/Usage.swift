@@ -26,11 +26,8 @@ struct UsageMeters: View {
                     .padding(.horizontal, Space.s12)
                     .padding(.top, Space.s8)
                     .padding(.bottom, Space.s12)
-                    .background(shown ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: Radius.smMax, style: .continuous))
-                    .contentShape(Rectangle())
-                    .hoverFill(radius: Radius.smMax)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RowButtonStyle(selected: shown))
                 .popover(isPresented: $shown, arrowEdge: .trailing) { UsagePopover(rows: rows) }
                 .help("Claude’s usage")
                 .accessibilityLabel("Claude usage, \(first.label), \(Int(first.used.rounded())) percent, \(first.reset)")

@@ -161,16 +161,16 @@ struct WelcomeView: View {
     private var footer: some View {
         HStack(spacing: Space.s12) {
             Button("Back") { welcome.back() }
-                .buttonStyle(QuietCapsuleButtonStyle())
+                .quietButton()
                 .opacity(welcome.step == .hello ? 0 : 1)
                 .disabled(welcome.step == .hello)
             Dashes(count: Welcome.Step.allCases.count, current: Welcome.Step.allCases.firstIndex(of: welcome.step) ?? 0)
             Spacer()
             if welcome.step != .start {
-                Button("Skip") { welcome.finish() }.buttonStyle(QuietCapsuleButtonStyle())
+                Button("Skip") { welcome.finish() }.quietButton()
             }
             Button(welcome.step == .start ? "Start Using Loom" : welcome.step == .hello ? "Get Started" : "Continue") { welcome.next() }
-                .buttonStyle(ProminentButtonStyle())
+                .prominentButton()
                 .keyboardShortcut(.defaultAction)
         }
         .padding(Space.s20)
@@ -422,10 +422,9 @@ private struct BringStep: View {
                         if open {
                             Text("Open").foregroundStyle(.secondary)
                         } else {
-                            Toggle("Open \((path as NSString).lastPathComponent) in Loom", isOn: Binding(
+                            LoomSwitch("Open \((path as NSString).lastPathComponent) in Loom", isOn: Binding(
                                 get: { welcome.picked.contains(path) },
                                 set: { on in if on { welcome.picked.append(path) } else { welcome.picked.removeAll { $0 == path } } }))
-                            .toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Ink.ink.color)  // as LoomSwitch draws it
                         }
                     }
                 }
@@ -574,7 +573,7 @@ private struct StartStep: View {
             StepHead(title: "Pick a folder", line: "Agents work in folders. Open one to start; add more from the sidebar whenever you like.")
             ZStack(alignment: .topLeading) {
                 if shown.isEmpty {
-                    Button("Open Folder…") { Workspace.shared.openFolder() }.buttonStyle(ProminentButtonStyle())
+                    Button("Open Folder…") { Workspace.shared.openFolder() }.prominentButton()
                         .transition(.asymmetric(
                             insertion: .scale(scale: Scale.appear, anchor: .leading).combined(with: .opacity)
                                 .animation(Motion.bouncy.animation.delay(0.12)),  // once the list has gone
@@ -585,13 +584,13 @@ private struct StartStep: View {
                             ForEach(shown) { f in
                                 SettingsRow(label: f.name, detail: Daemon.tilde(f.path)) {
                                     Button("Remove") { Workspace.shared.removeFolder(f) }
-                                        .buttonStyle(QuietCapsuleButtonStyle.small)
+                                        .quietButton(small: true)
                                         .accessibilityLabel("Remove \(f.name) from Loom")
                                 }
                                 .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: -8)), removal: .opacity))
                             }
                         }
-                        Button("Open Another Folder…") { Workspace.shared.openFolder() }.buttonStyle(QuietCapsuleButtonStyle())
+                        Button("Open Another Folder…") { Workspace.shared.openFolder() }.quietButton()
                     }
                     .transition(.opacity.animation(Motion.quick.animation))
                 }

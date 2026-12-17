@@ -21,10 +21,7 @@ struct Sidebar: View {
                         .onSubmit { workspace.open(Workspace.search) }
                 }
                 .loomText(.body)
-                .padding(.leading, Space.s8)
-                .padding(.trailing, Space.s12)
-                .frame(height: Height.h28)
-                .background(Color.primary.opacity(0.1), in: Capsule())
+                .quietField()
                 Button { workspace.openFolder() } label: { Image(systemName: "folder.badge.plus") }
                     .buttonStyle(GlyphButtonStyle())
                     .help("Open Folder… \(Shortcuts.shared.keys(.openFolder).caps.joined())")
@@ -43,7 +40,7 @@ struct Sidebar: View {
                             // Moved or renamed since it was opened: point Loom at it again, sessions and all.
                             if !FileManager.default.fileExists(atPath: folder.path) {
                                 Button("Locate…") { Recovery.locate(folder) }
-                                    .buttonStyle(QuietCapsuleButtonStyle.small)
+                                    .quietButton(small: true)
                                     .font(.system(size: 11))
                                     .help("\(folder.path) isn’t there any more")
                                     .accessibilityLabel("Locate \(folder.name)")

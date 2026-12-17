@@ -40,17 +40,13 @@ struct RelayPage: View {
         SettingsGroup(title: "Relay Server", foot: serverProblem ?? reach(relay)) {
             SettingsRow(label: "Address", detail: "For devices away from this Mac’s network") {
                 TextField("Relay server address", text: $server, prompt: Text(verbatim: "token@relay.example.com:7348"))
-                    .textFieldStyle(.plain)
                     .labelsHidden()
                     .focused($typing)
+                    .quietField()
                     .onSubmit(saveServer)
                     .onChange(of: typing) { if !typing { saveServer() } }
                     .onChange(of: server) { serverProblem = nil }
-                    .padding(.horizontal, Space.s8)
-                    .padding(.vertical, Space.s4)
                     .frame(width: 260)
-                    .background(.primary.opacity(0.08), in: Capsule())
-                    .focusEffectDisabled()
             }
         }
 
@@ -68,7 +64,7 @@ struct RelayPage: View {
             ForEach(devices, id: \.key) { device in
                 SettingsRow(label: device.name, detail: device.online ? "Connected now" : "Paired \(Self.date(device.added))") {
                     Button("Remove") { send(.relayForget(key: device.key)) }
-                        .buttonStyle(QuietCapsuleButtonStyle.small)
+                        .quietButton(small: true)
                         .accessibilityLabel("Remove \(device.name)")
                 }
             }

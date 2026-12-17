@@ -44,7 +44,7 @@ struct FileView: View {
                     Text("Can’t open \((path as NSString).lastPathComponent) here").loomText(.title)
                     Text(problem).loomText(.body).foregroundStyle(.secondary)
                     if FileManager.default.fileExists(atPath: doc.url.path) {
-                        Button("Open in Default App") { NSWorkspace.shared.open(doc.url) }.buttonStyle(ProminentButtonStyle())
+                        Button("Open in Default App") { NSWorkspace.shared.open(doc.url) }.prominentButton()
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,9 +114,9 @@ struct FileView: View {
                     .loomText(.footnote).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button("Keep Mine") { doc.keepMine() }.buttonStyle(QuietCapsuleButtonStyle())
-            Button(who == nil ? "Take Theirs" : "Take Agent’s") { doc.takeTheirs() }.buttonStyle(QuietCapsuleButtonStyle())
-            Button("Compare") { comparing = true }.buttonStyle(ProminentButtonStyle())
+            Button("Keep Mine") { doc.keepMine() }.quietButton()
+            Button(who == nil ? "Take Theirs" : "Take Agent’s") { doc.takeTheirs() }.quietButton()
+            Button("Compare") { comparing = true }.prominentButton()
         }
         .loomText(.body)
         .padding(EdgeInsets(top: Space.s8, leading: Space.s16, bottom: Space.s8, trailing: Space.s8))
@@ -211,9 +211,9 @@ private struct CompareSheet: View {
             .background(Surface.tile)
             HStack(spacing: Space.s8) {
                 Spacer()
-                Button("Keep Mine") { doc.keepMine(); dismiss() }.buttonStyle(QuietCapsuleButtonStyle())
-                Button("Take Theirs") { doc.takeTheirs(); dismiss() }.buttonStyle(QuietCapsuleButtonStyle())
-                Button("Done") { dismiss() }.buttonStyle(ProminentButtonStyle()).keyboardShortcut(.defaultAction)
+                Button("Keep Mine") { doc.keepMine(); dismiss() }.quietButton()
+                Button("Take Theirs") { doc.takeTheirs(); dismiss() }.quietButton()
+                Button("Done") { dismiss() }.prominentButton().keyboardShortcut(.defaultAction)
             }
             .padding(Space.s16)
         }

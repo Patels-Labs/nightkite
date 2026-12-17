@@ -22,11 +22,8 @@ struct RelayRow: View {
             .loomText(.body)
             .padding(.horizontal, Space.s12)
             .frame(height: 34)
-            .background(shown ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: Radius.smMax, style: .continuous))
-            .contentShape(Rectangle())
-            .hoverFill(radius: Radius.smMax)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowButtonStyle(selected: shown))
         .popover(isPresented: $shown, arrowEdge: .trailing) { RelayPopover(daemon: daemon) }
         // A device asking to pair brings the popover up, so its digits can be compared wherever you are.
         .onChange(of: daemon.pairing) { if daemon.pairing != nil { shown = true } }
@@ -81,7 +78,7 @@ private struct RelayPopover: View {
                                 }
                                 Spacer(minLength: 0)
                                 Button("Remove") { send(.relayForget(key: device.key)) }
-                                    .buttonStyle(QuietCapsuleButtonStyle.small)
+                                    .quietButton(small: true)
                                     .accessibilityLabel("Remove \(device.name)")
                             }
                             .padding(.horizontal, Space.s12)

@@ -26,8 +26,8 @@ struct RelayPairing: View {
                     Text("Accept only if it shows the same 4 digits.").loomText(.footnote)
                     HStack(spacing: Space.s8) {
                         Spacer()
-                        Button("Refuse") { confirm(pairing, false) }.buttonStyle(QuietCapsuleButtonStyle())
-                        Button("Accept") { confirm(pairing, true) }.buttonStyle(ProminentButtonStyle()).keyboardShortcut(.defaultAction)
+                        Button("Refuse") { confirm(pairing, false) }.quietButton()
+                        Button("Accept") { confirm(pairing, true) }.prominentButton().keyboardShortcut(.defaultAction)
                     }
                 }
                 .padding(Space.s12)
@@ -51,7 +51,7 @@ struct RelayPairing: View {
                 }
             } else {
                 SettingsRow(label: "New device", detail: "Shows a code to scan with Loom on your iPhone") {
-                    Button("Show Code") { showCode() }.buttonStyle(QuietCapsuleButtonStyle.small)
+                    Button("Show Code") { showCode() }.quietButton(small: true)
                 }
                 .transition(Self.swap)
             }

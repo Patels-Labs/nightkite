@@ -23,7 +23,7 @@ struct Overview: View {
                     workspace.newAgentFolder = folder.id
                     workspace.newAgentShown = true
                 }
-                .buttonStyle(ProminentButtonStyle())
+                .prominentButton()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -175,14 +175,14 @@ private struct AskBar: View {
             Spacer(minLength: 0)
             if case let .ask(request, _, _, _) = ask?.kind {
                 Group {
-                    Button("Deny") { answer(request, false) }.buttonStyle(QuietCapsuleButtonStyle())
+                    Button("Deny") { answer(request, false) }.quietButton()
                         .accessibilityLabel("Deny \(session.title)")
-                    Button("Allow") { answer(request, true) }.buttonStyle(ProminentButtonStyle())
+                    Button("Allow") { answer(request, true) }.prominentButton()
                         .accessibilityLabel("Allow \(session.title)")
                 }
                 .disabled(answering == request)
             } else {
-                Button("Open", action: open).buttonStyle(ProminentButtonStyle())
+                Button("Open", action: open).prominentButton()
                     .accessibilityLabel("Open \(session.title)")
             }
         }

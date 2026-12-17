@@ -166,10 +166,10 @@ struct ArchiveView: View {
                     if case .sessionChanged = await daemon.request(.updateSession(id: s.id, archived: false)) { workspace.open(s.id) }
                 }
             }
-            .buttonStyle(QuietCapsuleButtonStyle.small)
+            .quietButton(small: true)
             .accessibilityLabel("Restore \(s.title)")
             Button("Delete…") { deleting = s }
-                .buttonStyle(QuietCapsuleButtonStyle.small)
+                .quietButton(small: true)
                 .accessibilityLabel("Delete \(s.title)")
         }
         .loomText(.body)

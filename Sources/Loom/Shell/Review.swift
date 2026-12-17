@@ -106,10 +106,10 @@ private struct GroupTile: View {
                 HStack(spacing: Space.s8) {
                     if !notes.isEmpty {
                         Button(notes.count == 1 ? "Send 1 Note" : "Send \(notes.count) Notes") { send(s, notesText(notes), clearing: notes) }
-                            .buttonStyle(QuietCapsuleButtonStyle.small)
+                            .quietButton(small: true)
                     }
                     Button("Ask to Commit") { send(s, commitText, clearing: []) }
-                        .buttonStyle(QuietCapsuleButtonStyle.small)
+                        .quietButton(small: true)
                     if let failure { Text(failure).loomText(.footnote).foregroundStyle(.red).lineLimit(1) }
                 }
                 .disabled(!canAsk(s))
@@ -138,10 +138,8 @@ private struct GroupTile: View {
             .padding(.horizontal, Space.s8)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(chosen == f.path ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: Radius.md - 2, style: .continuous))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowButtonStyle(selected: chosen == f.path, radius: Radius.md - 2))
         .loomText(.body)
         .accessibilityLabel("\(f.path), \(FileTree.statusName(f.status ?? ""))\(others.isEmpty ? "" : ", also edited by \(others.joined(separator: ", "))")")
         .accessibilityAddTraits(chosen == f.path ? .isSelected : [])
@@ -199,7 +197,7 @@ struct DiffPane: View {
                 Spacer(minLength: 0)
                 if entry.status != "D" {
                     Button("Edit") { workspace.openFile(folder.id, entry.path) }
-                        .buttonStyle(QuietCapsuleButtonStyle.small)
+                        .quietButton(small: true)
                 }
             }
             .padding(.leading, Space.s12)
@@ -264,8 +262,7 @@ struct DiffPane: View {
             HStack(alignment: .firstTextBaseline, spacing: Space.s8) {
                 Image(systemName: "text.bubble").foregroundStyle(.secondary)
                 Text(n.text).font(.system(size: 13)).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading)
-                Button { workspace.notes.removeAll { $0 == n } } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Remove note")
+                IconButton("xmark", help: "Remove note", small: true) { workspace.notes.removeAll { $0 == n } }
             }
             .padding(Space.s8)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
@@ -276,13 +273,13 @@ struct DiffPane: View {
     private func editor(_ line: Line) -> some View {
         HStack(alignment: .bottom, spacing: Space.s8) {
             TextField("A note for the agent", text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .lineLimit(1...6)
+                .quietField(multiline: true)
                 .onSubmit { save(line) }
                 .onKeyPress(.escape) { noting = nil; return .handled }
-            Button("Cancel") { noting = nil }.buttonStyle(QuietCapsuleButtonStyle.small)
-            Button("Save") { save(line) }.buttonStyle(ProminentButtonStyle()).controlSize(.small)
+            Button("Cancel") { noting = nil }.quietButton(small: true)
+            Button("Save") { save(line) }.prominentButton(small: true)
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(Space.s8)

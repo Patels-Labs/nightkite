@@ -98,7 +98,7 @@ struct MainWindow: View {
             VStack(spacing: Space.s12) {
                 Text("No session open").loomText(.title)
                 Text("Pick one on the left, or start a new agent.").loomText(.body).foregroundStyle(.secondary)
-                Button("New Agent") { workspace.newAgentShown = true }.buttonStyle(ProminentButtonStyle())
+                Button("New Agent") { workspace.newAgentShown = true }.prominentButton()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !daemon.loaded {
@@ -187,7 +187,7 @@ private struct Breadcrumb: View {
                 let changed = daemon.files[f.id]?.tree.entries.count { !$0.dir && $0.status != nil } ?? 0
                 if changed > 0 {
                     Button(changed == 1 ? "Review 1 Change" : "Review \(changed) Changes") { workspace.open(Workspace.review) }
-                        .buttonStyle(QuietCapsuleButtonStyle.small)
+                        .quietButton(small: true)
                 }
             } else if workspace.selected == Workspace.review, let f = daemon.folders.first(where: { $0.id == workspace.folder }) ?? daemon.folders.first {
                 let changed = daemon.files[f.id]?.tree.entries.count { !$0.dir && $0.status != nil } ?? 0
@@ -269,7 +269,7 @@ private struct RestartNote: View {
                 SettingsView.show("About/Made for Loom")
                 daemon.restarted = nil
             }
-            .buttonStyle(QuietCapsuleButtonStyle.small)
+            .quietButton(small: true)
         }
         .font(.system(size: 12))
         .transition(.opacity)
@@ -311,10 +311,10 @@ private struct EndedBar: View {
                     Button("Choose \(session.agent.name)…") {
                         Task { if await Recovery.choose(session.agent) { resume() } }
                     }
-                    .buttonStyle(QuietCapsuleButtonStyle())
+                    .quietButton()
                 }
                 Button(missing ? "Try Again" : session.agent == .shell ? "Start Again" : "Resume", action: resume)
-                    .buttonStyle(ProminentButtonStyle())
+                    .prominentButton()
                     .keyboardShortcut(.defaultAction)
             }
             .task(id: missing) { if missing { path = await Recovery.loginPath() } }
@@ -350,7 +350,7 @@ private struct EmptyState: View {
                 .loomText(.body).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(width: 380)
-            Button("Open Folder…") { Workspace.shared.openFolder() }.buttonStyle(ProminentButtonStyle())
+            Button("Open Folder…") { Workspace.shared.openFolder() }.prominentButton()
             let recent = RecentFolders.all.filter { FileManager.default.fileExists(atPath: $0.path) }.prefix(5)
             if !recent.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
