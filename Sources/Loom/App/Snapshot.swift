@@ -136,8 +136,11 @@ enum Snapshot {
         var body: some View {
             VStack(alignment: .leading, spacing: Space.s24) {
                 ChoiceTrack("Lab", options: [.init(id: "all", name: "All"), .init(id: "active", name: "Active"), .init(id: "archived", name: "Archived")],
-                            chosen: choice) { choice = $0 }
-                HStack(spacing: Space.s24) { LoomSwitch("A", isOn: $a); LoomSwitch("B", isOn: $b) }
+                            chosen: choice) { id in Task { try? await Task.sleep(for: .milliseconds(60)); choice = id } }  // lands a beat later, as a saved setting or the agent's answer does
+                HStack(spacing: Space.s24) {
+                    LoomSwitch("A", isOn: Binding(get: { a }, set: { on in Task { try? await Task.sleep(for: .milliseconds(60)); a = on } }))
+                    LoomSwitch("B", isOn: $b)
+                }
             }
             .padding(Space.s24)
             .frame(width: 360, height: 160, alignment: .topLeading)
