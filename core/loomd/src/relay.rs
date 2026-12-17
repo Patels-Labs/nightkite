@@ -187,6 +187,8 @@ impl Relay {
 pub fn allowed(msg: &ClientMsg, answer: bool) -> Result<(), String> {
     use ClientMsg::*;
     match msg {
+        // A bare shell from a device would run anything: agents only.
+        NewSession { agent: loom_proto::Agent::Shell, .. } => Err("devices can start agents, not shells".into()),
         Hello { .. } | Subscribe | Attach { .. } | Detach { .. } | Peek { .. } | Diff { .. } | WatchFiles { .. } | UnwatchFiles { .. } | ChatAttach { .. } | ChatDetach { .. } => Ok(()),
         ChatAnswer { .. } | ChatSend { .. } | ChatInterrupt { .. } | NewSession { .. } | ResumeSession { .. } | EndSession { .. } | SetView { .. } if answer => Ok(()),
         ChatAnswer { .. } | ChatSend { .. } | ChatInterrupt { .. } | NewSession { .. } | ResumeSession { .. } | EndSession { .. } | SetView { .. } => {
@@ -679,6 +681,8 @@ mod tests {
         assert!(allowed(&ClientMsg::ChatAnswer { session: "s".into(), request: "r".into(), allow: true }, true).is_ok());
         let start = ClientMsg::NewSession { folder: 1, agent: loom_proto::Agent::Claude, title: None, prompt: Some("hi".into()), chat: true, cols: 100, rows: 30 };
         assert!(allowed(&start, false).is_err() && allowed(&start, true).is_ok(), "starting agents needs the second switch");
+        let shell = ClientMsg::NewSession { folder: 1, agent: loom_proto::Agent::Shell, title: None, prompt: None, chat: false, cols: 80, rows: 24 };
+        assert!(allowed(&shell, true).is_err(), "never a bare shell");
         for never in [
             ClientMsg::Open { program: Some("/bin/sh".into()), args: vec![], cwd: None, cols: 80, rows: 24 },
             ClientMsg::SetAgentPath { agent: loom_proto::Agent::Claude, path: Some("/tmp/x".into()) },

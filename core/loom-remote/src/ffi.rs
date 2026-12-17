@@ -53,10 +53,17 @@ pub unsafe extern "C" fn loom_new_key(private_key: *mut u8) {
 /// went in `out`; or null, with the reason in `out->error`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn loom_dial(url: *const c_char, private_key: *const u8, name: *const c_char, pair: bool, out: *mut LoomResult) -> *mut LoomLink {
+    if out.is_null() {
+        return std::ptr::null_mut();
+    }
     let out = unsafe { &mut *out };
     put(&mut out.digits, "");
     put(&mut out.via, "");
     put(&mut out.error, "");
+    if private_key.is_null() {
+        put(&mut out.error, "no key");
+        return std::ptr::null_mut();
+    }
     let (Some(url), Some(name)) = (unsafe { text(url) }, unsafe { text(name) }) else {
         put(&mut out.error, "a link or name that isn't text");
         return std::ptr::null_mut();
@@ -77,10 +84,7 @@ pub unsafe extern "C" fn loom_dial(url: *const c_char, private_key: *const u8, n
     match runtime().block_on(link::dial(&mac, me, secret.as_ref(), name)) {
         Ok(h) => {
             put(&mut out.digits, &h.digits);
-            put(&mut out.via, &match h.via {
-                Via::Direct(a) => format!("direct to {}", a.ip()),
-                Via::Relay => "through your relay".into(),
-            });
+            put(&mut out.via, &via(h.via));
             Box::into_raw(Box::new(LoomLink(h)))
         }
         Err(e) => {
@@ -90,10 +94,25 @@ pub unsafe extern "C" fn loom_dial(url: *const c_char, private_key: *const u8, n
     }
 }
 
+/// How the Mac was reached, in words for a person.
+fn via(v: Via) -> String {
+    match v {
+        Via::Direct(a) => match a.ip() {
+            std::net::IpAddr::V4(ip) if ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]) => "direct over Tailscale".into(),
+            ip if ip.is_loopback() => "direct, on this Mac".into(),
+            _ => "direct on your network".into(),
+        },
+        Via::Relay => "through your relay".into(),
+    }
+}
+
 /// Waits for the Mac's verdict and frees `link`. Let in: a socket's file descriptor, carrying the frame protocol
 /// (close it to leave). Refused or failed: -1, with the reason in `out->error`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn loom_verdict(link: *mut LoomLink, out: *mut LoomResult) -> c_int {
+    if link.is_null() || out.is_null() {
+        return -1;
+    }
     let out = unsafe { &mut *out };
     put(&mut out.error, "");
     let LoomLink(h) = *unsafe { Box::from_raw(link) };

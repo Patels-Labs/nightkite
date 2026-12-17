@@ -636,7 +636,7 @@ fn pair_via_c(url: &str, me: &snow::Keypair, name: &str, confirm: impl FnOnce(&s
     if link.is_null() {
         return Err(text(&out.error));
     }
-    assert!(text(&out.via).starts_with("direct to 127.0.0.1"), "{}", text(&out.via));
+    assert_eq!(text(&out.via), "direct, on this Mac");
     confirm(&text(&out.digits));
     let fd = unsafe { loom_verdict(link, &mut out) };
     if fd < 0 {
@@ -653,7 +653,11 @@ fn offer(c: &mut Client, req: u32) -> (String, Mac, [u8; 32]) {
 
 #[test]
 fn a_device_pairs_watches_and_acts_only_when_allowed() {
-    let d = Daemon::start_with(&[("LOOM_RELAY_ADDR", std::path::Path::new("127.0.0.1:0"))]);
+    // A stand-in Claude, for the agent the device starts.
+    let fake = std::env::temp_dir().join(format!("loom-device-claude-{}", std::process::id()));
+    std::fs::write(&fake, "#!/bin/sh\nsleep 30\n").unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let d = Daemon::start_with(&[("LOOM_RELAY_ADDR", std::path::Path::new("127.0.0.1:0")), ("LOOM_CLAUDE", &fake)]);
     let mut c = d.client();
     c.request(1, ClientMsg::Subscribe);
     assert!(matches!(c.wait_event(|m| matches!(m, DaemonMsg::Relay { .. })), DaemonMsg::Relay { connect: false, port: None, .. }));
@@ -706,7 +710,7 @@ fn a_device_pairs_watches_and_acts_only_when_allowed() {
     assert!(matches!(device.request(5, ClientMsg::RelayForget { key: wire::hex(&me.public) }), DaemonMsg::Error { .. }));
     let dir = d.socket.parent().unwrap().to_string_lossy().into_owned();
     let DaemonMsg::FolderChanged { folder } = c.request(9, ClientMsg::AddFolder { path: dir }) else { panic!("no folder") };
-    let start = || ClientMsg::NewSession { folder: folder.id, agent: Agent::Shell, title: Some("From the phone".into()), prompt: None, chat: false, cols: 80, rows: 24 };
+    let start = || ClientMsg::NewSession { folder: folder.id, agent: Agent::Claude, title: Some("From the phone".into()), prompt: None, chat: false, cols: 80, rows: 24 };
     assert!(matches!(device.request(6, start()), DaemonMsg::Error { .. }), "starting agents is off too"); 
     std::thread::sleep(Duration::from_millis(300));
     device.send(&ClientMsg::Peek { id: t });
@@ -717,6 +721,11 @@ fn a_device_pairs_watches_and_acts_only_when_allowed() {
     device.type_text(t, typed);
     device.wait_text(t, "dev-typed", 10);
     assert!(matches!(device.request(7, start()), DaemonMsg::SessionChanged { session } if session.title == "From the phone"), "and now it may start one");
+    let shell = ClientMsg::NewSession { folder: folder.id, agent: Agent::Shell, title: None, prompt: None, chat: false, cols: 80, rows: 24 };
+    assert!(matches!(device.request(8, shell), DaemonMsg::Error { .. }), "but never a bare shell");
+    let (_, mac_shell) = folder_and_shell(&mut c, d.socket.parent().unwrap());
+    c.request(10, ClientMsg::EndSession { id: mac_shell.id.clone() });
+    assert!(matches!(device.request(9, ClientMsg::ResumeSession { id: mac_shell.id, cols: 80, rows: 24 }), DaemonMsg::Error { .. }), "nor bring one back");
 
     // Forgetting a device disconnects it at once, and it can't come back.
     c.request(7, ClientMsg::RelayForget { key: wire::hex(&me.public) });

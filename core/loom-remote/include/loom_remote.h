@@ -16,10 +16,13 @@ typedef struct {
 void loom_new_key(uint8_t private_key[32]);
 
 // Reaches the Mac in a loom://pair link and runs the handshake: pairing (with the link's one-time code) or
-// connecting as a paired device. Null on failure, with out->error.
+// connecting as a paired device. Null on failure, with out->error. `out` must not be null.
+// The returned link is freed by exactly one of loom_verdict or loom_link_free, never both.
 LoomLink *loom_dial(const char *url, const uint8_t private_key[32], const char *name, bool pair, LoomResult *out);
 
-// Waits for the Mac's verdict and frees the link. Let in: a socket carrying the frame protocol. Else -1.
+// Waits for the Mac's verdict (at most 150 s) and frees the link. Let in: a socket carrying the frame protocol,
+// yours to close. Else -1. While it waits, don't free the link from another thread: to give up, close the app's
+// pairing screen and let this return.
 int loom_verdict(LoomLink *link, LoomResult *out);
 
 // Gives up before the verdict and frees the link.

@@ -17,7 +17,8 @@ const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 
 /// A Mac, as its pairing link describes it.
 /// ponytail: its addresses are the ones it had when you paired; Bonjour would find it again after they change.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// No `Debug`: the relay's token is in it.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Mac {
     pub key: [u8; 32],
     pub port: Option<u16>,
@@ -36,13 +37,17 @@ pub fn parse(link: &str) -> Result<(Mac, Option<[u8; 32]>), String> {
         match k {
             "key" => key = Some(bytes32(v)?),
             "secret" => secret = Some(bytes32(v)?),
-            "port" => port = Some(v.parse::<u16>().map_err(|_| "a broken pairing link")?),
+            "port" => port = Some(v.parse::<u16>().ok().filter(|p| *p != 0).ok_or("a broken pairing link")?),
             "hosts" => hosts = v.split(',').filter(|h| !h.is_empty()).map(|h| h.parse::<IpAddr>().map_err(|_| "a broken pairing link")).collect::<Result<_, _>>()?,
             "relay" => relay = Some(v.parse::<loom_relay::Server>()?),
             _ => {} // from a newer Loom
         }
     }
     let key = key.ok_or("a pairing link without the Mac's key")?;
+    // A link is only a QR code away from a stranger: a few addresses, never thousands to dial at once.
+    if hosts.len() > 8 {
+        return Err("a pairing link with too many addresses".into());
+    }
     if (port.is_none() || hosts.is_empty()) && relay.is_none() {
         return Err("the link doesn't say how to reach the Mac".into());
     }
@@ -88,11 +93,19 @@ pub async fn dial(mac: &Mac, me: &[u8], secret: Option<&[u8; 32]>, name: &str) -
         .map_err(io::Error::other)?;
         tx.write_all(if secret.is_some() { b"P" } else { b"C" }).await?;
         let mut m = [0u8; 256];
-        let name: String = name.chars().take(40).collect();
+        // At most 64 bytes, cut at a character: the whole first message must fit its 256.
+        let mut end = name.len().min(64);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        let name = &name[..end];
         let n = hs.write_message(name.as_bytes(), &mut m).map_err(io::Error::other)?;
         wire::send_msg(&mut tx, &m[..n]).await?;
         // The Mac closes without answering when the code is wrong, used or old, or this device isn't paired.
-        let msg2 = wire::recv_msg(&mut rx).await.map_err(|_| io::Error::other(refusal(secret.is_some())))?;
+        let msg2 = wire::recv_msg(&mut rx).await.map_err(|e| match e.kind() {
+            io::ErrorKind::UnexpectedEof => io::Error::other(refusal(secret.is_some())),
+            _ => io::Error::other("lost the connection to the Mac"),
+        })?;
         hs.read_message(&msg2, &mut m).map_err(io::Error::other)?;
         let digits = wire::digits(hs.get_handshake_hash());
         io::Result::Ok((digits, hs.into_stateless_transport_mode().map_err(io::Error::other)?))
@@ -111,6 +124,8 @@ fn refusal(pairing: bool) -> &'static str {
 type Path = (quinn::Connection, quinn::SendStream, quinn::RecvStream, Via, Option<quinn::Endpoint>);
 
 /// The Mac's own addresses at once (the first to answer wins), then its relay server.
+/// ponytail: the race is won by the first QUIC connection, not the first handshake, so another Loom Mac that now
+/// has one of these addresses wins it and the handshake fails; fall back to the relay then if that shows.
 async fn reach(mac: &Mac) -> io::Result<Path> {
     let mut why = Vec::new();
     if let Some(port) = mac.port.filter(|_| !mac.hosts.is_empty()) {
@@ -156,7 +171,10 @@ impl Handshaken {
     /// The Mac's answer: let in, or refused (None). While pairing it comes once you accept or refuse on the Mac.
     pub async fn verdict(mut self) -> io::Result<Option<Link>> {
         let l = &mut self.link;
-        let answer = wire::read_sealed(&mut l.rx, &l.t, &mut l.got).await?;
+        // The Mac waits two minutes for you to answer; a little longer here, so its own "no" arrives first.
+        let answer = tokio::time::timeout(Duration::from_secs(150), wire::read_sealed(&mut l.rx, &l.t, &mut l.got))
+            .await
+            .map_err(|_| io::Error::other("the Mac didn't answer"))??;
         Ok((answer == b"y").then_some(self.link))
     }
 
@@ -171,6 +189,12 @@ impl Link {
     /// tokio runtime, and gives the other end of that socket. Closing it ends the link.
     pub fn pump(self) -> io::Result<std::os::unix::net::UnixStream> {
         let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
+        // A write after the other end has gone must fail, not raise SIGPIPE: nothing in an iPhone app ignores it.
+        for s in [&ours, &theirs] {
+            let on: libc::c_int = 1;
+            let fd = std::os::fd::AsRawFd::as_raw_fd(s);
+            unsafe { libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_NOSIGPIPE, (&on as *const libc::c_int).cast(), size_of::<libc::c_int>() as libc::socklen_t) };
+        }
         ours.set_nonblocking(true)?;
         let ours = tokio::net::UnixStream::from_std(ours)?;
         let Link { conn, mut tx, mut rx, t, mut sent, mut got, _endpoint } = self;
@@ -194,7 +218,12 @@ impl Link {
                 #[allow(unreachable_code)]
                 io::Result::Ok(())
             };
-            let _ = tokio::select! { r = up => r, r = down => r };
+            let app_left = tokio::select! { r = up => r.is_ok(), _ = down => false };
+            if app_left {
+                // What the app wrote last (ending a session, say) still reaches the Mac.
+                let _ = tx.finish();
+                let _ = tokio::time::timeout(Duration::from_secs(2), tx.stopped()).await;
+            }
             conn.close(0u32.into(), b"bye");
             drop(_endpoint);
         });
@@ -273,6 +302,9 @@ mod tests {
         assert!(parse(&format!("loom://pair?key={k}")).is_err(), "no way to reach it");
         assert!(parse("loom://pair?key=zz&port=1&hosts=1.2.3.4").is_err());
         assert!(parse(&format!("loom://pair?key={k}&port=1&hosts=not-an-ip")).is_err());
+        assert!(parse(&format!("loom://pair?key={k}&port=0&hosts=1.2.3.4")).is_err());
+        let many = (1..=9).map(|i| format!("10.0.0.{i}")).collect::<Vec<_>>().join(",");
+        assert!(parse(&format!("loom://pair?key={k}&port=1&hosts={many}")).is_err(), "a few addresses, not thousands");
     }
 
     #[test]
