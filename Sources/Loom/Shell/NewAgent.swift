@@ -8,13 +8,8 @@ struct NewAgentButton: View {
     @Bindable var workspace: Workspace
 
     var body: some View {
-        Button { workspace.newAgentShown.toggle() } label: {
-            Image(systemName: "plus").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: Height.h36, height: Height.h36)
-                .background(Ink.ink.color, in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
+        Button { workspace.newAgentShown.toggle() } label: { Image(systemName: "plus").font(.system(size: 14, weight: .semibold)) }
+            .buttonStyle(CircleButtonStyle(size: Height.h36))
         .help("New Agent ⌘N")
         .accessibilityLabel("New Agent")
         .popover(isPresented: $workspace.newAgentShown, arrowEdge: .bottom) {
@@ -58,12 +53,9 @@ private struct NewAgentForm: View {
         VStack(alignment: .leading, spacing: Space.s12) {
             if agent != .shell {
                 TextField("What should \(agentName) do?", text: $prompt, axis: .vertical)
-                    .textFieldStyle(.plain)
                     .lineLimit(4, reservesSpace: true)
                     .focused($promptFocused)
-                    .padding(.horizontal, Space.s12)
-                    .padding(.vertical, Space.s8)
-                    .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+                    .quietField(multiline: true)
             }
             VStack(spacing: 0) {
                 row("Agent") { agentMenu }
@@ -75,11 +67,8 @@ private struct NewAgentForm: View {
                     }
                 }
                 row("Folder") {
-                    Picker("Folder", selection: $folder) {
-                        ForEach(daemon.folders) { Text($0.name).tag(Optional($0.id)) }
-                    }
-                    .controlSize(.small)
-                    .fixedSize()
+                    MenuPicker("Folder", options: daemon.folders.map { .init(id: "\($0.id)", name: $0.name, detail: ($0.path as NSString).abbreviatingWithTildeInPath) },
+                               chosen: folder.map { "\($0)" } ?? "") { folder = UInt32($0) }
                 }
             }
             .labelsHidden()
@@ -91,10 +80,10 @@ private struct NewAgentForm: View {
             HStack(spacing: Space.s8) {
                 Spacer()
                 Button("Cancel") { workspace.newAgentShown = false }
-                    .buttonStyle(QuietCapsuleButtonStyle())
+                    .quietButton()
                     .keyboardShortcut(.cancelAction)
                 Button("Start", action: start)
-                .buttonStyle(ProminentButtonStyle())
+                .prominentButton()
                 .help("Start ⌘↩")
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(folder == nil || starting)
@@ -118,35 +107,21 @@ private struct NewAgentForm: View {
         }
     }
 
-    /// Every agent: Claude Code and Codex, the ACP agents (one not installed says so), a terminal, adding one.
+    /// Every agent: Claude Code and Codex, the ACP agents (one not installed says so and can't be picked), a
+    /// terminal, and adding one.
     private var agentMenu: some View {
-        Menu {
-            item("claude", "Claude Code", note: "Chat or terminal")
-            item("codex", "Codex", note: "Terminal")
-            ForEach(daemon.agents) { a in
-                item("acp:\(a.id)", a.name, note: a.found == nil ? "Not installed" : "Chat, over ACP", off: a.found == nil)
-            }
-            Divider()
-            item("shell", "Terminal", note: "Your shell")
-            Divider()
-            Button("Add an Agent…") {
-                workspace.newAgentShown = false
-                SettingsView.show("Agents")
-            }
-        } label: {
-            Text(agentName)
+        var options: [MenuPicker.Option] = [
+            .init(id: "claude", name: "Claude Code", detail: "Chat or terminal"),
+            .init(id: "codex", name: "Codex", detail: "Terminal"),
+        ]
+        options += daemon.agents.map { a in
+            .init(id: "acp:\(a.id)", name: a.name, detail: a.found == nil ? "Not installed" : "Chat, over ACP", enabled: a.found != nil)
         }
-        .menuStyle(.button)
-        .controlSize(.small)
-        .fixedSize()
-        .accessibilityLabel("Agent, \(agentName)")
-    }
-
-    private func item(_ key: String, _ name: String, note: String, off: Bool = false) -> some View {
-        Button { pick = key } label: {
-            if usable == key { Label("\(name) · \(note)", systemImage: "checkmark") } else { Text("\(name) · \(note)") }
-        }
-        .disabled(off)
+        options.append(.init(id: "shell", name: "Terminal", detail: "Your shell", group: 1))
+        return MenuPicker("Agent", options: options, chosen: usable, action: (label: "Add an Agent…", run: {
+            workspace.newAgentShown = false
+            SettingsView.show("Agents")
+        })) { pick = $0 }
     }
 
     /// How it runs, after where.

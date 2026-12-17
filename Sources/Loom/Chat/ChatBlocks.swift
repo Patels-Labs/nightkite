@@ -3,58 +3,13 @@ import LoomKit
 import Shuttle
 import SwiftUI
 
-/// Copy, with an answer: the glyph turns into a check in ink, `copied` holds for 1.5 s (so a label can say
-/// "Copied"), and the glint sweeps once — copying commits, the design system's own example of a committed action.
-struct CopyButton: View {
-    let text: () -> String
-    @Binding var copied: Bool
-    var help = "Copy"
-    @State private var glints = 0
-
-    var body: some View {
-        Button(action: copy) {
-            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 13))
-                .contentTransition(.symbolEffect(.replace))
-                .foregroundStyle(copied ? AnyShapeStyle(Ink.ink.color) : AnyShapeStyle(.secondary))
-                .frame(width: Height.h24, height: Height.h24)
-        }
-        .buttonStyle(HoverButtonStyle(radius: Radius.xs))
-        .glint(trigger: glints, in: RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
-        .help(copied ? "Copied" : help)
-        .accessibilityLabel(copied ? "Copied" : help)
-    }
-
-    private func copy() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text(), forType: .string)
-        withAnimation(Motion.quick.animation) { copied = true }
-        glints += 1
-        let mine = glints
-        Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            if glints == mine { withAnimation(Motion.quick.animation) { copied = false } }
-        }
-    }
-}
-
-/// A 24 pt glyph button in an action row: 6% fill on hover, 0.97 when pressed.
+/// An action under a message: LoomKit's small icon button, dimmed when it can't run.
 struct ActionButton: View {
     let symbol: String
     let help: String
     var enabled = true
     let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(.secondary).frame(width: Height.h24, height: Height.h24)
-        }
-        .buttonStyle(HoverButtonStyle(radius: Radius.xs))
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.4)
-        .help(help)
-        .accessibilityLabel(help)
-    }
+    var body: some View { IconButton(symbol, help: help, small: true, action: action).disabled(!enabled) }
 }
 
 /// The end of a turn: how long it worked and on which model, then Copy for the whole reply (as Markdown).
@@ -111,18 +66,11 @@ struct ThinkingBlock: View {
         } else {
             let title = took >= 1000 ? "Thought for \(Block.took(Double(took) / 1000))" : took > 0 ? "Thought for a moment" : "Thought"
             VStack(alignment: .leading, spacing: Space.s4) {
-                Button { withAnimation(Motion.smooth.animation) { open.toggle() } } label: {
-                    HStack(spacing: Space.s4) {
-                        Text(title)
-                        if !text.isEmpty { Image(systemName: "chevron.right").font(.system(size: 13)).rotationEffect(.degrees(open ? 90 : 0)) }
-                    }
-                    .foregroundStyle(.secondary)
-                    .frame(height: Height.h24)
-                    .contentShape(Rectangle())
+                if text.isEmpty {
+                    Text(title).foregroundStyle(.secondary).frame(height: Height.h24)
+                } else {
+                    FoldHeader(title, open: open) { withAnimation(Motion.smooth.animation) { open.toggle() } }
                 }
-                .buttonStyle(.plain)
-                .disabled(text.isEmpty)
-                .accessibilityValue(open ? "expanded" : "collapsed")
                 if open {
                     Text(text)
                         .foregroundStyle(.secondary)
@@ -166,7 +114,7 @@ struct ErrorRow: View {
         HStack(spacing: Space.s8) {
             Image(systemName: "exclamationmark.triangle").font(.system(size: 13)).foregroundStyle(Diff.removed)
             Text(text).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-            if let retry { Button("Try Again", action: retry).buttonStyle(QuietCapsuleButtonStyle()) }
+            if let retry { Button("Try Again", action: retry).quietButton() }
         }
         .accessibilityElement(children: .contain)
     }
@@ -254,19 +202,9 @@ struct JumpToLatest: View {
     let jump: () -> Void
 
     var body: some View {
-        Button(action: jump) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.down").font(.system(size: 12, weight: .medium))
-                Text(new > 0 ? "\(new) new" : "Latest").font(.system(size: 12))
-            }
-            .padding(.leading, Space.s8)
-            .padding(.trailing, Space.s12)
-            .frame(height: Height.h28)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .help("Go to the end")
+        Button(action: jump) { Label(new > 0 ? "\(new) new" : "Latest", systemImage: "arrow.down") }
+            .quietButton(small: true)
+            .help("Go to the end")
     }
 }
 

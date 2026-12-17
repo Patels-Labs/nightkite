@@ -44,6 +44,7 @@ struct MarkdownView: View {
         }
         .lineSpacing(4)
         .textSelection(.enabled)
+        .tint(Ink.ink.color)  // links in the accent
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 

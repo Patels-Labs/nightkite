@@ -193,7 +193,7 @@ struct ModelPopover: View {
                         .layoutPriority(1)
                         Spacer(minLength: Space.s8)
                         Button("Open Terminal", action: openTerminal)
-                            .buttonStyle(QuietCapsuleButtonStyle.small)
+                            .quietButton(small: true)
                             .fixedSize()
                     }
                     .padding(.horizontal, Space.s8)
@@ -217,7 +217,7 @@ struct ModePopover: View {
             Text("Permission mode").loomText(.headline).padding(.horizontal, Space.s12).padding(.top, Space.s4)
             ChoiceCard {
                 ForEach(modes) { m in
-                    ChoiceRow(symbol: ChatPane.modeSymbol(m.id), title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
+                    ChoiceRow(title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
                 }
             }
             HStack(spacing: Space.s8) {
@@ -277,7 +277,7 @@ struct ContextPopover: View {
             HStack(alignment: .top, spacing: Space.s12) {
                 Text("The agent compacts on its own before the window fills.").loomText(.footnote).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if let compact { Button("Compact Now", action: compact).buttonStyle(QuietCapsuleButtonStyle.small).fixedSize() }
+                if let compact { Button("Compact Now", action: compact).quietButton(small: true).fixedSize() }
             }
             .padding(.horizontal, Space.s12)
         }
@@ -336,30 +336,13 @@ struct AttachmentChip: View {
     }
 
     private var close: some View {
-        Button(action: remove) {
-            Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
-                .frame(width: 18, height: 18).background(.background, in: Circle()).overlay(Circle().stroke(Color.primary.opacity(0.1)))
-        }
-        .buttonStyle(.plain)
-        .opacity(hovering ? 1 : 0)
-        .help("Remove")
-        .accessibilityLabel("Remove")
+        IconButton("xmark", help: "Remove", small: true, filled: true, action: remove)
+            .background(.background, in: Circle())
+            .opacity(hovering ? 1 : 0)
     }
 
     private func chip(symbol: String, title: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(.secondary)
-            Text(title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
-            Button(action: remove) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary).frame(width: 18, height: 18) }
-                .buttonStyle(HoverButtonStyle(radius: 9))
-                .help("Remove")
-                .accessibilityLabel("Remove \(title)")
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, Space.s4)
-        .frame(height: Height.h28)
-        .background(Color.primary.opacity(0.08), in: Capsule())
-        .frame(maxWidth: 260)
+        TagChip(title, symbol: symbol, remove: remove).frame(maxWidth: 260)
     }
 
     static func relative(_ path: String, _ folder: String?) -> String {

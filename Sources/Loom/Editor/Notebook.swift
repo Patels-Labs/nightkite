@@ -19,8 +19,8 @@ struct NotebookView: View {
                         cellView(i, cell)
                     }
                     HStack(spacing: Space.s8) {
-                        Button("+ Code") { add("code") }.buttonStyle(QuietCapsuleButtonStyle.small)
-                        Button("+ Markdown") { add("markdown") }.buttonStyle(QuietCapsuleButtonStyle.small)
+                        Button("+ Code") { add("code") }.quietButton(small: true)
+                        Button("+ Markdown") { add("markdown") }.quietButton(small: true)
                         Spacer(minLength: 0)
                         Text("Outputs are from the last saved run. Ask the agent to rerun.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }

@@ -57,7 +57,6 @@ struct SettingsView: View {
                 }
             }
         }
-        .tint(Ink.ink.color)  // native controls in the picked accent
         // Opened to a page from elsewhere (the core-restarted note's Details).
         .onChange(of: workspace.settingsPage, initial: true) {
             guard let want = workspace.settingsPage else { return }
@@ -71,17 +70,9 @@ struct SettingsView: View {
     @ViewBuilder private func header(_ p: Page) -> some View {
         if let sub, p == page {
             SettingsTitle(sub.rawValue) {
-                Button { withAnimation(Motion.quick.animation) { self.sub = nil } } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
-                        .frame(width: Height.h28, height: Height.h28)
-                        .background(Color.primary.opacity(0.08), in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(GlyphButtonStyle())
-                .keyboardShortcut(.cancelAction)
-                .help("Back to \(p.rawValue)")
-                .accessibilityLabel("Back to \(p.rawValue)")
-                .padding(.trailing, Space.s4)
+                IconButton("chevron.left", help: "Back to \(p.rawValue)", filled: true) { withAnimation(.easeOut(duration: 0.18)) { self.sub = nil } }
+                    .keyboardShortcut(.cancelAction)
+                    .padding(.trailing, Space.s4)
             }
         } else {
             SettingsTitle(p.rawValue)
@@ -146,7 +137,7 @@ private struct GeneralPage: View {
 
         SettingsGroup(title: "Sessions", foot: "Archived sessions stay searchable. Loom never deletes a session unless you do.") {
             SettingsRow(label: "Archive after", detail: "Days without activity, for sessions that aren’t running") {
-                SettingsPicker(title: "Archive after",
+                MenuPicker("Archive after",
                                options: [3, 7, 14, 30].map { .init(id: "\($0)", name: "\($0) days", detail: "") }
                                    + [.init(id: "0", name: "Never", detail: "Sessions stay until you archive them")],
                                chosen: "\(daemon.archiveAfter)") { id in
@@ -158,7 +149,7 @@ private struct GeneralPage: View {
         SettingsGroup(title: "Startup", foot: loginError ?? "") {
             SettingsRow(label: "Open Loom at login", detail: login == .requiresApproval ? "Waiting for you to allow it in System Settings" : "") {
                 if login == .requiresApproval {
-                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(QuietCapsuleButtonStyle.small)
+                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.quietButton(small: true)
                 }
                 LoomSwitch("Open Loom at login", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
             }
@@ -166,7 +157,7 @@ private struct GeneralPage: View {
                 LoomSwitch("Opening sound", isOn: $introSound)
             }
             SettingsRow(label: "Welcome", detail: "The opening and the first steps, as on first launch") {
-                Button("Show Again") { Welcome.shared.replay() }.buttonStyle(QuietCapsuleButtonStyle.small)
+                Button("Show Again") { Welcome.shared.replay() }.quietButton(small: true)
             }
         }
         // It can change in System Settings while this is open.
@@ -293,11 +284,11 @@ private struct AcpRow: View {
         SettingsRow(label: agent.name, detail: (agent.found.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? (agent.custom ? agent.command : "Not found")) + " · chat, over ACP") {
             if agent.custom {
                 Button("Remove") { Task { await Daemon.shared.request(.removeAgent(id: agent.id)) } }
-                    .buttonStyle(QuietCapsuleButtonStyle.small)
+                    .quietButton(small: true)
                     .accessibilityLabel("Remove \(agent.name)")
             } else if agent.found == nil, let install = agent.install {
                 Button("How to Install") { showing = true }
-                    .buttonStyle(QuietCapsuleButtonStyle.small)
+                    .quietButton(small: true)
                     .popover(isPresented: $showing, arrowEdge: .trailing) {
                         VStack(alignment: .leading, spacing: Space.s8) {
                             Text("Install \(agent.name)").loomText(.headline)
@@ -311,7 +302,7 @@ private struct AcpRow: View {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(install, forType: .string)
                                 }
-                                .buttonStyle(QuietCapsuleButtonStyle.small)
+                                .quietButton(small: true)
                             }
                         }
                         .padding(Space.s16)
@@ -339,8 +330,8 @@ private struct AddAgentSheet: View {
             if let failure { Text(failure).loomText(.footnote).foregroundStyle(.red) }
             HStack(spacing: Space.s8) {
                 Spacer()
-                Button("Cancel", action: done).buttonStyle(QuietCapsuleButtonStyle()).keyboardShortcut(.cancelAction)
-                Button("Add", action: add).buttonStyle(ProminentButtonStyle()).keyboardShortcut(.defaultAction)
+                Button("Cancel", action: done).quietButton().keyboardShortcut(.cancelAction)
+                Button("Add", action: add).prominentButton().keyboardShortcut(.defaultAction)
                     .disabled(adding || name.trimmingCharacters(in: .whitespaces).isEmpty || command.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
@@ -376,13 +367,13 @@ struct AgentsPage: View {
                 if let chosen = Daemon.shared.agentPaths[agent] {
                     SettingsRow(label: agent.name, detail: (chosen as NSString).abbreviatingWithTildeInPath + ", chosen") {
                         Button("Use PATH") { Task { await Daemon.shared.request(.setAgentPath(agent: agent, path: nil)) } }
-                            .buttonStyle(QuietCapsuleButtonStyle.small)
+                            .quietButton(small: true)
                     }
                 } else {
                     SettingsRow(label: agent.name, detail: detail(agent) + (agent == .claude ? " · chat or terminal" : " · terminal")) {
                         if case let found?? = found[agent] { mono(found.version) } else if case .some(nil) = found[agent] {
                             Button("Choose…") { Task { _ = await Recovery.choose(agent) } }
-                                .buttonStyle(QuietCapsuleButtonStyle.small)
+                                .quietButton(small: true)
                         }
                     }
                 }
@@ -392,7 +383,7 @@ struct AgentsPage: View {
         SettingsGroup(title: "Other Agents", foot: "ACP agents chat in Loom like Claude does: steps, plans and permission prompts. GitHub Copilot, Cursor, Kiro, Goose and more speak it.") {
             ForEach(Daemon.shared.agents.filter(\.custom)) { a in AcpRow(agent: a) }
             SettingsRow(label: "Add an Agent", detail: "Any ACP agent: its name and the command that starts it") {
-                Button("Add…") { adding = true }.buttonStyle(QuietCapsuleButtonStyle.small)
+                Button("Add…") { adding = true }.quietButton(small: true)
             }
         }
         .sheet(isPresented: $adding) { AddAgentSheet { adding = false } }
@@ -475,7 +466,7 @@ private struct ShortcutsPage: View {
     var body: some View {
         SettingsGroup(foot: "A preset moves the commands another editor has its own keys for (quick open, source control) onto those keys. The rest are Loom’s own.") {
             SettingsRow(label: "Keys like") {
-                SettingsPicker(title: "Keys like", options: Keymap.allCases.map { .init(id: $0.rawValue, name: $0.rawValue, detail: "") },
+                MenuPicker("Keys like", options: Keymap.allCases.map { .init(id: $0.rawValue, name: $0.rawValue, detail: "") },
                                chosen: (shortcuts.preset ?? .loom).rawValue) { id in
                     if let k = Keymap.allCases.first(where: { $0.rawValue == id }) { shortcuts.preset = k }
                 }
@@ -565,7 +556,7 @@ private struct AcknowledgementsPage: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
                 ForEach(rest, id: \.name) { c in
                     Button(c.name) { if let u = URL(string: c.url) { NSWorkspace.shared.open(u) } }
-                        .buttonStyle(QuietCapsuleButtonStyle.small)
+                        .quietButton(small: true)
                         .font(.system(size: 12))
                         .lineLimit(1)
                         .help("\(c.name) \(c.version) · \(c.license)")
@@ -658,67 +649,4 @@ private struct OursPage: View {
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
-}
-
-
-/// A settings row that opens a page: the whole row is the button, with a chevron, as in System Settings.
-struct NavRow: View {
-    let label: String
-    let detail: String
-    let open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            HStack(spacing: Space.s12) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(label)
-                    if !detail.isEmpty { Text(detail).loomText(.footnote) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
-            }
-            .padding(.horizontal, Space.s12)
-            .frame(minHeight: detail.isEmpty ? 34 : 42)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(HoverButtonStyle(radius: Radius.sm))
-        .accessibilityLabel(label)
-        .accessibilityHint(detail)
-    }
-}
-
-/// A setting with a few choices: a quiet chip with the value, opening a popover of choices in a card.
-struct SettingsPicker: View {
-    struct Option: Identifiable { let id: String; let name: String; let detail: String }
-    let title: String
-    let options: [Option]
-    let chosen: String
-    let pick: (String) -> Void
-    @State private var open = false
-    @State private var closing: Task<Void, Never>?
-    /// The pick, shown at once while whoever keeps the setting catches up.
-    @State private var picked: String?
-
-    var body: some View {
-        let chosen = picked ?? self.chosen
-        return MenuChip(help: title, accessibility: "\(title), \(name)", open: open, filled: true, small: true, action: { closing?.cancel(); open.toggle() }) {
-            Text(name).contentTransition(.opacity)
-        }
-        .popover(isPresented: $open, arrowEdge: .bottom) {
-            ChoicePopover(title) {
-                ForEach(options) { o in
-                    ChoiceRow(title: o.name, detail: o.detail, chosen: o.id == chosen) {
-                        picked = o.id
-                        pick(o.id)
-                        closing?.cancel()
-                        closing = Task { try? await Task.sleep(for: .milliseconds(180)); if !Task.isCancelled { open = false } }
-                    }
-                }
-            }
-        }
-        .animation(Motion.quick.animation, value: chosen)
-        .onChange(of: self.chosen) { picked = nil }
-    }
-
-    private var name: String { let c = picked ?? chosen; return options.first { $0.id == c }?.name ?? c }
 }

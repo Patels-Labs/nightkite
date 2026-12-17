@@ -14,7 +14,7 @@ struct LoomApp: App {
             if Bench.latencyRequested {
                 TerminalPane(session: nil).frame(minWidth: 480, minHeight: 280)
             } else {
-                MainWindow().tint(Ink.ink.color)  // native controls in the picked accent
+                MainWindow()  // the accent comes from LoomKit's controls (switches, the primary button), not a window-wide tint, which would fill every glass button
             }
         }
         .windowStyle(.hiddenTitleBar)

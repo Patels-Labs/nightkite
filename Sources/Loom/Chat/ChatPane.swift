@@ -155,7 +155,7 @@ struct ChatPane: View {
         .task {
             guard let p = Snapshot.popover else { return }
             try? await Task.sleep(for: .seconds(2.5))
-            switch p { case "model": modelOpen = true; case "mode": modeOpen = true; default: contextOpen = true }
+            switch p { case "model": modelOpen = true; case "mode": modeOpen = true; case "new": Workspace.shared.newAgentShown = true; default: contextOpen = true }
         }
         // Already loaded (back on its tab), nothing changes to place it: once the composer has its room, go to the end.
         .task(id: session.id) {
@@ -265,7 +265,7 @@ struct ChatPane: View {
                         Text(q.text).lineLimit(1).truncationMode(.tail)
                     }
                     Spacer(minLength: 0)
-                    Button("Send Now") { sendNow() }.buttonStyle(QuietCapsuleButtonStyle.small).font(.system(size: 12))
+                    Button("Send Now") { sendNow() }.quietButton(small: true).font(.system(size: 12))
                     ActionButton(symbol: "xmark", help: "Take it back") {
                         withAnimation(Motion.quick.animation) { draft = draft.isEmpty ? q.text : draft; attachments = q.attachments; queued = nil }
                     }
@@ -296,14 +296,9 @@ struct ChatPane: View {
                 .onKeyPress(.escape) { escape() }
                 .padding(.trailing, Space.s8)
             HStack(spacing: Space.s4) {
-                Button(action: chooseFiles) {
-                    Image(systemName: "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).frame(width: Height.h28, height: Height.h28)
-                }
-                .buttonStyle(HoverButtonStyle(radius: Radius.lgMax))
-                .padding(.leading, -Space.s8)
-                .help("Attach files and images  ⌘⇧A")
-                .keyboardShortcut("a", modifiers: [.command, .shift])
-                .accessibilityLabel("Attach")
+                IconButton("plus", help: "Attach files and images  ⌘⇧A", action: chooseFiles)
+                    .padding(.leading, -Space.s8)
+                    .keyboardShortcut("a", modifiers: [.command, .shift])
                 if !info.modes.isEmpty { modeMenu }
                 if let failure { Text(failure).font(LoomFont.footnote.font).foregroundStyle(.red).lineLimit(1) }
                 Spacer(minLength: 0)
@@ -346,14 +341,14 @@ struct ChatPane: View {
                         Button { Task { await daemon.request(.chatInterrupt(session: session.id)) } } label: {
                             RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(.white).frame(width: 10, height: 10)
                         }
-                        .buttonStyle(SendButtonStyle())
+                        .buttonStyle(CircleButtonStyle())
                         .keyboardShortcut(".", modifiers: .command)
                         .help(session.state == .needsYou ? "Stop instead of answering  ⌘." : "Stop  ⌘.")
                         .accessibilityLabel("Stop")
                         .transition(.opacity)
                     } else {
                         Button { submit() } label: { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
-                            .buttonStyle(SendButtonStyle())
+                            .buttonStyle(CircleButtonStyle())
                             .disabled(trimmed.isEmpty && attachments.isEmpty)
                             .help(working ? "Queue  ↩" : "Send  ↩")
                             .accessibilityLabel(working ? "Queue" : "Send")
@@ -388,12 +383,9 @@ struct ChatPane: View {
     private var modeMenu: some View {
         MenuChip(help: "Permission mode  ⇧⇥", accessibility: "Permission mode, \(info.modes.first { $0.id == info.mode }?.name ?? "")",
                  open: modeOpen, action: { closing?.cancel(); modeOpen.toggle() }) {
-            HStack(spacing: 6) {
-                Image(systemName: Self.modeSymbol(info.mode)).font(.system(size: 13)).foregroundStyle(.secondary).contentTransition(.symbolEffect(.replace))
-                Text(info.modes.first { $0.id == info.mode }?.name ?? "Mode").contentTransition(.opacity)
-            }
+            Text(info.modes.first { $0.id == info.mode }?.name ?? "Mode").contentTransition(.opacity)
         }
-        // Anchored at its glyph, which stays put: the chip grows rightwards as its words change.
+        // Anchored at its start, which stays put: the chip grows rightwards as its words change.
         .overlay(alignment: .leading) { Color.clear.frame(width: 30, height: Height.h28).allowsHitTesting(false)
         .popover(isPresented: $modeOpen, arrowEdge: .top) {
             ModePopover(modes: info.modes, chosen: info.mode) { m in
@@ -680,18 +672,7 @@ private struct ToolsFold: View {
     var body: some View {
         let title = [Block.summary(tools), Block.duration(tools)].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: Space.s4) {
-            Button(action: toggle) {
-                HStack(spacing: Space.s4) {
-                    Text(title).lineLimit(1).contentTransition(.opacity)
-                    Image(systemName: "chevron.right").font(.system(size: 13)).rotationEffect(.degrees(open ? 90 : 0))
-                }
-                .foregroundStyle(.secondary)
-                .frame(height: Height.h24)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(title)
-            .accessibilityValue(open ? "expanded" : "collapsed")
+            FoldHeader(title, open: open, toggle: toggle)
             if open {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(tools.enumerated()), id: \.offset) { i, t in
@@ -858,7 +839,7 @@ private struct EditCard: View {
                 Text("+\(added) −\(removed)").font(.system(size: 11, design: .monospaced)).foregroundStyle(failed ? Diff.removed : Diff.added)
                 Spacer(minLength: 0)
                 Button("Open in Editor") { Workspace.shared.openFile(at: file) }
-                    .buttonStyle(QuietCapsuleButtonStyle.small)
+                    .quietButton(small: true)
                     .font(.system(size: 12))
             }
             .padding(.leading, Space.s12)
@@ -975,7 +956,7 @@ private struct SignInCard: View {
                 Text(command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                 HStack(spacing: Space.s8) {
                     Spacer(minLength: 0)
-                    Button("Sign In in a Terminal", action: open).buttonStyle(ProminentButtonStyle())
+                    Button("Sign In in a Terminal", action: open).prominentButton()
                 }
             }
         }
@@ -1016,8 +997,8 @@ private struct AskCard: View {
             }
             HStack(spacing: Space.s8) {
                 Spacer(minLength: 0)
-                Button("Deny") { reply(false) }.buttonStyle(QuietCapsuleButtonStyle())
-                Button("Allow") { reply(true) }.buttonStyle(ProminentButtonStyle())
+                Button("Deny") { reply(false) }.quietButton()
+                Button("Allow") { reply(true) }.prominentButton()
                     .keyboardShortcut(primary ? KeyboardShortcut(.return, modifiers: .command) : nil)
             }
             .disabled(answering)
@@ -1026,20 +1007,6 @@ private struct AskCard: View {
         .padding(Space.s12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .tileSurface()
-    }
-}
-
-/// The ink circle that sends (or stops).
-private struct SendButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(.white)
-            .frame(width: Height.h28, height: Height.h28)
-            .background(Ink.ink.color.opacity(enabled ? 1 : 0.4), in: Circle())
-            .scaleEffect(configuration.isPressed ? Scale.press : 1)
-            .animation(Motion.snap.animation, value: configuration.isPressed)
     }
 }
 
