@@ -55,7 +55,7 @@ struct MainWindow: View {
     }
 
     /// The content is a solid panel set into the glass: the sidebars' glass runs above and below it, so the
-    /// two sidebars read as one frame around it. Corners: radius.lg, about the window's radius less the 4 pt inset.
+    /// two sidebars read as one frame around it. Corners: radius.lg, about the window's radius less the 8 pt inset.
     private var panel: some View {
         ZStack(alignment: .top) {
             Surface.content
@@ -68,8 +68,8 @@ struct MainWindow: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: Radius.lg, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5) }
-        .padding(.vertical, Space.s4)
-        .padding(.trailing, filesFolder == nil ? Space.s4 : 0)
+        .padding(.vertical, Space.s8)
+        .padding(.trailing, filesFolder == nil ? Space.s8 : 0)
     }
 
     @ViewBuilder private var stage: some View {
