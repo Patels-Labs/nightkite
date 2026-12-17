@@ -16,13 +16,16 @@ enum Snapshot {
     static var popover: String? { argument("--snapshot-popover") }
     /// `--snapshot-welcome hello|bring|keys|agents|look|start`: with the welcome open on that step.
     static var welcome: String? { argument("--snapshot-welcome") }
-    /// `--snapshot-draft <text>`: see `runIfRequested`.
+    /// `--snapshot-search`: with Search open; as the frames start its selector moves from All to Active (for motion).
+    /// (`--snapshot-draft <text>`: see `runIfRequested`.)
+    static var search: Bool { CommandLine.arguments.contains("--snapshot-search") }
 
     @MainActor static func runIfRequested() {
         guard let path else { return }
         let delay = Double(argument("--snapshot-after") ?? "") ?? 3
         if let look = argument("--snapshot-appearance") { NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua) }
         Task { @MainActor in
+            if search { Workspace.shared.open(Workspace.search) }
             // `--snapshot-draft <text>`: the open chat's reply box holds this (for its `/` and `@` lists).
             if let draft = argument("--snapshot-draft") {
                 try? await Task.sleep(for: .seconds(max(0, delay - 1.5)))
@@ -53,6 +56,7 @@ enum Snapshot {
                 // `--snapshot-frames N [--snapshot-every ms]`: N frames, out-001.png…, for studying motion.
                 let frames = Int(argument("--snapshot-frames") ?? "") ?? 1
                 let every = Double(argument("--snapshot-every") ?? "") ?? 100
+                if search { Workspace.shared.searchArchived = false }
                 for i in 1...max(1, frames) {
                     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                     let out = frames > 1 ? (path as NSString).deletingPathExtension + String(format: "-%03d.png", i) : path
