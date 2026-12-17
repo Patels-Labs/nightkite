@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 17; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 18; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -171,8 +171,24 @@ pub enum ClientMsg {
     /// Follow a chat session's conversation: `Chat` with every item now (`reset`), then as items change.
     ChatAttach { session: String },
     ChatDetach { session: String },
-    /// Tell the agent something. It must be idle (between turns).
-    ChatSend { session: String, text: String },
+    /// Tell the agent something. It must be idle (between turns). `images` go with it, for agents that take them.
+    ChatSend {
+        session: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ChatImage>,
+    },
+    /// Change how the agent works from its next message: a model, effort or permission mode it offered in
+    /// `ChatInfo` (None: unchanged). Works on an ended session too: it applies when the session starts again.
+    ChatSet {
+        session: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
+    },
     /// Answer a permission it asked for (`ChatKind::Ask`).
     ChatAnswer { session: String, request: String, allow: bool },
     /// Stop its turn.
@@ -233,6 +249,9 @@ pub enum DaemonMsg {
     /// A chat's items: all of them when `reset` (possibly over several messages, the first with `reset`),
     /// else the ones that changed or are new. Items are ordered by `id`.
     Chat { session: String, items: Vec<ChatItem>, reset: bool },
+    /// What a chat's agent offers (models, effort, modes, commands) and how full its context is. Sent to a
+    /// follower when it attaches, then whenever it changes.
+    ChatInfo { session: String, info: ChatInfo },
     /// A terminal's visible lines as text, up to its last non-blank one: at most 24, from the bottom.
     Peek { id: u32, lines: Vec<String> },
     /// The sessions that mention a `Search`'s query, most recently active first.
@@ -330,7 +349,19 @@ pub struct ChatItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ChatKind {
-    User { text: String },
+    User {
+        text: String,
+        /// Small previews of the images sent with it (base64 JPEG or PNG), made by the sender.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<String>,
+    },
+    /// The agent thinking before it acts; grows while it streams (may be empty when the agent keeps it to itself).
+    Thinking {
+        text: String,
+        /// How long it thought, in milliseconds, once done (0 while thinking or when not known).
+        #[serde(default, skip_serializing_if = "is_zero")]
+        took: u32,
+    },
     /// The agent's words; grows while it streams.
     Text { text: String },
     /// A tool call. `arg` is what it's called on (a command, a file); `result` its outcome in a line, once done.
@@ -376,8 +407,82 @@ pub enum ChatKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         allowed: Option<bool>,
     },
-    /// A note between turns: how long it worked, or what went wrong.
+    /// A note between turns: how long it worked (and on which model), or that you stopped it.
     Meta { text: String },
+    /// A turn that went wrong, in words; the app offers to send the last message again.
+    Error { text: String },
+}
+
+/// An image sent with a message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatImage {
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub media_type: String,
+    /// Base64.
+    pub data: String,
+    /// A small preview (base64 JPEG), kept in the conversation.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub preview: String,
+}
+
+/// One of the things a chat's agent offers to choose from: a model, an effort level, a permission mode.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatChoice {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+/// A slash command or skill the agent takes: `/name hint`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatCommand {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+}
+
+/// How full the agent's context window is, and with what (largest first; free space left out).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatContext {
+    pub used: u64,
+    pub max: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ChatPart>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatPart {
+    pub name: String,
+    pub tokens: u64,
+}
+
+/// What a chat's agent offers, and what's chosen. Empty lists: the agent offers none (the app hides that control).
+/// An empty choice: the agent's own default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatInfo {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ChatChoice>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<ChatChoice>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub effort: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<ChatChoice>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<ChatCommand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ChatContext>,
+    /// It takes images with a message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub images: bool,
 }
 
 /// A step of the agent's plan.

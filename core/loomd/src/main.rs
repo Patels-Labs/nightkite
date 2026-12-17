@@ -66,6 +66,10 @@ struct Daemon {
     agents_found: HashMap<String, Option<String>>,
     /// Looking for them now (one login shell at a time), and whether to look again after (the list changed).
     finding_agents: bool,
+    /// What each kind of chat agent offers ("claude", or an ACP agent's id), from its last chat or a quick look.
+    offers: HashMap<String, loom_proto::ChatInfo>,
+    /// A quick look at what Claude offers was made (once per daemon: a failed one isn't tried again).
+    probing: bool,
     find_again: bool,
 }
 
@@ -90,6 +94,8 @@ impl Daemon {
         Daemon {
             agents_found: HashMap::new(),
             finding_agents: false,
+            offers: HashMap::new(),
+            probing: false,
             find_again: false,
             watches: HashMap::new(),
             changed,
@@ -703,7 +709,16 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 let cwd = daemon.borrow().store.folder(s.folder).map(|f| f.path.clone()).unwrap_or_default();
                 daemon.borrow_mut().chats.insert(session.clone(), Chat::from_transcript(&chat::transcript(&cwd, &session)));
             }
+            // What its agent offers, from another chat of it, so the controls work before it starts.
+            let key = s.acp.clone().unwrap_or_else(|| "claude".into());
+            let cached = daemon.borrow().offers.get(&key).cloned();
+            if let Some(o) = &cached {
+                daemon.borrow_mut().chats.entry(session.clone()).or_default().adopt(o);
+            }
             daemon.borrow_mut().chats.entry(session.clone()).or_default().follow(&session, conn, out.clone());
+            if cached.is_none() && s.agent == Agent::Claude {
+                probe_claude(daemon);
+            }
             Ok(DaemonMsg::Done)
         }
         ClientMsg::ChatDetach { session } => {
@@ -712,10 +727,17 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             Ok(DaemonMsg::Done)
         }
-        ClientMsg::ChatSend { session, text } => {
+        ClientMsg::ChatSend { session, text, images } => {
             let text = text.replace('\0', "");
             if text.trim().is_empty() {
                 return Err("nothing to send".into());
+            }
+            // A message is one frame (1 MB), so its images share well under that; each must really be the image it says.
+            if images.len() > 10 || images.iter().map(|i| i.data.len() + i.preview.len()).sum::<usize>() > 900_000 {
+                return Err("Those images are too big to send together. Send fewer, or smaller ones.".into());
+            }
+            if images.iter().any(|i| !image_ok(&i.media_type, &i.data) || i.preview.len() > 40_000 || (!i.preview.is_empty() && !image_ok("image/jpeg", &i.preview) && !image_ok("image/png", &i.preview))) {
+                return Err("Images go as PNG, JPEG, GIF or WebP.".into());
             }
             let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
             if !s.chat {
@@ -726,7 +748,14 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                     return Err(format!("{} is switching views. Try again in a moment.", s.title));
                 }
                 // Ended: start it again with this as its next message.
-                return launch(daemon, &session, true, Some(&text), 100, 30, None);
+                daemon.borrow_mut().chats.entry(session.clone()).or_default().next_images = images;
+                let started = launch(daemon, &session, true, Some(&text), 100, 30, None);
+                if started.is_err()
+                    && let Some(c) = daemon.borrow_mut().chats.get_mut(&session)
+                {
+                    c.next_images.clear(); // not for a later, unrelated start
+                }
+                return started;
             };
             let name = daemon.borrow().chats.get(&session).map_or("Claude".into(), |c| c.agent_name());
             let signing_in = s.state == SessionState::NeedsYou && !daemon.borrow().chats.get(&session).is_some_and(|c| c.asking());
@@ -736,12 +765,35 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 SessionState::Working | SessionState::Starting => return Err(format!("{name} is still working. Stop it, or wait until it’s done.")),
                 _ => {}
             }
-            let lines = daemon.borrow_mut().chats.entry(session.clone()).or_default().send(&text);
+            let lines = daemon.borrow_mut().chats.entry(session.clone()).or_default().send_with(&text, &images);
             for l in lines {
                 let _ = p.send(l);
             }
             flush_soon(daemon, &session);
             set_state(daemon, &session, s.terminal, SessionState::Working, "Thinking".into());
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::ChatSet { session, model, effort, mode } => {
+            let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
+            if !s.chat {
+                return Err(format!("{} isn’t a chat", s.title));
+            }
+            // Only what the agent offers (a device can't ask for a mode the app wouldn't show).
+            if let Some(c) = daemon.borrow().chats.get(&session) {
+                let offered = |list: &[loom_proto::ChatChoice], id: &Option<String>| id.as_ref().is_none_or(|id| list.is_empty() || list.iter().any(|c| &c.id == id));
+                if !offered(&c.info.models, &model) || !offered(&c.info.modes, &mode) || !offered(&c.info.efforts, &effort) {
+                    return Err(format!("{} doesn’t offer that", c.agent_name()));
+                }
+            }
+            let p = running(daemon, &s);
+            let idle = s.state == SessionState::Idle;
+            let lines = daemon.borrow_mut().chats.entry(session.clone()).or_default().choose(model, effort, mode, p.is_some(), idle);
+            if let Some(p) = p {
+                for l in lines {
+                    let _ = p.send(l);
+                }
+            }
+            flush_soon(daemon, &session);
             Ok(DaemonMsg::Done)
         }
         ClientMsg::ChatAnswer { session, request, allow } => {
@@ -934,7 +986,8 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
         c.acp = acp;
         let mut lines = c.opening();
         if let Some(p) = prompt {
-            lines.extend(c.send(p));
+            let images = std::mem::take(&mut c.next_images);
+            lines.extend(c.send_with(p, &images));
         }
         lines
     };
@@ -983,10 +1036,14 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
                         for path in chat::edits(&v) {
                             edited(&d, &session, &path);
                         }
-                        let Some((state, out, acp_session)) = d.borrow_mut().chats.get_mut(&session).map(|c| {
+                        let Some((state, out, acp_session, offers)) = d.borrow_mut().chats.get_mut(&session).map(|c| {
                             let state = c.apply(&v);
-                            (state, std::mem::take(&mut c.outbox), c.acp.as_ref().and_then(|a| a.session_id().map(str::to_string)))
+                            (state, std::mem::take(&mut c.outbox), c.acp.as_ref().and_then(|a| a.session_id().map(str::to_string)), c.take_offers())
                         }) else { continue };
+                        if let Some(o) = offers {
+                            let key = d.borrow().store.session(&session).and_then(|s| s.acp.clone()).unwrap_or_else(|| "claude".into());
+                            d.borrow_mut().offers.insert(key, o);
+                        }
                         for l in out {
                             let _ = replies.send(l);
                         }
@@ -1021,6 +1078,88 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
         ended(&d, &session, id, missing);
     });
     Ok(id)
+}
+
+/// Asks Claude what it offers (once per daemon, until a chat tells it): a short-lived process that gets only
+/// `initialize`. Its answer goes to every Claude chat that has nothing yet.
+fn probe_claude(daemon: &Shared) {
+    if std::mem::replace(&mut daemon.borrow_mut().probing, true) {
+        return;
+    }
+    let mut env: Vec<(String, String)> = vec![];
+    if let Some(p) = daemon.borrow().store.agent_paths.get(&Agent::Claude) {
+        env.push(("LOOM_CLAUDE".into(), p.clone()));
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
+    let child = tokio::process::Command::new(login_shell())
+        .args(["-l", "-i", "-c", &chat::probe_command()])
+        .current_dir(home)
+        .envs(env)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn();
+    let Ok(mut child) = child else { return };
+    let d = daemon.clone();
+    tokio::task::spawn_local(async move {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let mut stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        if let Some(i) = stdin.as_mut() {
+            let _ = i.write_all(format!("{}\n", chat::initialize()).as_bytes()).await;
+        }
+        let mut probe = Chat::default();
+        if let Some(out) = stdout {
+            let mut lines = tokio::io::BufReader::new(out).lines();
+            let read = async {
+                while let Ok(Some(l)) = lines.next_line().await {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&l) {
+                        probe.apply(&v);
+                        if probe.offers().is_some() {
+                            break;
+                        }
+                    }
+                }
+            };
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(20), read).await;
+        }
+        let _ = child.start_kill();
+        let mut dm = d.borrow_mut();
+        let Some(o) = probe.offers() else { return };
+        dm.offers.entry("claude".into()).or_insert(o.clone());
+        let claude: Vec<String> = dm.store.sessions.iter().filter(|s| s.agent == Agent::Claude).map(|s| s.id.clone()).collect();
+        let mut touched = vec![];
+        for id in claude {
+            if let Some(c) = dm.chats.get_mut(&id) {
+                c.adopt(&o);
+                if c.dirty() {
+                    touched.push(id);
+                }
+            }
+        }
+        drop(dm);
+        for id in touched {
+            flush_soon(&d, &id);
+        }
+    });
+}
+
+/// Whether base64 `data` decodes to an image of `media_type` (its first bytes say so).
+fn image_ok(media_type: &str, data: &str) -> bool {
+    use base64::Engine;
+    let head: String = data.chars().take(24).collect();
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&head[..head.len() / 4 * 4]) else { return false };
+    if base64::engine::general_purpose::STANDARD.decode(data).is_err() {
+        return false;
+    }
+    match media_type {
+        "image/png" => bytes.starts_with(b"\x89PNG"),
+        "image/jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+        "image/gif" => bytes.starts_with(b"GIF8"),
+        "image/webp" => bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        _ => false,
+    }
 }
 
 /// The input of a session's running chat process.
@@ -1285,6 +1424,15 @@ fn title_from(prompt: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::image_ok;
+
+    #[test]
+    fn an_image_must_be_what_it_says() {
+        assert!(image_ok("image/png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"));
+        assert!(!image_ok("image/jpeg", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"), "a PNG called a JPEG");
+        assert!(!image_ok("image/png", "not base64 at all!"));
+    }
+
     use super::*;
 
     #[test]

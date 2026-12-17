@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 17
+    public static let protocolVersion: UInt32 = 18
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -183,6 +183,10 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
         /// It asks to use a tool; `allowed` once answered.
         case ask(request: String, tool: String, title: String, arg: String, allowed: Bool?)
         case meta(String)
+        /// The agent thinking (may be empty when it keeps it to itself); `took` ms once done, 0 while thinking.
+        case thinking(String, took: UInt32)
+        /// A turn that went wrong, in words.
+        case error(String)
     }
 
     /// A tool call.
@@ -222,19 +226,23 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
 
     /// When it was sent, Unix milliseconds: for your messages (0 when not known).
     public let sent: UInt64
+    /// Small previews (base64 JPEG/PNG) of the images sent with your message.
+    public let images: [String]
 
-    public init(id: UInt32, kind: Kind, sent: UInt64 = 0) {
+    public init(id: UInt32, kind: Kind, sent: UInt64 = 0, images: [String] = []) {
         self.id = id
         self.kind = kind
         self.sent = sent
+        self.images = images
     }
 
-    private enum K: String, CodingKey { case id, kind, sent, text, tool, arg, result, failed, diff, added, removed, note, output, at, took, todos, request, title, allowed, agent, command }
+    private enum K: String, CodingKey { case id, kind, sent, images, text, tool, arg, result, failed, diff, added, removed, note, output, at, took, todos, request, title, allowed, agent, command }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(UInt32.self, forKey: .id)
         sent = try c.decodeIfPresent(UInt64.self, forKey: .sent) ?? 0
+        images = try c.decodeIfPresent([String].self, forKey: .images) ?? []
         let text = { try c.decodeIfPresent(String.self, forKey: .text) ?? "" }
         switch try c.decode(String.self, forKey: .kind) {
         case "user": kind = .user(try text())
@@ -254,8 +262,88 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
                         title: try c.decode(String.self, forKey: .title), arg: try c.decodeIfPresent(String.self, forKey: .arg) ?? "",
                         allowed: try c.decodeIfPresent(Bool.self, forKey: .allowed))
         case "meta": kind = .meta(try text())
+        case "thinking": kind = .thinking(try text(), took: try c.decodeIfPresent(UInt32.self, forKey: .took) ?? 0)
+        case "error": kind = .error(try text())
         default: kind = .meta("")  // a newer daemon's kind of item: shown as nothing
         }
+    }
+}
+
+/// An image to send with a message: base64 data, and a small preview kept in the conversation.
+public struct ChatImage: Sendable, Equatable {
+    public var mediaType: String
+    public var data: String
+    public var preview: String
+    public init(mediaType: String, data: String, preview: String = "") { (self.mediaType, self.data, self.preview) = (mediaType, data, preview) }
+}
+
+/// A model, effort level or permission mode an agent offers.
+public struct ChatChoice: Sendable, Equatable, Hashable, Decodable, Identifiable {
+    public let id: String
+    public let name: String
+    public let detail: String
+    public init(id: String, name: String, detail: String = "") { (self.id, self.name, self.detail) = (id, name, detail) }
+    private enum K: String, CodingKey { case id, name, detail }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        (id, name, detail) = (try c.decode(String.self, forKey: .id), try c.decode(String.self, forKey: .name), try c.decodeIfPresent(String.self, forKey: .detail) ?? "")
+    }
+}
+
+/// A slash command or skill: `/name hint`.
+public struct ChatCommand: Sendable, Equatable, Hashable, Decodable {
+    public let name: String
+    public let detail: String
+    public let hint: String
+    public init(name: String, detail: String = "", hint: String = "") { (self.name, self.detail, self.hint) = (name, detail, hint) }
+    private enum K: String, CodingKey { case name, detail, hint }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        (name, detail, hint) = (try c.decode(String.self, forKey: .name), try c.decodeIfPresent(String.self, forKey: .detail) ?? "", try c.decodeIfPresent(String.self, forKey: .hint) ?? "")
+    }
+}
+
+/// How full the context window is, and with what (largest first).
+public struct ChatContext: Sendable, Equatable, Decodable {
+    public struct Part: Sendable, Equatable, Decodable { public let name: String; public let tokens: UInt64
+        public init(name: String, tokens: UInt64) { (self.name, self.tokens) = (name, tokens) } }
+    public let used: UInt64
+    public let max: UInt64
+    public let parts: [Part]
+    public init(used: UInt64, max: UInt64, parts: [Part] = []) { (self.used, self.max, self.parts) = (used, max, parts) }
+    private enum K: String, CodingKey { case used, max, parts }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        (used, max, parts) = (try c.decode(UInt64.self, forKey: .used), try c.decode(UInt64.self, forKey: .max), try c.decodeIfPresent([Part].self, forKey: .parts) ?? [])
+    }
+    /// 0–1.
+    public var fraction: Double { max == 0 ? 0 : min(1, Double(used) / Double(max)) }
+}
+
+/// What a chat's agent offers and what's chosen. Empty lists: it offers none. An empty choice: its default.
+public struct ChatInfo: Sendable, Equatable, Decodable {
+    public var models: [ChatChoice] = []
+    public var model = ""
+    public var efforts: [ChatChoice] = []
+    public var effort = ""
+    public var modes: [ChatChoice] = []
+    public var mode = ""
+    public var commands: [ChatCommand] = []
+    public var context: ChatContext?
+    public var images = false
+    public init() {}
+    private enum K: String, CodingKey { case models, model, efforts, effort, modes, mode, commands, context, images }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        models = try c.decodeIfPresent([ChatChoice].self, forKey: .models) ?? []
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        efforts = try c.decodeIfPresent([ChatChoice].self, forKey: .efforts) ?? []
+        effort = try c.decodeIfPresent(String.self, forKey: .effort) ?? ""
+        modes = try c.decodeIfPresent([ChatChoice].self, forKey: .modes) ?? []
+        mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? ""
+        commands = try c.decodeIfPresent([ChatCommand].self, forKey: .commands) ?? []
+        context = try c.decodeIfPresent(ChatContext.self, forKey: .context)
+        images = try c.decodeIfPresent(Bool.self, forKey: .images) ?? false
     }
 }
 
@@ -294,7 +382,9 @@ public enum ClientMsg: Sendable, Equatable {
     case diff(folder: UInt32, path: String)
     case chatAttach(session: String)
     case chatDetach(session: String)
-    case chatSend(session: String, text: String)
+    case chatSend(session: String, text: String, images: [ChatImage] = [])
+    /// Change the model, effort or permission mode (nil: unchanged), from the next message.
+    case chatSet(session: String, model: String? = nil, effort: String? = nil, mode: String? = nil)
     case chatAnswer(session: String, request: String, allow: Bool)
     case chatInterrupt(session: String)
     case setView(session: String, chat: Bool)
@@ -341,7 +431,11 @@ public enum ClientMsg: Sendable, Equatable {
         case let .diff(folder, path): ["type": "diff", "folder": folder, "path": path]
         case let .chatAttach(session): ["type": "chatAttach", "session": session]
         case let .chatDetach(session): ["type": "chatDetach", "session": session]
-        case let .chatSend(session, text): ["type": "chatSend", "session": session, "text": text]
+        case let .chatSend(session, text, images):
+            ["type": "chatSend", "session": session, "text": text,
+             "images": images.map { ["mediaType": $0.mediaType, "data": $0.data, "preview": $0.preview] }]
+        case let .chatSet(session, model, effort, mode):
+            ["type": "chatSet", "session": session, "model": model as Any? ?? null, "effort": effort as Any? ?? null, "mode": mode as Any? ?? null]
         case let .chatAnswer(session, request, allow): ["type": "chatAnswer", "session": session, "request": request, "allow": allow]
         case let .chatInterrupt(session): ["type": "chatInterrupt", "session": session]
         case let .setView(session, chat): ["type": "setView", "session": session, "chat": chat]
@@ -419,6 +513,8 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case diffed(folder: UInt32, path: String, lines: [String], truncated: Bool)
     /// A chat's items: all of them when `reset`, else the changed and new ones.
     case chat(session: String, items: [ChatItem], reset: Bool)
+    /// What a chat's agent offers and what's chosen; how full its context is.
+    case chatInfo(session: String, info: ChatInfo)
     /// A terminal's last lines as text.
     case peek(id: UInt32, lines: [String])
     case found(query: String, archived: Bool?, hits: [SearchHit])
@@ -438,7 +534,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case relayPairing(name: String, digits: String)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter, agentPaths, agents, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, info, lines, query, hits, archived, archiveAfter, agentPaths, agents, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -462,6 +558,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
         case "chat":
             self = .chat(session: try c.decode(String.self, forKey: .session), items: try c.decode([ChatItem].self, forKey: .items),
                          reset: try c.decode(Bool.self, forKey: .reset))
+        case "chatInfo": self = .chatInfo(session: try c.decode(String.self, forKey: .session), info: try c.decode(ChatInfo.self, forKey: .info))
         case "peek": self = .peek(id: try c.decode(UInt32.self, forKey: .id), lines: try c.decode([String].self, forKey: .lines))
         case "prefs":
             let paths = try c.decodeIfPresent([String: String].self, forKey: .agentPaths) ?? [:]

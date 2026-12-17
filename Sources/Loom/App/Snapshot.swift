@@ -14,13 +14,21 @@ enum Snapshot {
     static var relay: Bool { CommandLine.arguments.contains("--snapshot-relay") }
     /// `--snapshot-welcome hello|bring|keys|agents|look|start`: with the welcome open on that step.
     static var welcome: String? { argument("--snapshot-welcome") }
+    /// `--snapshot-draft <text>`: see `runIfRequested`.
 
     @MainActor static func runIfRequested() {
         guard let path else { return }
         let delay = Double(argument("--snapshot-after") ?? "") ?? 3
         if let look = argument("--snapshot-appearance") { NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua) }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(delay))
+            // `--snapshot-draft <text>`: the open chat's reply box holds this (for its `/` and `@` lists).
+            if let draft = argument("--snapshot-draft") {
+                try? await Task.sleep(for: .seconds(max(0, delay - 1.5)))
+                if let id = Workspace.shared.selected { Workspace.shared.drafts[id] = draft }
+                try? await Task.sleep(for: .seconds(1.5))
+            } else {
+                try? await Task.sleep(for: .seconds(delay))
+            }
             do {
                 let content = try await SCShareableContent.currentProcess
                 guard let window = target,

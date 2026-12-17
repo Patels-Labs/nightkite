@@ -49,6 +49,7 @@ enum Render {
         }
         var chat: [ChatItem] = [
             ChatItem(id: 1, kind: .user("Add CSV export to the reports page. Stream rows, don’t buffer the whole table. Add a test.")),
+            ChatItem(id: 100, kind: .thinking("Streaming avoids holding the table in memory.", took: 6000)),
             tool(2, "Read", "app/controllers/reports_controller.rb", "212 lines", [], 0),
             tool(3, "Grep", "def index", "3 matches", [], 0),
             ChatItem(id: 4, kind: .text("Export streams rows with `CSV::Writer` in batches of 500, so memory stays flat on large reports. Sorting by date needs an index, so I added a migration.")),
@@ -62,7 +63,16 @@ enum Render {
                      "• Added app/exports/reports_csv.rb (+61)", "• Added test/exports/reports_csv_test.rb (+27)", "• New migration: add_index_reports_created_at", "Waiting for approval…"]
         var grid = Grid()
         grid.apply(screen(cols: 80, rows: 24, lines: lines, dim: [0, 1, 7], cursor: (0, 8)))
-        r.preview(folders: folders, sessions: sessions, chats: ["csv": chat], grids: [7: grid], via: "direct over Tailscale")
+        var info = ChatInfo()
+        info.models = [ChatChoice(id: "opus", name: "Opus 5.5"), ChatChoice(id: "haiku", name: "Haiku 5.5")]
+        info.model = "opus"
+        info.efforts = [ChatChoice(id: "high", name: "High")]
+        info.effort = "high"
+        info.modes = [ChatChoice(id: "default", name: "Ask before edits")]
+        info.mode = "default"
+        info.context = ChatContext(used: 53000, max: 1_000_000)
+        info.images = true
+        r.preview(folders: folders, sessions: sessions, chats: ["csv": chat], info: ["csv": info], grids: [7: grid], via: "direct over Tailscale")
         return r
     }
 

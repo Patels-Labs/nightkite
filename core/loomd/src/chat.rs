@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use loom_proto::{ChatItem, ChatKind, DaemonMsg, Reply, SessionState, Todo, TodoState};
+use loom_proto::{ChatChoice, ChatCommand, ChatContext, ChatImage, ChatInfo, ChatItem, ChatKind, ChatPart, DaemonMsg, Reply, SessionState, Todo, TodoState};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
@@ -52,6 +52,46 @@ pub struct Chat {
     pub acp: Option<acp::Acp>,
     /// Lines to send the agent, made while reading its output (an ACP agent's requests get replies).
     pub outbox: Vec<String>,
+    /// What the agent offers and what's chosen, for the app's controls.
+    pub info: ChatInfo,
+    info_changed: bool,
+    /// Choices made while the agent couldn't take them (ended, or mid-turn): applied when it can.
+    wanted: Wanted,
+    /// The thinking block streaming in now, and when it started.
+    thinking: Option<(u32, u64)>,
+    /// The model's name as people know it ("Opus 5.5"), for the end of a turn.
+    model_name: String,
+    /// Claude's models: its id for a model (`claude-opus-5-5`) → (Loom's choice id, name, effort levels).
+    resolved: Vec<(String, String, String, Vec<String>)>,
+    /// Slash commands Loom sent itself (`/effort`): their reply and end are kept out of the conversation.
+    quiet: u32,
+    /// Images for the message an ended session starts again with.
+    pub next_images: Vec<ChatImage>,
+    /// What it offers changed since the daemon last remembered it.
+    offers_changed: bool,
+}
+
+#[derive(Default, Clone)]
+struct Wanted {
+    model: Option<String>,
+    effort: Option<String>,
+    mode: Option<String>,
+}
+
+/// Claude Code's permission modes Loom offers, in its words.
+const CLAUDE_MODES: [(&str, &str, &str); 4] = [
+    ("default", "Ask before edits", "Asks before each edit and command"),
+    ("acceptEdits", "Accept edits", "Edits files without asking; asks before commands"),
+    ("plan", "Plan first", "Reads and plans; changes nothing until you approve"),
+    ("auto", "Auto", "Asks only before risky or irreversible actions"),
+];
+
+/// An effort level's name: Claude's ids are short.
+fn effort_name(id: &str) -> String {
+    match id {
+        "xhigh" => "Extra".into(),
+        _ => id.chars().take(1).flat_map(char::to_uppercase).chain(id.chars().skip(1)).collect(),
+    }
 }
 
 impl Chat {
@@ -69,15 +109,17 @@ impl Chat {
         Some(&mut self.items[i].kind)
     }
 
+    #[cfg(test)]
     pub fn user(&mut self, text: &str) {
-        self.user_at(text, now_ms());
+        self.user_at(text, now_ms(), vec![]);
     }
 
-    /// Your message, sent at `at` (Unix ms; 0 when not known).
-    fn user_at(&mut self, text: &str, at: u64) {
+    /// Your message, sent at `at` (Unix ms; 0 when not known), with previews of its images.
+    fn user_at(&mut self, text: &str, at: u64, images: Vec<String>) {
         self.streaming = None;
+        self.end_thinking(at);
         self.stopping = false; // a stop that never landed (the turn had already ended) isn't this turn's
-        let id = self.push(ChatKind::User { text: cap(text, MAX_TEXT) });
+        let id = self.push(ChatKind::User { text: cap(text, MAX_TEXT), images });
         if let Some(last) = self.items.last_mut().filter(|i| i.id == id) {
             last.sent = at;
         }
@@ -110,7 +152,22 @@ impl Chat {
                 let e = &v["event"];
                 match e.get("type").and_then(Value::as_str)? {
                     "content_block_start" if e["content_block"]["type"] == "text" => {
+                        self.end_thinking(self.when(v));
                         self.streaming = Some(self.push(ChatKind::Text { text: String::new() }));
+                    }
+                    "content_block_start" if e["content_block"]["type"] == "thinking" => {
+                        self.streaming = None;
+                        self.end_thinking(self.when(v));
+                        let id = self.push(ChatKind::Thinking { text: String::new(), took: 0 });
+                        self.thinking = Some((id, self.when(v)));
+                    }
+                    "content_block_delta" if e["delta"]["type"] == "thinking_delta" => {
+                        let (id, _) = self.thinking?;
+                        if let Some(ChatKind::Thinking { text, .. }) = self.item(id)
+                            && text.len() < MAX_TEXT
+                        {
+                            text.push_str(&cap(e["delta"]["thinking"].as_str().unwrap_or(""), MAX_TEXT));
+                        }
                     }
                     "content_block_delta" if e["delta"]["type"] == "text_delta" => {
                         let id = self.streaming?;
@@ -126,10 +183,37 @@ impl Chat {
             }
             // One block per message: the whole of what just streamed, or a tool call.
             "assistant" => {
+                // The reply to a command Loom sent itself (`/effort`) isn't part of the conversation.
+                if self.quiet > 0 && v["message"]["model"] == "<synthetic>" {
+                    return None;
+                }
+                if let Some(m) = v["message"]["model"].as_str() {
+                    self.saw_model(m);
+                }
                 let mut state = None;
                 for block in v["message"]["content"].as_array()? {
                     match block.get("type").and_then(Value::as_str) {
+                        Some("thinking") => {
+                            let full = cap(block["thinking"].as_str().unwrap_or(""), MAX_TEXT);
+                            match self.thinking.take() {
+                                Some((id, at)) => {
+                                    let end = self.when(v);
+                                    if let Some(ChatKind::Thinking { text, took }) = self.item(id) {
+                                        if !full.is_empty() {
+                                            *text = full;
+                                        }
+                                        if at > 0 && end > at {
+                                            *took = (end - at).min(u32::MAX as u64) as u32;
+                                        }
+                                    }
+                                }
+                                None => {
+                                    self.push(ChatKind::Thinking { text: full, took: 0 });
+                                }
+                            }
+                        }
                         Some("text") => {
+                            self.end_thinking(self.when(v));
                             let full = cap(block["text"].as_str().unwrap_or(""), MAX_TEXT);
                             match self.streaming.take() {
                                 Some(id) => {
@@ -144,6 +228,7 @@ impl Chat {
                         }
                         Some("tool_use") => {
                             self.streaming = None;
+                            self.end_thinking(self.when(v));
                             let (tool, input) = (s(block, "name"), &block["input"]);
                             if tool == "TodoWrite" {
                                 self.set_plan(input);
@@ -200,17 +285,70 @@ impl Chat {
                 Some((SessionState::NeedsYou, hooks::asks(&tool, Some(&input))))
             }
             "result" => {
+                // The end of a command Loom sent itself: not a turn.
+                if self.quiet > 0 && v["num_turns"].as_u64() == Some(0) {
+                    self.quiet -= 1;
+                    return None;
+                }
                 self.drop_asks(); // the turn is over (or was stopped): nothing left can be answered
+                self.end_thinking(self.when(v));
                 let took = took_words(v["duration_ms"].as_u64().unwrap_or(0) / 1000);
+                let on = if self.model_name.is_empty() { String::new() } else { format!(" · {}", self.model_name) };
                 if std::mem::take(&mut self.stopping) {
                     self.push(ChatKind::Meta { text: format!("Stopped by you after {took}") });
                 } else if v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success" {
                     let why = v["result"].as_str().filter(|r| !r.is_empty()).map(|r| cap(r, MAX_LINE)).unwrap_or_else(|| s(v, "subtype").replace('_', " "));
-                    self.push(ChatKind::Meta { text: format!("Stopped after {took}: {why}") });
+                    self.push(ChatKind::Error { text: format!("Stopped after {took}: {why}") });
                 } else {
-                    self.push(ChatKind::Meta { text: format!("Worked for {took}") });
+                    self.push(ChatKind::Meta { text: format!("Worked for {took}{on}") });
                 }
+                // Between turns: how full the context is now, and any choice that waited for the turn to end.
+                self.outbox.push(context_line());
+                let wanted = std::mem::take(&mut self.wanted);
+                let lines = self.claude_set(wanted);
+                self.outbox.extend(lines);
                 Some((SessionState::Idle, String::new()))
+            }
+            "system" if v["subtype"] == "init" => {
+                if let Some(m) = v["model"].as_str() {
+                    self.saw_model(m);
+                }
+                if let Some(m) = v["permissionMode"].as_str() {
+                    self.set_info(|i| i.mode = m.to_string());
+                }
+                None
+            }
+            "system" if v["subtype"] == "status" => {
+                if let Some(m) = v["permissionMode"].as_str() {
+                    self.set_info(|i| i.mode = m.to_string());
+                }
+                None
+            }
+            "system" if v["subtype"] == "commands_changed" => {
+                let commands = commands(&v["commands"]);
+                self.set_info(|i| i.commands = commands);
+                None
+            }
+            "control_response" => {
+                let r = &v["response"];
+                match r["request_id"].as_str() {
+                    Some("loom-init") => self.claude_ready(&r["response"]),
+                    Some("loom-ctx") => {
+                        let c = &r["response"];
+                        let mut parts: Vec<ChatPart> = c["categories"].as_array().map(Vec::as_slice).unwrap_or_default().iter()
+                            .filter(|p| p["kind"] == "used")
+                            .map(|p| ChatPart { name: cap(p["name"].as_str().unwrap_or(""), 60), tokens: p["tokens"].as_u64().unwrap_or(0) })
+                            .filter(|p| p.tokens > 0)
+                            .collect();
+                        parts.sort_by(|a, b| b.tokens.cmp(&a.tokens));
+                        let context = ChatContext { used: c["totalTokens"].as_u64().unwrap_or(0), max: c["maxTokens"].as_u64().unwrap_or(0), parts };
+                        if context.max > 0 {
+                            self.set_info(|i| i.context = Some(context));
+                        }
+                    }
+                    _ => {}
+                }
+                None
             }
             _ => None,
         }
@@ -239,13 +377,192 @@ impl Chat {
 
     /// The first lines the agent gets.
     pub fn opening(&mut self) -> Vec<String> {
-        if self.acp.is_some() { self.acp_opening() } else { vec![initialize()] }
+        if self.acp.is_some() {
+            return self.acp_opening();
+        }
+        // A new process: nothing of the last one's is still to come, and it starts at its default effort.
+        self.quiet = 0;
+        if self.wanted.effort.is_none() && !self.info.effort.is_empty() {
+            self.wanted.effort = Some(self.info.effort.clone());
+        }
+        let mut lines = vec![initialize(), context_line()];
+        let wanted = std::mem::take(&mut self.wanted);
+        lines.extend(self.claude_set(wanted));
+        lines
     }
 
     /// A message from you: shown, and the lines that send it.
+    #[cfg(test)]
     pub fn send(&mut self, text: &str) -> Vec<String> {
-        self.user(text);
-        if self.acp.is_some() { self.acp_prompt(text) } else { vec![user_line(text)] }
+        self.send_with(text, &[])
+    }
+
+    /// A message with images: shown (with their previews), and the lines that send it.
+    pub fn send_with(&mut self, text: &str, images: &[ChatImage]) -> Vec<String> {
+        self.user_at(text, now_ms(), images.iter().map(|i| i.preview.clone()).filter(|p| !p.is_empty()).collect());
+        if self.acp.is_some() { self.acp_prompt(text, images) } else { vec![user_line(text, images)] }
+    }
+
+    /// A model, effort or mode chosen in the app. `idle`: the agent is between turns (Claude takes `/effort` only
+    /// then, so a change mid-turn waits for its end). Returns the lines to send now.
+    pub fn choose(&mut self, model: Option<String>, effort: Option<String>, mode: Option<String>, running: bool, idle: bool) -> Vec<String> {
+        self.set_info(|i| {
+            if let Some(m) = &model { i.model = m.clone() }
+            if let Some(e) = &effort { i.effort = e.clone() }
+            if let Some(m) = &mode { i.mode = m.clone() }
+        });
+        if let Some(m) = &model {
+            self.model_name = self.info.models.iter().find(|c| &c.id == m).map(|c| c.name.clone()).unwrap_or_default();
+            self.efforts_for(m);
+        }
+        let w = Wanted { model, effort, mode };
+        if !running {
+            self.want(w);
+            return vec![];
+        }
+        if self.acp.is_some() {
+            return self.acp_set(w);
+        }
+        // The mode and model switch at once; effort is a command, which waits for the turn to end.
+        let (now, later) = if idle { (w, Wanted::default()) } else { (Wanted { effort: None, ..w.clone() }, Wanted { effort: w.effort, ..Wanted::default() }) };
+        self.want(later);
+        self.claude_set(now)
+    }
+
+    fn want(&mut self, w: Wanted) {
+        self.wanted.model = w.model.or(self.wanted.model.take());
+        self.wanted.effort = w.effort.or(self.wanted.effort.take());
+        self.wanted.mode = w.mode.or(self.wanted.mode.take());
+    }
+
+    /// The lines that make Claude use these choices.
+    fn claude_set(&mut self, w: Wanted) -> Vec<String> {
+        let mut out = vec![];
+        if let Some(m) = w.model {
+            out.push(json!({ "type": "control_request", "request_id": "loom-model", "request": { "subtype": "set_model", "model": m } }).to_string());
+        }
+        if let Some(m) = w.mode {
+            out.push(json!({ "type": "control_request", "request_id": "loom-mode", "request": { "subtype": "set_permission_mode", "mode": m } }).to_string());
+        }
+        if let Some(e) = w.effort.filter(|e| e.chars().all(|c| c.is_ascii_alphanumeric())) {
+            self.quiet += 1;
+            out.push(user_line(&format!("/effort {}", if e.is_empty() { "auto" } else { &e }), &[]));
+        }
+        out
+    }
+
+    /// Claude answered `initialize`: its models (with their effort levels), commands and permission mode.
+    fn claude_ready(&mut self, r: &Value) {
+        let list = r["models"].as_array().map(Vec::as_slice).unwrap_or_default();
+        self.resolved = list.iter().filter(|m| m["value"] != "default").map(|m| (
+            m["resolvedModel"].as_str().unwrap_or("").to_string(),
+            m["value"].as_str().unwrap_or("").to_string(),
+            m["displayName"].as_str().unwrap_or("").to_string(),
+            m["supportedEffortLevels"].as_array().map(|e| e.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+        )).collect();
+        // Older models ("overflow") stay out of the menu, as in Claude Code's own picker; still known by name above.
+        let models: Vec<ChatChoice> = list.iter().filter(|m| m["value"] != "default" && m["overflow"] != true).map(|m| ChatChoice {
+            id: m["value"].as_str().unwrap_or("").into(),
+            name: cap(m["displayName"].as_str().unwrap_or(""), 60),
+            detail: cap(m["description"].as_str().unwrap_or(""), 120),
+        }).collect();
+        let efforts = self.resolved.first().map(|r| r.3.iter().map(|e| ChatChoice { id: e.clone(), name: effort_name(e), detail: String::new() }).collect()).unwrap_or_default();
+        let auto = list.iter().any(|m| m["supportsAutoMode"] == true);
+        let modes = CLAUDE_MODES.iter().filter(|m| m.0 != "auto" || auto).map(|(id, name, detail)| ChatChoice { id: (*id).into(), name: (*name).into(), detail: (*detail).into() }).collect();
+        let commands = commands(&r["commands"]);
+        let mode = r["current_permission_mode"].as_str().map(str::to_string);
+        self.set_info(|i| {
+            i.models = models;
+            i.efforts = efforts;
+            i.modes = modes;
+            i.commands = commands;
+            i.images = true;
+            if let Some(m) = mode.filter(|_| i.mode.is_empty()) { i.mode = m }
+        });
+        if !self.model_name.is_empty() || self.info.model.is_empty() {
+            return;
+        }
+        let m = self.info.model.clone();
+        self.model_name = self.info.models.iter().find(|c| c.id == m).map(|c| c.name.clone()).unwrap_or_default();
+    }
+
+    /// Claude says which model answers (`claude-opus-5-5`): the choice it is, and its name.
+    fn saw_model(&mut self, resolved: &str) {
+        if let Some((_, id, name, _)) = self.resolved.iter().find(|r| r.0 == resolved).cloned() {
+            self.model_name = name;
+            if self.info.model != id {
+                self.set_info(|i| i.model = id.clone());
+                self.efforts_for(&id);
+            }
+        }
+    }
+
+    /// What this agent offered in another chat (or a quick look at it), while this one hasn't started: so the
+    /// app's controls and `/` list work before the first message.
+    pub fn adopt(&mut self, o: &ChatInfo) {
+        if !self.info.models.is_empty() || !self.info.commands.is_empty() {
+            return;
+        }
+        self.set_info(|i| {
+            i.models = o.models.clone();
+            i.efforts = o.efforts.clone();
+            i.modes = o.modes.clone();
+            i.commands = o.commands.clone();
+            i.images = o.images;
+            if i.mode.is_empty() { i.mode = o.mode.clone() }
+        });
+    }
+
+    /// What it offers, once it changed, to remember for its other chats (not what's chosen here, nor this context).
+    pub fn take_offers(&mut self) -> Option<ChatInfo> {
+        std::mem::take(&mut self.offers_changed).then(|| self.offers()).flatten()
+    }
+
+    /// What it offers (not what's chosen here, nor this context).
+    pub fn offers(&self) -> Option<ChatInfo> {
+        (!self.info.models.is_empty() || !self.info.commands.is_empty()).then(|| ChatInfo {
+            models: self.info.models.clone(),
+            efforts: self.info.efforts.clone(),
+            modes: self.info.modes.clone(),
+            commands: self.info.commands.clone(),
+            images: self.info.images,
+            mode: "default".into(),
+            ..ChatInfo::default()
+        })
+    }
+
+    fn set_info(&mut self, f: impl FnOnce(&mut ChatInfo)) {
+        let before = self.info.clone();
+        f(&mut self.info);
+        if self.info != before {
+            self.info_changed = true;
+            if self.info.models != before.models || self.info.commands != before.commands || self.info.modes != before.modes || self.info.efforts != before.efforts {
+                self.offers_changed = true;
+            }
+        }
+    }
+
+    /// Effort levels follow the model (Claude's differ by model).
+    fn efforts_for(&mut self, model: &str) {
+        let Some(levels) = self.resolved.iter().find(|r| r.1 == model).map(|r| r.3.clone()) else { return };
+        if levels.is_empty() {
+            return;
+        }
+        self.set_info(|i| {
+            i.efforts = levels.iter().map(|e| ChatChoice { id: e.clone(), name: effort_name(e), detail: String::new() }).collect();
+            if !i.effort.is_empty() && !levels.contains(&i.effort) { i.effort.clear() }
+        });
+    }
+
+    /// The thinking that was streaming is over (at `end`, Unix ms): how long it took.
+    fn end_thinking(&mut self, end: u64) {
+        let Some((id, at)) = self.thinking.take() else { return };
+        if let Some(ChatKind::Thinking { took, .. }) = self.item(id)
+            && at > 0
+            && end > at
+        {
+            *took = (end - at).min(u32::MAX as u64) as u32;
+        }
     }
 
     /// Stops the turn.
@@ -299,6 +616,7 @@ impl Chat {
         for f in frames(session, &self.items, true) {
             let _ = tx.send(f);
         }
+        let _ = tx.send(info_frame(session, &self.info));
         self.conns.insert(conn, tx);
     }
 
@@ -309,6 +627,10 @@ impl Chat {
     /// Sends what changed since the last flush to every follower.
     pub fn flush(&mut self, session: &str) {
         self.flush_pending = false;
+        if std::mem::take(&mut self.info_changed) {
+            let f = info_frame(session, &self.info);
+            self.conns.retain(|_, tx| tx.send(f.clone()).is_ok());
+        }
         let changed: Vec<ChatItem> = std::mem::take(&mut self.changed).into_iter().filter_map(|id| self.items.iter().rev().find(|it| it.id == id).cloned()).collect();
         if changed.is_empty() {
             return;
@@ -318,8 +640,29 @@ impl Chat {
     }
 
     pub fn dirty(&self) -> bool {
-        !self.changed.is_empty()
+        !self.changed.is_empty() || self.info_changed
     }
+}
+
+fn info_frame(session: &str, info: &ChatInfo) -> Vec<u8> {
+    loom_proto::control(&Reply { req: None, msg: DaemonMsg::ChatInfo { session: session.into(), info: info.clone() } })
+}
+
+/// An agent's slash commands, as Claude Code lists them (its skills among them).
+fn commands(list: &Value) -> Vec<ChatCommand> {
+    list.as_array().map(Vec::as_slice).unwrap_or_default().iter().take(500).map(|c| {
+        let mut detail = c["description"].as_str().unwrap_or("").to_string();
+        if let Some(end) = c["descriptionEnding"].as_str().filter(|e| !e.is_empty()) {
+            detail = detail.strip_suffix(end).unwrap_or(&detail).to_string();
+        }
+        let first = detail.split(". ").next().unwrap_or("").trim_end_matches('.').to_string();
+        ChatCommand { name: cap(c["name"].as_str().unwrap_or(""), 60), detail: cap(&first, 140), hint: cap(c["argumentHint"].as_str().unwrap_or(""), 60) }
+    }).filter(|c| !c.name.is_empty()).collect()
+}
+
+/// Asks Claude how full its context window is (answered as `loom-ctx`).
+fn context_line() -> String {
+    json!({ "type": "control_request", "request_id": "loom-ctx", "request": { "subtype": "get_context_usage" } }).to_string()
 }
 
 /// Items as `Chat` messages of at most ~512 KB each. A reset with no items is still one message.
@@ -522,7 +865,7 @@ impl Chat {
                         _ => vec![],
                     };
                     for t in typed.into_iter().filter(|t| !t.trim().is_empty() && !t.trim_start().starts_with('<')) {
-                        c.user_at(t, v["timestamp"].as_str().and_then(iso_ms).unwrap_or(0));
+                        c.user_at(t, v["timestamp"].as_str().and_then(iso_ms).unwrap_or(0), vec![]);
                     }
                     c.apply(&v);
                 }
@@ -551,13 +894,25 @@ pub fn command(session: &str, resume: bool) -> String {
     )
 }
 
+/// Starts Claude just to ask what it offers (models, commands): no message is sent, so it saves no conversation.
+pub fn probe_command() -> String {
+    "exec \"${LOOM_CLAUDE:-claude}\" -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio".into()
+}
+
 /// The first line every chat process gets.
 pub fn initialize() -> String {
     json!({ "type": "control_request", "request_id": "loom-init", "request": { "subtype": "initialize", "hooks": null } }).to_string()
 }
 
-pub fn user_line(text: &str) -> String {
-    json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" }).to_string()
+pub fn user_line(text: &str, images: &[ChatImage]) -> String {
+    let content = if images.is_empty() {
+        json!(text)
+    } else {
+        let mut parts: Vec<Value> = images.iter().map(|i| json!({ "type": "image", "source": { "type": "base64", "media_type": i.media_type, "data": i.data } })).collect();
+        parts.push(json!({ "type": "text", "text": text }));
+        Value::Array(parts)
+    };
+    json!({ "type": "user", "message": { "role": "user", "content": content }, "parent_tool_use_id": null, "session_id": "" }).to_string()
 }
 
 /// The SDK's interrupt: tried against Claude Code 2.1, the turn ends at once with an `error_during_execution` result.
@@ -678,7 +1033,7 @@ mod tests {
         assert_eq!(
             kinds(&c),
             vec![
-                ChatKind::User { text: "write a file".into() },
+                ChatKind::User { text: "write a file".into(), images: vec![] },
                 ChatKind::Text { text: "Writing it.".into() },
                 ChatKind::Tool { tool: "Write".into(), arg: "/a/b.txt".into(), result: Some("File created".into()), failed: false, diff: vec!["+hi".into(), "+there".into()], added: 2, removed: 0, note: String::new(), output: vec![], at: 0, took: 0 },
                 ChatKind::Ask { request: "r1".into(), tool: "Write".into(), title: "Allow Claude to edit this file?".into(), arg: "/a/b.txt".into(), allowed: Some(true) },
@@ -708,7 +1063,8 @@ mod tests {
         assert_eq!(
             kinds(&c),
             vec![
-                ChatKind::User { text: "Fix the bug".into() },
+                ChatKind::User { text: "Fix the bug".into(), images: vec![] },
+                ChatKind::Thinking { text: "hm".into(), took: 0 },
                 ChatKind::Tool { tool: "Bash".into(), arg: "make".into(), result: Some("built".into()), failed: false, diff: vec![], added: 0, removed: 0, note: String::new(), output: vec!["built".into()], at: 0, took: 0 },
                 ChatKind::Text { text: "Done.".into() },
             ]
@@ -722,7 +1078,7 @@ mod tests {
         for _ in 0..8 {
             c.user(&"x".repeat(300_000));
         }
-        assert!(c.items.iter().all(|i| matches!(&i.kind, ChatKind::User { text } if text.len() <= MAX_TEXT + 3)));
+        assert!(c.items.iter().all(|i| matches!(&i.kind, ChatKind::User { text, .. } if text.len() <= MAX_TEXT + 3)));
         let fs = frames("s", &c.items, true);
         assert!(fs.len() > 1 && fs.iter().all(|f| f.len() < loom_proto::MAX_FRAME));
         assert_eq!(frames("s", &[], true).len(), 1, "an empty chat still resets");
@@ -737,4 +1093,45 @@ mod tests {
         let sub = serde_json::json!({"type":"assistant","parent_tool_use_id":"t9","message":{"content":[{"type":"text","text":"inner"}]}});
         assert_eq!(c.apply(&sub), None);
     }
+
+    #[test]
+    fn claude_says_what_it_offers_thinks_out_loud_and_keeps_its_own_commands_quiet() {
+        let ev = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        let mut c = Chat::default();
+        c.apply(&ev(r#"{"type":"control_response","response":{"subtype":"success","request_id":"loom-init","response":{"current_permission_mode":"default","models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default"},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"Best for everyday","supportedEffortLevels":["low","xhigh","max"],"supportsAutoMode":true},{"value":"haiku","resolvedModel":"claude-haiku-5-5","displayName":"Haiku 5.5","supportedEffortLevels":["low"]},{"value":"claude-opus-4-8","resolvedModel":"claude-opus-4-8","displayName":"Opus 4.8","overflow":true}],"commands":[{"name":"compact","description":"Free up context. Then more. (user)","descriptionEnding":" (user)","argumentHint":"[instructions]"}]}}}"#));
+        assert_eq!(c.info.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["opus", "haiku"], "the default alias and older models are left out");
+        assert_eq!(c.info.efforts.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Low", "Extra", "Max"]);
+        assert_eq!(c.info.modes.len(), 4, "auto is offered when a model supports it");
+        assert_eq!((c.info.mode.as_str(), c.info.commands[0].detail.as_str(), c.info.commands[0].hint.as_str()), ("default", "Free up context", "[instructions]"));
+        c.apply(&ev(r#"{"type":"system","subtype":"init","model":"claude-haiku-5-5","permissionMode":"plan"}"#));
+        assert_eq!((c.info.model.as_str(), c.info.mode.as_str()), ("haiku", "plan"));
+        // Thinking streams into its own item, which is done when the words begin.
+        c.apply(&ev(r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}"#));
+        c.apply(&ev(r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Hmm, a race."}}}"#));
+        c.apply(&ev(r#"{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}"#));
+        assert!(matches!(&c.items[0].kind, ChatKind::Thinking { text, .. } if text == "Hmm, a race."));
+        assert!(c.thinking.is_none());
+        // Effort is a command: chosen mid-turn it waits; its reply and end stay out of the conversation.
+        assert!(c.choose(None, Some("max".into()), Some("acceptEdits".into()), true, false).iter().all(|l| !l.contains("/effort")));
+        let n = c.items.len();
+        c.apply(&ev(r#"{"type":"result","subtype":"success","num_turns":1,"duration_ms":7000}"#));
+        assert!(matches!(&c.items[n].kind, ChatKind::Meta { text } if text == "Worked for 7s · Haiku 5.5"));
+        assert!(c.outbox.iter().any(|l| l.contains("/effort max")), "the waiting effort goes once the turn ends");
+        c.apply(&ev(r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Set effort level to max"}]}}"#));
+        c.apply(&ev(r#"{"type":"result","subtype":"success","num_turns":0,"duration_ms":0}"#));
+        assert_eq!(c.items.len(), n + 1, "nothing of the /effort exchange shows");
+        c.apply(&ev(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"duration_ms":1000,"result":"Overloaded"}"#));
+        assert!(matches!(&c.items.last().unwrap().kind, ChatKind::Error { text } if text.ends_with("Overloaded")));
+        c.apply(&ev(r#"{"type":"control_response","response":{"request_id":"loom-ctx","response":{"totalTokens":53000,"maxTokens":1000000,"categories":[{"name":"Messages","tokens":9000,"kind":"used"},{"name":"Free space","tokens":900000,"kind":"free"},{"name":"System tools","tokens":24000,"kind":"used"}]}}}"#));
+        let ctx = c.info.context.clone().unwrap();
+        assert_eq!((ctx.used, ctx.max, ctx.parts[0].name.as_str(), ctx.parts.len()), (53000, 1000000, "System tools", 2));
+    }
+
+    #[test]
+    fn images_go_before_the_words() {
+        let l: Value = serde_json::from_str(&user_line("what's this?", &[ChatImage { media_type: "image/png".into(), data: "AAAA".into(), preview: String::new() }])).unwrap();
+        assert_eq!(l["message"]["content"][0]["source"]["media_type"], "image/png");
+        assert_eq!(l["message"]["content"][1]["text"], "what's this?");
+    }
+
 }

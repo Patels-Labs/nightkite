@@ -47,7 +47,7 @@
    "version": "0.22.1",
    "license": "MIT OR Apache-2.0",
    "url": "https://github.com/marshallpierce/rust-base64",
-   "direct": false
+   "direct": true
   },
   {
    "name": "base64ct",

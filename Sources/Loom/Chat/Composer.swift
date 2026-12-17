@@ -1,0 +1,351 @@
+import AppKit
+import LoomKit
+import Shuttle
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Something going with the next message: an image (sent to agents that take them), a file (mentioned by path, so
+/// the agent reads it), or a long paste (folded into a chip so the box stays readable).
+struct Attachment: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case image(ChatImage, NSImage)
+        case file(String)
+        case paste(String)
+    }
+
+    let id = UUID()
+    let kind: Kind
+
+    static func == (a: Attachment, b: Attachment) -> Bool { a.id == b.id }
+
+    /// A file from Finder or the Files pane: an image when it is one, else a file to mention.
+    static func from(_ url: URL) -> Attachment? {
+        if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image), let image = NSImage(contentsOf: url) {
+            return from(image)
+        }
+        return url.isFileURL ? Attachment(kind: .file(url.path)) : nil
+    }
+
+    /// An image, made small enough to send (a message is one 1 MB frame, so each stays under ~200 KB), with a
+    /// preview for the conversation.
+    static func from(_ image: NSImage) -> Attachment? {
+        let tries: [(CGFloat, CGFloat)] = [(1568, 0.8), (1568, 0.6), (1200, 0.6), (900, 0.55), (700, 0.5)]
+        guard let data = tries.lazy.compactMap({ encode(image, max: $0.0, quality: $0.1) }).first(where: { $0.count <= maxBytes }),
+              let preview = encode(image, max: 160, quality: 0.7) else { return nil }
+        return Attachment(kind: .image(ChatImage(mediaType: "image/jpeg", data: data.base64EncodedString(), preview: preview.base64EncodedString()), image))
+    }
+
+    private static func encode(_ image: NSImage, max: CGFloat, quality: CGFloat) -> Data? {
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let w = CGFloat(cg.width), h = CGFloat(cg.height), k = min(1, max / Swift.max(w, h))
+        let size = NSSize(width: (w * k).rounded(), height: (h * k).rounded())
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor.white.setFill()
+        NSRect(origin: .zero, size: size).fill()  // JPEG has no alpha: transparent parts read as white, not black
+        NSGraphicsContext.current?.imageInterpolation = .high
+        NSImage(cgImage: cg, size: size).draw(in: NSRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: quality])
+    }
+
+    /// Bytes of one image as sent (base64 grows it by a third); a message's images share well under 1 MB.
+    static let maxBytes = 150_000
+    /// All of a message's images, base64.
+    static func size(_ all: [Attachment]) -> Int {
+        all.reduce(0) { n, a in if case let .image(i, _) = a.kind { n + i.data.count + i.preview.count } else { n } }
+    }
+
+    /// Pastes longer than this fold into a chip.
+    static func isLong(_ text: String) -> Bool { text.count > 1200 || text.split(separator: "\n", omittingEmptySubsequences: false).count > 15 }
+}
+
+/// What `/` or `@` is asking for, read from the end of the draft.
+enum Trigger: Equatable {
+    case command(String)
+    case mention(String)
+
+    static func of(_ draft: String) -> Trigger? {
+        if draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) { return .command(String(draft.dropFirst())) }
+        guard let last = draft.split(omittingEmptySubsequences: false, whereSeparator: \.isWhitespace).last, last.hasPrefix("@") else { return nil }
+        return .mention(String(last.dropFirst()))
+    }
+}
+
+/// A list that opens above the composer (commands, files). The lens follows the keyboard and the pointer
+/// (`motion.follow`); it appears from the composer's corner (`scale.appear`, `motion.bouncy`).
+struct PickList: View {
+    struct Row: Identifiable, Equatable {
+        let id: String
+        let symbol: String?
+        let mark: String?
+        let title: String
+        let match: String
+        let detail: String
+        let trailing: String
+    }
+
+    let title: String
+    let rows: [Row]
+    @Binding var selected: Int
+    let hints: [String]
+    let pick: (Row) -> Void
+    @Namespace private var lens
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).loomText(.headline).frame(height: Height.h24).padding(.horizontal, Space.s12)
+            if rows.isEmpty {
+                Text("Nothing matches").foregroundStyle(.secondary).frame(height: 34).padding(.horizontal, Space.s12)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                            line(row, on: i == selected)
+                                .id(i)
+                                .contentShape(Rectangle())
+                                .onHover { if $0 { withAnimation(Motion.follow.animation) { selected = i } } }
+                                .onTapGesture { pick(row) }
+                        }
+                    }
+                }
+                .frame(height: rows.prefix(7).reduce(0) { $0 + ($1.detail.isEmpty ? 34 : 42) })
+                .onChange(of: selected) { _, i in proxy.scrollTo(i) }
+            }
+            HStack(spacing: Space.s12) { ForEach(hints, id: \.self) { Text($0) } }
+                .loomText(.footnote).frame(height: Height.h28).padding(.horizontal, Space.s12)
+        }
+        .padding(6)
+        .frame(width: 440, alignment: .leading)
+        .glassSurface(radius: Radius.lg)
+    }
+
+    private func line(_ row: Row, on: Bool) -> some View {
+        HStack(spacing: 10) {
+            Group {
+                if let s = row.symbol { Image(systemName: s).font(.system(size: 13)) } else { Text(row.mark ?? "").font(.system(size: 13, weight: .semibold, design: .monospaced)) }
+            }
+            .foregroundStyle(.secondary).frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(Self.bold(row.title, row.match)).lineLimit(1)
+                if !row.detail.isEmpty { Text(row.detail).loomText(.footnote).lineLimit(1) }
+            }
+            Spacer(minLength: 0)
+            if !row.trailing.isEmpty { Text(row.trailing).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary) }
+        }
+        .padding(.horizontal, Space.s12)
+        .frame(maxWidth: .infinity, minHeight: row.detail.isEmpty ? 34 : 42)
+        .background {
+            if on { RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(Color.primary.opacity(0.1)).matchedGeometryEffect(id: "lens", in: lens) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
+    }
+
+    /// The matched part of a name in bold.
+    static func bold(_ s: String, _ q: String) -> AttributedString {
+        var a = AttributedString(s)
+        guard !q.isEmpty, let r = s.range(of: q, options: .caseInsensitive), let ar = Range(r, in: a) else { return a }
+        a[ar].font = .system(size: 13, weight: .semibold)
+        return a
+    }
+}
+
+/// Model and effort: a glass popover (it holds a segmented control). What's offered comes from the agent.
+struct ModelPopover: View {
+    let info: ChatInfo
+    let fast: Bool
+    let choose: (_ model: String?, _ effort: String?) -> Void
+    let openTerminal: () -> Void
+    @State private var hover: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !info.models.isEmpty {
+                Text("Model").loomText(.headline).frame(height: Height.h24).padding(.horizontal, Space.s12)
+                ForEach(info.models) { m in
+                    Button { choose(m.id, nil) } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(m.name)
+                                if !m.detail.isEmpty { Text(m.detail).loomText(.footnote).lineLimit(1) }
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "checkmark").font(.system(size: 13)).foregroundStyle(Ink.ink.color).opacity(m.id == info.model ? 1 : 0)
+                        }
+                        .padding(.horizontal, Space.s12)
+                        .frame(minHeight: 42)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(HoverButtonStyle(radius: Radius.sm))
+                    .accessibilityAddTraits(m.id == info.model ? .isSelected : [])
+                }
+            }
+            if !info.efforts.isEmpty {
+                Text("Effort").loomText(.headline).frame(height: Height.h24).padding(.horizontal, Space.s12).padding(.top, Space.s8)
+                Picker("Effort", selection: Binding(get: { info.effort }, set: { choose(nil, $0) })) {
+                    ForEach(info.efforts) { Text($0.name).tag($0.id) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal, Space.s12)
+                .padding(.top, Space.s4)
+                Text("Higher effort thinks longer and uses more of your plan’s limits.").loomText(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Space.s12).padding(.top, 6).padding(.bottom, Space.s4)
+            }
+            if fast {
+                HStack(spacing: 10) {
+                    Image(systemName: "bolt").font(.system(size: 13)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Fast mode")
+                        Text("Runs in Claude Code’s own terminal").loomText(.footnote)
+                    }
+                    Spacer(minLength: 0)
+                    Button(action: openTerminal) { Label("Open in Terminal", systemImage: "terminal").font(.system(size: 12)) }
+                        .buttonStyle(QuietCapsuleButtonStyle.small)
+                }
+                .padding(.horizontal, Space.s12)
+                .frame(minHeight: 42)
+                .padding(.top, Space.s4)
+            }
+        }
+        .padding(6)
+        .frame(width: 340)
+    }
+}
+
+/// What's using the context window, from the agent itself; Compact Now when it takes /compact.
+struct ContextPopover: View {
+    let context: ChatContext
+    let compact: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Context").loomText(.headline)
+                Spacer()
+                Text("\(Block.tokens(context.used)) of \(Block.tokens(context.max)) · \(Int((context.fraction * 100).rounded()))%")
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+            }
+            .frame(height: Height.h24)
+            .padding(.horizontal, Space.s12)
+            GeometryReader { g in
+                HStack(spacing: 1) {
+                    ForEach(Array(bars.enumerated()), id: \.offset) { i, p in
+                        Rectangle().fill(Self.shade(i)).frame(width: max(2, g.size.width * Double(p.tokens) / Double(max(context.max, 1))))
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(height: 8)
+            .background(Color.primary.opacity(0.05))
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .padding(.horizontal, Space.s12)
+            .padding(.vertical, Space.s8)
+            ForEach(Array(context.parts.prefix(6).enumerated()), id: \.offset) { i, p in
+                HStack(spacing: Space.s8) {
+                    Circle().fill(Self.shade(i)).frame(width: 8, height: 8)
+                    Text(p.name)
+                    Spacer()
+                    Text(Block.tokens(p.tokens)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                }
+                .frame(height: Height.h24)
+                .padding(.horizontal, Space.s12)
+            }
+            Text("The agent compacts on its own before the window fills. Compact now to start the next task lighter.")
+                .loomText(.footnote).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, Space.s12).padding(.top, Space.s8).padding(.bottom, 6)
+            if let compact {
+                HStack { Spacer(); Button("Compact Now", action: compact).buttonStyle(QuietCapsuleButtonStyle()) }.padding(.horizontal, 6).padding(.bottom, Space.s4)
+            }
+        }
+        .padding(6)
+        .frame(width: 300)
+    }
+
+    private var bars: [ChatContext.Part] { context.parts.isEmpty ? [.init(name: "Used", tokens: context.used)] : Array(context.parts.prefix(6)) }
+
+    /// Ink for the biggest part, then secondary shades: one colour, as the design system asks.
+    static func shade(_ i: Int) -> Color {
+        i == 0 ? Ink.ink.color : Color.primary.opacity([0.5, 0.3, 0.18, 0.12, 0.08][min(i - 1, 4)])
+    }
+}
+
+/// The ring that says how full the context is; ink past 80%.
+struct ContextRing: View {
+    let fraction: Double
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.1), lineWidth: 2)
+            Circle().trim(from: 0, to: max(0.02, fraction))
+                .stroke(fraction >= 0.8 ? AnyShapeStyle(Ink.ink.color) : AnyShapeStyle(.secondary), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: 13, height: 13)
+        .animation(Motion.smooth.animation, value: fraction)
+    }
+}
+
+/// A chip in the composer's bar: an attachment, with × on hover.
+struct AttachmentChip: View {
+    let attachment: Attachment
+    let folder: String?
+    let remove: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Group {
+            switch attachment.kind {
+            case let .image(_, image):
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+                    .overlay(alignment: .topTrailing) { close.offset(x: 6, y: -6) }
+                    .help("Image")
+            case let .file(path):
+                chip(symbol: "doc", title: Self.relative(path, folder))
+            case let .paste(text):
+                chip(symbol: "text.alignleft", title: "Pasted · \(text.split(separator: "\n", omittingEmptySubsequences: false).count) lines")
+            }
+        }
+        .onHover { h in withAnimation(Motion.snap.animation) { hovering = h } }
+        .transition(.asymmetric(insertion: .scale(scale: Scale.appear).combined(with: .opacity), removal: .scale(scale: Scale.press).combined(with: .opacity)))
+    }
+
+    private var close: some View {
+        Button(action: remove) {
+            Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                .frame(width: 18, height: 18).background(.background, in: Circle()).overlay(Circle().stroke(Color.primary.opacity(0.1)))
+        }
+        .buttonStyle(.plain)
+        .opacity(hovering ? 1 : 0)
+        .help("Remove")
+        .accessibilityLabel("Remove")
+    }
+
+    private func chip(symbol: String, title: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+            Button(action: remove) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary).frame(width: 18, height: 18) }
+                .buttonStyle(HoverButtonStyle(radius: 9))
+                .help("Remove")
+                .accessibilityLabel("Remove \(title)")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, Space.s4)
+        .frame(height: Height.h28)
+        .background(Color.primary.opacity(0.08), in: Capsule())
+        .frame(maxWidth: 260)
+    }
+
+    static func relative(_ path: String, _ folder: String?) -> String {
+        guard let folder, path.hasPrefix(folder + "/") else { return (path as NSString).lastPathComponent }
+        return String(path.dropFirst(folder.count + 1))
+    }
+}

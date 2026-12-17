@@ -9,10 +9,10 @@
 
 use std::collections::HashMap;
 
-use loom_proto::{ChatKind, SessionState, Todo, TodoState};
+use loom_proto::{ChatChoice, ChatCommand, ChatContext, ChatImage, ChatKind, SessionState, Todo, TodoState};
 use serde_json::{json, Value};
 
-use super::{cap, diff, now_ms, tail, Chat, MAX_LINE, MAX_TEXT};
+use super::{cap, diff, now_ms, tail, Chat, Wanted, MAX_LINE, MAX_TEXT};
 
 /// JSON-RPC's "method not found", for requests Loom doesn't serve (it said it has no file system or terminal).
 const NOT_FOUND: i64 = -32601;
@@ -33,8 +33,8 @@ pub struct Acp {
     next: u64,
     /// Requests Loom sent and is waiting on, by id.
     pending: HashMap<u64, Pending>,
-    /// Messages sent before the conversation was ready.
-    queued: Vec<String>,
+    /// Messages sent before the conversation was ready, with their images.
+    queued: Vec<(String, Vec<ChatImage>)>,
     can_load: bool,
     can_resume: bool,
     /// The terminal sign-in method's arguments, when it offers one.
@@ -49,6 +49,10 @@ pub struct Acp {
     tools: HashMap<String, u32>,
     /// The message streaming in now, by its id (chunks without one belong to the same message).
     message: Option<Option<String>>,
+    /// The config option that sets how hard it thinks (Antigravity's `thought_level`), when it has one.
+    effort_option: Option<String>,
+    /// It takes images in a prompt.
+    images: bool,
 }
 
 #[derive(Clone)]
@@ -56,6 +60,8 @@ enum Pending {
     Initialize,
     Session { load: bool },
     Prompt { started: u64 },
+    /// A model, mode or effort change.
+    Set,
 }
 
 impl Acp {
@@ -93,10 +99,10 @@ impl Chat {
     }
 
     /// A message from you: sent now if the conversation is ready, else once it is.
-    pub fn acp_prompt(&mut self, text: &str) -> Vec<String> {
+    pub fn acp_prompt(&mut self, text: &str, images: &[ChatImage]) -> Vec<String> {
         let Some(a) = self.acp.as_mut() else { return vec![] };
         let Some(session) = a.session.clone() else {
-            a.queued.push(text.to_string());
+            a.queued.push((text.to_string(), images.to_vec()));
             // Not starting one (signing in, or a failed start, stopped it): start again; the message goes after.
             let starting = a.pending.values().any(|p| matches!(p, Pending::Initialize | Pending::Session { .. }));
             let initialized = a.initialized;
@@ -107,7 +113,29 @@ impl Chat {
             };
         };
         let started = now_ms();
-        vec![a.request("session/prompt", json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }), Pending::Prompt { started })]
+        let mut prompt: Vec<Value> = if a.images { images.iter().map(|i| json!({ "type": "image", "mimeType": i.media_type, "data": i.data })).collect() } else { vec![] };
+        prompt.push(json!({ "type": "text", "text": text }));
+        vec![a.request("session/prompt", json!({ "sessionId": session, "prompt": prompt }), Pending::Prompt { started })]
+    }
+
+    /// The lines that make the agent use these choices (none before it has a conversation: they wait for it).
+    pub(super) fn acp_set(&mut self, w: Wanted) -> Vec<String> {
+        let Some(a) = self.acp.as_mut() else { return vec![] };
+        let Some(session) = a.session.clone() else {
+            self.want(w);
+            return vec![];
+        };
+        let mut out = vec![];
+        if let Some(m) = w.model {
+            out.push(a.request("session/set_model", json!({ "sessionId": session, "modelId": m }), Pending::Set));
+        }
+        if let Some(m) = w.mode {
+            out.push(a.request("session/set_mode", json!({ "sessionId": session, "modeId": m }), Pending::Set));
+        }
+        if let (Some(e), Some(opt)) = (w.effort, a.effort_option.clone()) {
+            out.push(a.request("session/set_config_option", json!({ "sessionId": session, "configId": opt, "value": e }), Pending::Set));
+        }
+        out
     }
 
     /// Stops the turn: `session/cancel`, and every open permission request answered "cancelled". Before there's
@@ -198,6 +226,10 @@ impl Chat {
                 a.initialized = true;
                 a.can_load = r["agentCapabilities"]["loadSession"] == true;
                 a.can_resume = r["agentCapabilities"]["sessionCapabilities"]["resume"].is_object();
+                a.images = r["agentCapabilities"]["promptCapabilities"]["image"] == true;
+                let images = a.images;
+                self.set_info(|i| i.images = images);
+                let a = self.acp.as_mut()?;
                 a.login = r["authMethods"].as_array().and_then(|ms| {
                     let m = ms.iter().find(|m| m["type"] == "terminal")?;
                     Some(m["args"].as_array().map(|xs| xs.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default())
@@ -247,16 +279,32 @@ impl Chat {
                 }
                 a.skip_replay = false;
                 self.replaying = false;
+                self.acp_offers(&v["result"]);
+                // What you chose before it started wins over its defaults, here as in the agent.
+                let wanted = std::mem::take(&mut self.wanted);
+                self.set_info(|i| {
+                    if let Some(m) = &wanted.model { i.model = m.clone() }
+                    if let Some(m) = &wanted.mode { i.mode = m.clone() }
+                    if let Some(e) = &wanted.effort { i.effort = e.clone() }
+                });
+                let lines = self.acp_set(wanted);
+                self.outbox.extend(lines);
                 let queued = std::mem::take(&mut self.acp.as_mut()?.queued);
                 let working = !queued.is_empty();
-                for text in queued {
-                    let lines = self.acp_prompt(&text);
+                for (text, images) in queued {
+                    let lines = self.acp_prompt(&text, &images);
                     self.outbox.extend(lines);
                 }
                 working.then(|| (SessionState::Working, "Thinking".into()))
             }
+            (Pending::Set, Some(e)) => {
+                self.note(format!("{name} didn’t take that change: {}", message(e)));
+                None
+            }
+            (Pending::Set, None) => None,
             (Pending::Prompt { started }, result) => {
                 self.streaming = None;
+                self.end_thinking(now_ms());
                 if let Some(a) = self.acp.as_mut() {
                     a.message = None;
                 }
@@ -264,7 +312,10 @@ impl Chat {
                 let took = super::took_words(now_ms().saturating_sub(started) / 1000);
                 let stopped = std::mem::take(&mut self.stopping);
                 let text = match (result, v["result"]["stopReason"].as_str()) {
-                    (Some(e), _) => format!("Stopped after {took}: {}", message(e)),
+                    (Some(e), _) => {
+                        self.push(ChatKind::Error { text: format!("Stopped after {took}: {}", message(e)) });
+                        return Some((SessionState::Idle, String::new()));
+                    }
                     (None, Some("cancelled")) => format!("Stopped by you after {took}"),
                     _ if stopped => format!("Stopped by you after {took}"),
                     (None, Some("refusal")) => format!("{name} declined, after {took}"),
@@ -276,6 +327,29 @@ impl Chat {
                 Some((SessionState::Idle, String::new()))
             }
         }
+    }
+
+    /// What the agent offers, from a session's start (models, modes, config options) or a config update.
+    fn acp_offers(&mut self, r: &Value) {
+        let choice = |id: &Value, name: &Value, detail: &Value| ChatChoice { id: id.as_str().unwrap_or("").into(), name: cap(name.as_str().unwrap_or(""), 60), detail: cap(detail.as_str().unwrap_or(""), 120) };
+        let models: Option<Vec<ChatChoice>> = r["models"]["availableModels"].as_array().map(|ms| ms.iter().map(|m| choice(&m["modelId"], &m["name"], &m["description"])).collect());
+        let model = r["models"]["currentModelId"].as_str().map(str::to_string);
+        let modes: Option<Vec<ChatChoice>> = r["modes"]["availableModes"].as_array().map(|ms| ms.iter().map(|m| choice(&m["id"], &m["name"], &m["description"])).collect());
+        let mode = r["modes"]["currentModeId"].as_str().map(str::to_string);
+        let effort = r["configOptions"].as_array().and_then(|os| os.iter().find(|o| o["category"] == "thought_level")).cloned();
+        if let (Some(e), Some(a)) = (&effort, self.acp.as_mut()) {
+            a.effort_option = e["id"].as_str().map(str::to_string);
+        }
+        self.set_info(|i| {
+            if let Some(m) = models { i.models = m }
+            if let Some(m) = model { i.model = m }
+            if let Some(m) = modes { i.modes = m }
+            if let Some(m) = mode { i.mode = m }
+            if let Some(e) = effort {
+                i.efforts = e["options"].as_array().map(Vec::as_slice).unwrap_or_default().iter().map(|o| choice(&o["value"], &o["name"], &o["description"])).collect();
+                i.effort = e["currentValue"].as_str().unwrap_or("").into();
+            }
+        });
     }
 
     /// A request from the agent: permission, which waits for you; anything else is refused (Loom said it has no
@@ -326,6 +400,7 @@ impl Chat {
         match u["sessionUpdate"].as_str() {
             Some("agent_message_chunk") => {
                 let Some(text) = u["content"]["text"].as_str() else { return };
+                self.end_thinking(if self.replaying { 0 } else { now_ms() });
                 let msg = u["messageId"].as_str().map(str::to_string);
                 let same = self.acp.as_ref().and_then(|a| a.message.clone()) == Some(msg.clone());
                 match self.streaming.filter(|_| same) {
@@ -351,7 +426,7 @@ impl Chat {
                     self.streaming = None;
                     match self.items.last_mut() {
                         Some(last) if matches!(&last.kind, ChatKind::User { .. }) => {
-                            if let ChatKind::User { text: t } = &mut last.kind
+                            if let ChatKind::User { text: t, .. } = &mut last.kind
                                 && t.len() < MAX_TEXT
                             {
                                 t.push_str(&cap(text, MAX_TEXT - t.len()));
@@ -359,13 +434,14 @@ impl Chat {
                             self.changed.insert(last.id);
                         }
                         _ => {
-                            self.push(ChatKind::User { text: cap(text, MAX_TEXT) });
+                            self.push(ChatKind::User { text: cap(text, MAX_TEXT), images: vec![] });
                         }
                     }
                 }
             }
             Some("tool_call") => {
                 self.streaming = None;
+                self.end_thinking(if self.replaying { 0 } else { now_ms() });
                 let Some(call_id) = u["toolCallId"].as_str() else { return };
                 if let Some(item) = self.acp.as_ref().and_then(|a| a.tools.get(call_id).copied()) {
                     self.acp_tool_update(item, u);
@@ -383,6 +459,47 @@ impl Chat {
             Some("tool_call_update") => {
                 let Some(item) = u["toolCallId"].as_str().and_then(|t| self.acp.as_ref()?.tools.get(t).copied()) else { return };
                 self.acp_tool_update(item, u);
+            }
+            Some("agent_thought_chunk") => {
+                let Some(text) = u["content"]["text"].as_str() else { return };
+                self.streaming = None;
+                match self.thinking {
+                    Some((id, _)) => {
+                        if let Some(ChatKind::Thinking { text: t, .. }) = self.item(id)
+                            && t.len() < MAX_TEXT
+                        {
+                            t.push_str(&cap(text, MAX_TEXT));
+                        }
+                    }
+                    None => {
+                        let at = if self.replaying { 0 } else { now_ms() };
+                        let id = self.push(ChatKind::Thinking { text: cap(text, MAX_TEXT), took: 0 });
+                        self.thinking = Some((id, at));
+                    }
+                }
+            }
+            Some("available_commands_update") => {
+                let commands = u["availableCommands"].as_array().map(Vec::as_slice).unwrap_or_default().iter().take(500).map(|c| ChatCommand {
+                    name: cap(c["name"].as_str().unwrap_or(""), 60),
+                    detail: cap(c["description"].as_str().unwrap_or(""), 140),
+                    hint: cap(c["input"]["hint"].as_str().unwrap_or(""), 60),
+                }).filter(|c| !c.name.is_empty()).collect();
+                self.set_info(|i| i.commands = commands);
+            }
+            Some("usage_update") => {
+                let (used, max) = (u["used"].as_u64().unwrap_or(0), u["size"].as_u64().unwrap_or(0));
+                if max > 0 {
+                    self.set_info(|i| i.context = Some(ChatContext { used, max, parts: vec![] }));
+                }
+            }
+            Some("current_mode_update") => {
+                if let Some(m) = u["currentModeId"].as_str().map(str::to_string) {
+                    self.set_info(|i| i.mode = m);
+                }
+            }
+            Some("config_option_update") => {
+                let r = json!({ "configOptions": u["configOptions"] });
+                self.acp_offers(&r);
             }
             Some("plan") => {
                 let todos = u["entries"].as_array().map(Vec::as_slice).unwrap_or_default().iter().take(50).map(|e| Todo {
@@ -530,4 +647,31 @@ mod tests {
         assert_eq!(shell_quote("a b;rm -rf ~"), "'a b;rm -rf ~'");
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
     }
+
+    #[test]
+    fn an_acp_agent_offers_models_modes_and_thinking_levels() {
+        let mut c = Chat { acp: Some(Acp::new("Antigravity", "agy acp", "/p", None)), ..Chat::default() };
+        c.opening();
+        c.outbox.clear();
+        c.apply(&ev(r#"{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"promptCapabilities":{"image":true}}}}"#));
+        c.apply(&ev(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"availableModels":[{"modelId":"g-high","name":"Gemini (High)"}],"currentModelId":"g-high"},"modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"plan","name":"Plan"}]},"configOptions":[{"id":"thought_level","category":"thought_level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}}"#));
+        assert_eq!((c.info.model.as_str(), c.info.modes.len(), c.info.effort.as_str(), c.info.efforts.len(), c.info.images), ("g-high", 2, "high", 2, true));
+        let lines = c.choose(None, Some("low".into()), Some("plan".into()), true, true);
+        assert!(lines.iter().any(|l| l.contains("session/set_mode")) && lines.iter().any(|l| l.contains("\"configId\":\"thought_level\"")));
+        c.apply(&ev(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"usage_update","used":2048,"size":1048576}}}"#));
+        assert_eq!(c.info.context.as_ref().map(|x| x.used), Some(2048));
+        c.apply(&ev(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Let me look."}}}}"#));
+        assert!(matches!(&c.items.last().unwrap().kind, ChatKind::Thinking { text, .. } if text == "Let me look."));
+        c.apply(&ev(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}}}"#));
+        assert!(c.thinking.is_none(), "its words end the thinking");
+        // A choice made before it started outlives its defaults.
+        let mut d = Chat { acp: Some(Acp::new("A", "a", "/p", None)), ..Chat::default() };
+        d.choose(None, None, Some("plan".into()), false, false);
+        d.opening();
+        d.apply(&ev(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#));
+        d.apply(&ev(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"D"},{"id":"plan","name":"P"}]}}}"#));
+        assert_eq!(d.info.mode, "plan");
+        assert!(d.outbox.iter().any(|l| l.contains("session/set_mode")));
+    }
+
 }

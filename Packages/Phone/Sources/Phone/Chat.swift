@@ -1,5 +1,8 @@
 import Shuttle
 import SwiftUI
+#if os(iOS)
+import PhotosUI
+#endif
 
 /// A chat session: the whole conversation, as on the Mac (tool calls folded, edits with their diff, asks in place),
 /// and the composer floating over it.
@@ -16,6 +19,16 @@ public struct ChatView: View {
     @State private var placed = false
     /// When this turn started: when you sent, or when it was found working.
     @State private var since: Date?
+    /// The message just copied, which says so for a moment.
+    @State private var copied: UInt32?
+    /// Images going with the next message.
+    @State private var images: [ChatImage] = []
+    /// Typed while the agent worked (with its images): sent when it's done.
+    @State private var queued: (text: String, images: [ChatImage])?
+    @State private var contextOpen = false
+    #if os(iOS)
+    @State private var picked: [PhotosPickerItem] = []
+    #endif
     @FocusState private var composing: Bool
 
     public init(remote: Remote, session: Session) {
@@ -26,6 +39,8 @@ public struct ChatView: View {
     private var folder: Folder? { remote.folder(session.folder) }
     /// Sending is for between turns; the Mac refuses it otherwise.
     private var canSend: Bool { session.state == .idle || session.state == .ended }
+    private var info: ChatInfo { remote.chatInfo[session.id] ?? ChatInfo() }
+    private var who: String { remote.name(of: session) }
 
     public var body: some View {
         let items = remote.chats[session.id] ?? []
@@ -77,8 +92,9 @@ public struct ChatView: View {
             if placed { withAnimation(P.smooth) { scroll.scrollTo(y: end) } } else { scroll.scrollTo(y: end) }
             placed = !items.isEmpty
         }
-        .onChange(of: session.state, initial: true) { _, now in
+        .onChange(of: session.state, initial: true) { old, now in
             if now == .working || now == .starting { since = since ?? .now } else { since = nil }
+            if now == .idle || now == .ended, let q = queued, canSend { queued = nil; send(q.text, q.images) }
         }
         .background(P.ground)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -102,28 +118,32 @@ public struct ChatView: View {
 
     @ViewBuilder private func block(_ b: Block, last: Bool) -> some View {
         switch b.kind {
-        case let .user(text, sent):
+        case let .user(text, sent, previews):
             // Press and hold: when you sent it, then Copy, Edit (back into the reply box) and Send Again.
-            Text(text)
-                .font(P.body)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .card(P.radiusInner)
-                .contextMenu {
-                    if let when = Block.when(sent) { Text(when) }
-                    Button("Copy", systemImage: "doc.on.doc") {
-                        #if os(iOS)
-                        UIPasteboard.general.string = text
-                        #else
-                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
-                        #endif
+            VStack(alignment: .trailing, spacing: 4) {
+                if !previews.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(Array(previews.enumerated()), id: \.offset) { _, b in
+                            if let image = Self.image(b) { image.resizable().aspectRatio(contentMode: .fill).frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous)) }
+                        }
                     }
-                    Button("Edit", systemImage: "pencil") { draft = draft.isEmpty ? text : draft + "\n" + text; composing = true }
-                    Button("Send Again", systemImage: "arrow.clockwise") { send(again: text) }.disabled(!canSend)
                 }
-                .frame(maxWidth: 300, alignment: .trailing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .accessibilityLabel("You\(Block.when(sent).map { ", \($0)" } ?? ""): \(text)")
+                Text(text)
+                    .font(P.body)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .card(P.radiusInner)
+                    .contextMenu {
+                        if let when = Block.when(sent) { Text(when) }
+                        Button("Copy", systemImage: "doc.on.doc") { copy(text, b.id) }
+                        Button("Edit", systemImage: "square.and.pencil") { draft = draft.isEmpty ? text : draft + "\n" + text; composing = true }
+                        Button("Send Again", systemImage: "arrow.clockwise") { send(again: text) }.disabled(!canSend)
+                    }
+                if copied == b.id { Label("Copied", systemImage: "checkmark").font(P.foot).foregroundStyle(P.ink).transition(.opacity) }
+            }
+            .frame(maxWidth: 300, alignment: .trailing)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityLabel("You\(Block.when(sent).map { ", \($0)" } ?? ""): \(text)")
         case let .text(text):
             Text(Self.markdown(text))
                 .font(P.body)
@@ -146,6 +166,37 @@ public struct ChatView: View {
             }
         case let .meta(text):
             Text(text).font(P.foot).foregroundStyle(P.secondary)
+        case let .thinking(text, took):
+            if last && took == 0 && session.state == .working {
+                HStack(spacing: 8) { ProgressView().controlSize(.small).frame(width: 20, height: 20); Text("Thinking") }.font(P.sub).foregroundStyle(P.secondary)
+            } else {
+                PhoneThinking(text: text, took: took)
+            }
+        case let .error(text):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(P.removed)
+                Text(text).font(P.sub).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        case let .answered(allowed, what):
+            HStack(spacing: 6) {
+                Image(systemName: allowed ? "checkmark" : "xmark").font(P.foot.weight(.semibold)).foregroundStyle(allowed ? P.added : P.removed)
+                Text(allowed ? "Allowed" : "Denied").font(P.sub)
+                Text("· \(what)").font(P.sub).foregroundStyle(P.secondary).lineLimit(1).truncationMode(.middle)
+            }
+        case let .footer(text, reply):
+            HStack(spacing: 8) {
+                Text(text).font(P.foot).foregroundStyle(P.secondary)
+                Spacer(minLength: 0)
+                if !reply.isEmpty {
+                    Button { copy(reply, b.id) } label: {
+                        Label(copied == b.id ? "Copied" : "Copy", systemImage: copied == b.id ? "checkmark" : "doc.on.doc")
+                            .font(P.foot).foregroundStyle(copied == b.id ? P.ink : P.secondary).contentTransition(.symbolEffect(.replace))
+                            .frame(minHeight: P.target).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, -10)
         case let .signIn(agent, _):
             Text("\(agent) needs you to sign in on your Mac. Then send your message again.").font(P.foot).foregroundStyle(P.secondary)
         }
@@ -163,6 +214,58 @@ public struct ChatView: View {
             if let plan = Block.plan(remote.chats[session.id] ?? [], working: session.state == .working) {
                 PlanList(todos: plan).padding(.bottom, 4).transition(.opacity)
             }
+            // Typing / at the start lists the agent's commands; a tap fills one in.
+            if draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) {
+                let hits = Block.commands(info.commands, matching: String(draft.dropFirst())).prefix(5)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(hits), id: \.name) { c in
+                        Button { draft = "/\(c.name) " } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("/" + c.name).font(P.sub.weight(.semibold))
+                                if !c.detail.isEmpty { Text(c.detail).font(P.foot).foregroundStyle(P.secondary).lineLimit(1) }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: P.target, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.bottom, 4)
+                .transition(.opacity)
+            }
+            if let queued = queued?.text {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Queued · sends when \(who) finishes").font(P.foot).foregroundStyle(P.secondary)
+                        Text(queued).font(P.sub).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button { draft = draft.isEmpty ? queued : draft; images = self.queued?.images ?? []; self.queued = nil } label: { Image(systemName: "xmark").frame(width: P.target, height: P.target) }
+                        .buttonStyle(.plain).foregroundStyle(P.secondary).accessibilityLabel("Take it back")
+                }
+                .padding(.leading, 12)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: P.radiusInner, style: .continuous))
+                .padding(.trailing, 10)
+            }
+            if !images.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(images.enumerated()), id: \.offset) { i, im in
+                            if let image = Self.image(im.preview) {
+                                image.resizable().aspectRatio(contentMode: .fill).frame(width: 56, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(alignment: .topTrailing) {
+                                        Button { withAnimation(P.quick) { _ = images.remove(at: i) } } label: {
+                                            Image(systemName: "xmark.circle.fill").font(.system(size: 18)).symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6))
+                                        }
+                                        .buttonStyle(.plain).padding(2).accessibilityLabel("Remove image")
+                                    }
+                            }
+                        }
+                    }
+                }
+                .padding(.trailing, 10)
+            }
             TextField(session.state == .ended ? "Message \(remote.name(of: session)) to pick up where it left off" : "Reply to \(remote.name(of: session))", text: $draft, axis: .vertical)
                 .font(P.body)
                 .textFieldStyle(.plain)
@@ -170,18 +273,85 @@ public struct ChatView: View {
                 .focused($composing)
                 .onSubmit { send() }
                 .padding(.trailing, 10)
-            HStack(spacing: 8) {
+            HStack(spacing: 2) {
+                #if os(iOS)
+                if info.images {
+                    PhotosPicker(selection: $picked, maxSelectionCount: 6, matching: .images) {
+                        Image(systemName: "plus").font(.system(size: 17, weight: .medium)).frame(width: P.target, height: P.target)
+                    }
+                    .foregroundStyle(P.secondary)
+                    .padding(.leading, -10)
+                    .accessibilityLabel("Add photos")
+                    .onChange(of: picked) { _, items in Task { await take(items) } }
+                }
+                #endif
+                if !info.modes.isEmpty {
+                    Menu {
+                        Picker("Permission mode", selection: Binding(get: { info.mode }, set: { m in Task { failure = await remote.set(session.id, mode: m) } })) {
+                            ForEach(info.modes) { m in Text(m.name).tag(m.id) }
+                        }
+                    } label: {
+                        Image(systemName: Self.modeSymbol(info.mode)).font(.system(size: 16)).frame(width: P.target, height: P.target)
+                    }
+                    .foregroundStyle(P.secondary)
+                    .accessibilityLabel("Permission mode: \(info.modes.first { $0.id == info.mode }?.name ?? "")")
+                }
                 if let failure { Text(failure).font(P.foot).foregroundStyle(P.removed).lineLimit(2) }
                 Spacer(minLength: 0)
-                if canSend {
+                if !info.models.isEmpty {
+                    Menu {
+                        Picker("Model", selection: Binding(get: { info.model }, set: { m in Task { failure = await remote.set(session.id, model: m) } })) {
+                            ForEach(info.models) { m in Text(m.name).tag(m.id) }
+                        }
+                        if !info.efforts.isEmpty {
+                            Picker("Effort", selection: Binding(get: { info.effort }, set: { e in Task { failure = await remote.set(session.id, effort: e) } })) {
+                                ForEach(info.efforts) { e in Text(e.name).tag(e.id) }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(info.models.first { $0.id == info.model }?.name ?? "Default")
+                            if let e = info.efforts.first(where: { $0.id == info.effort }) { Text(e.name).foregroundStyle(P.secondary) }
+                        }
+                        .font(P.foot)
+                        .frame(minHeight: P.target)
+                    }
+                    .foregroundStyle(Color.primary)
+                }
+                if let context = info.context {
+                    Button { contextOpen = true } label: {
+                        ZStack {
+                            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 2)
+                            Circle().trim(from: 0, to: max(0.02, context.fraction)).stroke(context.fraction >= 0.8 ? P.ink : P.secondary, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
+                        }
+                        .frame(width: 16, height: 16).frame(width: 36, height: P.target)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Context, \(Int(context.fraction * 100))% used")
+                    .popover(isPresented: $contextOpen) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Context · \(Block.tokens(context.used)) of \(Block.tokens(context.max))").font(P.headline)
+                            ForEach(Array(context.parts.prefix(6).enumerated()), id: \.offset) { _, p in
+                                HStack { Text(p.name).font(P.sub); Spacer(); Text(Block.tokens(p.tokens)).font(P.monoSmall).foregroundStyle(P.secondary) }
+                            }
+                            if info.commands.contains(where: { $0.name == "compact" }) && canSend {
+                                Button("Compact Now") { contextOpen = false; send(again: "/compact") }.buttonStyle(Capsule44())
+                            }
+                        }
+                        .padding(16)
+                        .frame(minWidth: 280)
+                        .presentationCompactAdaptation(.popover)
+                    }
+                }
+                if canSend || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button { send() } label: {
                         Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
                             .frame(width: P.target, height: P.target)
                             .background(P.ink, in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.4 : 1)
-                    .accessibilityLabel("Send")
+                    .opacity(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty ? 0.4 : 1)
+                    .accessibilityLabel(canSend ? "Send" : "Queue")
                 } else {
                     Button {
                         Task { failure = await remote.interrupt(session.id) }
@@ -201,22 +371,94 @@ public struct ChatView: View {
         .padding(.bottom, 8)
     }
 
-    /// Sends what's in the reply box, or `again` (a message sent before) without touching the box.
+    /// Sends what's in the reply box, or `again` (a message sent before) without touching the box. While the agent
+    /// works, what's typed is queued instead, and goes when it's done.
     private func send(again: String? = nil) {
         let text = (again ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, canSend else { return }
-        if again == nil { draft = "" }
+        let attached = again == nil ? images : []
+        guard !text.isEmpty || !attached.isEmpty else { return }
+        if !canSend {
+            guard again == nil else { return }
+            queued = queued.map { ($0.text.isEmpty ? text : text.isEmpty ? $0.text : $0.text + "\n\n" + text, $0.images + attached) } ?? (text, attached)
+            draft = ""
+            images = []
+            return
+        }
+        if again == nil { draft = ""; images = [] }
+        send(text, attached)
+    }
+
+    /// Sends words with images (a message of images alone asks what's in them).
+    private func send(_ words: String, _ attached: [ChatImage]) {
+        let text = words.isEmpty ? "What’s in this image?" : words
+        guard attached.reduce(0, { $0 + $1.data.count + $1.preview.count }) <= 850_000 else {
+            failure = "Those photos are too big to send together. Send fewer."
+            images = attached
+            return
+        }
         failure = nil
         following = true
         since = .now
         Task {
-            if let m = await remote.send(text, to: session.id) {
+            if let m = await remote.send(text, to: session.id, images: attached) {
                 failure = m
                 since = nil
-                if again == nil { draft = draft.isEmpty ? text : text + "\n" + draft }  // give it back
+                if draft.isEmpty { draft = words; images = attached }  // give it back
             }
         }
     }
+
+    private func copy(_ text: String, _ id: UInt32) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #else
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+        #endif
+        withAnimation(P.quick) { copied = id }
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if copied == id { withAnimation(P.quick) { copied = nil } }
+        }
+    }
+
+    static func modeSymbol(_ id: String) -> String {
+        switch id.lowercased() {
+        case "acceptedits", "accept-edits": "pencil"
+        case "plan": "list.bullet"
+        case "auto", "bypasspermissions": "shield"
+        default: "hand.raised"
+        }
+    }
+
+    static func image(_ base64: String) -> Image? {
+        guard let data = Data(base64Encoded: base64) else { return nil }
+        #if os(iOS)
+        return UIImage(data: data).map(Image.init(uiImage:))
+        #else
+        return NSImage(data: data).map(Image.init(nsImage:))
+        #endif
+    }
+
+    #if os(iOS)
+    /// Photos picked, made small enough to send (2048 pt on a side), each with a preview.
+    private func take(_ items: [PhotosPickerItem]) async {
+        for item in items {
+            guard let data = try? await item.loadTransferable(type: Data.self), let ui = UIImage(data: data) else { continue }
+            func jpeg(_ max: CGFloat, _ q: CGFloat) -> Data? {
+                let k = min(1, max / Swift.max(ui.size.width, ui.size.height))
+                let size = CGSize(width: (ui.size.width * k).rounded(), height: (ui.size.height * k).rounded())
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1  // pixels, not points: at the screen's 3x a photo would be several MB
+                return UIGraphicsImageRenderer(size: size, format: format).image { _ in ui.draw(in: CGRect(origin: .zero, size: size)) }.jpegData(compressionQuality: q)
+            }
+            // A message is one 1 MB frame, so each photo stays under ~150 KB.
+            let tries: [(CGFloat, CGFloat)] = [(1568, 0.8), (1568, 0.6), (1200, 0.6), (900, 0.55), (700, 0.5)]
+            guard let full = tries.lazy.compactMap({ jpeg($0.0, $0.1) }).first(where: { $0.count <= 150_000 }), let small = jpeg(160, 0.7) else { continue }
+            withAnimation(P.bouncy) { images.append(ChatImage(mediaType: "image/jpeg", data: full.base64EncodedString(), preview: small.base64EncodedString())) }
+        }
+        picked = []
+    }
+    #endif
 
     static func markdown(_ text: String) -> AttributedString {
         (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
@@ -226,6 +468,32 @@ public struct ChatView: View {
     static func inFolder(_ file: String, _ folder: String?) -> String {
         guard let folder, file.hasPrefix(folder + "/") else { return file }
         return String(file.dropFirst(folder.count + 1))
+    }
+}
+
+/// Claude's thinking, folded to one line that says how long; it opens to the thinking, in secondary text.
+private struct PhoneThinking: View {
+    let text: String
+    let took: UInt32
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation(P.smooth) { open.toggle() } } label: {
+                HStack(spacing: 4) {
+                    Text(took > 0 ? "Thought for \(Block.took(Double(took) / 1000))" : "Thought")
+                    if !text.isEmpty { Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0)) }
+                }
+                .font(P.sub).foregroundStyle(P.secondary).frame(minHeight: P.target).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, -10)
+            .disabled(text.isEmpty)
+            if open {
+                Text(text).font(P.sub).foregroundStyle(P.secondary).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: P.radiusInner, style: .continuous))
+            }
+        }
     }
 }
 
