@@ -23,9 +23,10 @@ enum Snapshot {
     /// instead of the main one.
     static var lab: Bool { CommandLine.arguments.contains("--snapshot-lab") }
     /// `--snapshot-drag x1,y1,x2,y2[,ms]`: as the frames start, presses at x1,y1 in the captured window (points from
-    /// its content's top left), holds a beat, drags to x2,y2 over ms (600), and lets go. Same point twice: a click.
+    /// its content's top left), holds a beat, drags to x2,y2 over ms (600), and lets go. Same point twice: a click (70 ms down).
     /// `--snapshot-search`: with Search open; as the frames start its selector moves from All to Active (for motion).
     static var search: Bool { CommandLine.arguments.contains("--snapshot-search") }
+    /// `--snapshot-settings-to <page>`: with `--snapshot-settings`, moves Settings to that page as the frames start.
 
     @MainActor static func runIfRequested() {
         guard let path else { return }
@@ -71,6 +72,7 @@ enum Snapshot {
                 let frames = Int(argument("--snapshot-frames") ?? "") ?? 1
                 let every = Double(argument("--snapshot-every") ?? "") ?? 100
                 if search { Workspace.shared.searchArchived = false }
+                if let to = argument("--snapshot-settings-to") { Workspace.shared.settingsPage = to }
                 if let d = argument("--snapshot-drag")?.split(separator: ",").compactMap({ Double($0) }), d.count >= 4 { drag(d, in: window) }
                 for i in 1...max(1, frames) {
                     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
@@ -102,15 +104,25 @@ enum Snapshot {
     /// Real mouse events, sent to the window: down, a held beat, drags along the line, up.
     @MainActor private static func drag(_ d: [Double], in w: NSWindow) {
         let ms = d.count > 4 ? d[4] : 600
+        // Straight to the view under the press (as the window would, minus its first-click rule), so it works while
+        // another app is in front and never takes focus.
+        let h = w.contentView?.bounds.height ?? 0
+        let root = w.contentView?.superview ?? w.contentView
+        let view = root?.hitTest(NSPoint(x: d[0], y: h - d[1]))
         func send(_ type: NSEvent.EventType, _ x: Double, _ y: Double) {
-            let h = w.contentView?.bounds.height ?? 0
-            if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: h - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
+            guard let view, let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: h - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
+            switch type {
+            case .leftMouseDown: view.mouseDown(with: e)
+            case .leftMouseDragged: view.mouseDragged(with: e)
+            default: view.mouseUp(with: e)
+            }
         }
         Task { @MainActor in
             send(.leftMouseDown, d[0], d[1])
-            try? await Task.sleep(for: .milliseconds(150))
-            if d[0] != d[2] || d[1] != d[3] {
+            let click = d[0] == d[2] && d[1] == d[3]
+            try? await Task.sleep(for: .milliseconds(click ? 70 : 150))  // a click is as quick as a real one
+            if !click {
                 let steps = max(1, Int(ms / 16))
                 for i in 1...steps {
                     let t = Double(i) / Double(steps)
