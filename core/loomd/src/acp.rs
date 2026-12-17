@@ -41,6 +41,10 @@ pub struct Acp {
     login: Option<Vec<String>>,
     /// A loaded conversation's replay is being skipped: Loom already shows it.
     skip_replay: bool,
+    /// `initialize` was answered.
+    initialized: bool,
+    /// Loom showed this conversation before this start (so a load needn't replay it).
+    had_items: bool,
     /// Tool call id → the item showing it.
     tools: HashMap<String, u32>,
     /// The message streaming in now, by its id (chunks without one belong to the same message).
@@ -73,7 +77,9 @@ impl Acp {
 
 impl Chat {
     pub fn acp_opening(&mut self) -> Vec<String> {
+        let had_items = !self.items.is_empty();
         let Some(a) = self.acp.as_mut() else { return vec![] };
+        a.had_items = had_items;
         let line = a.request(
             "initialize",
             json!({
@@ -91,17 +97,30 @@ impl Chat {
         let Some(a) = self.acp.as_mut() else { return vec![] };
         let Some(session) = a.session.clone() else {
             a.queued.push(text.to_string());
-            // It isn't starting one (signing in stopped it): start one now, the message goes after.
+            // Not starting one (signing in, or a failed start, stopped it): start again; the message goes after.
             let starting = a.pending.values().any(|p| matches!(p, Pending::Initialize | Pending::Session { .. }));
-            return if starting { vec![] } else { vec![self.acp_open_session()] };
+            let initialized = a.initialized;
+            return match (starting, initialized) {
+                (true, _) => vec![],
+                (false, true) => vec![self.acp_open_session()],
+                (false, false) => self.acp_opening(),
+            };
         };
         let started = now_ms();
         vec![a.request("session/prompt", json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] }), Pending::Prompt { started })]
     }
 
-    /// Stops the turn: `session/cancel`, and every open permission request answered "cancelled".
+    /// Stops the turn: `session/cancel`, and every open permission request answered "cancelled". Before there's
+    /// a conversation, what's waiting to be sent is dropped instead (`acp_ready` then says there's no turn).
     pub fn acp_interrupt(&mut self) -> Vec<String> {
-        let Some(session) = self.acp.as_ref().and_then(|a| a.session.clone()) else { return vec![] };
+        let Some(session) = self.acp.as_ref().and_then(|a| a.session.clone()) else {
+            if let Some(a) = self.acp.as_mut() {
+                a.queued.clear();
+            }
+            self.stopping = false;
+            self.note("Stopped by you before it began".into());
+            return vec![];
+        };
         let mut out = vec![json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }).to_string()];
         for (_, (item, ask)) in std::mem::take(&mut self.asks) {
             if let Some(ChatKind::Ask { allowed, .. }) = self.item(item) {
@@ -128,9 +147,14 @@ impl Chat {
         Some(json!({ "jsonrpc": "2.0", "id": ask["id"], "result": { "outcome": outcome } }).to_string())
     }
 
+    /// Whether it has a conversation to take messages (before that, nothing is running).
+    pub fn acp_ready(&self) -> bool {
+        self.acp.as_ref().is_some_and(|a| a.session.is_some())
+    }
+
     fn acp_open_session(&mut self) -> String {
-        let has_items = !self.items.is_empty();
         let a = self.acp.as_mut().expect("an ACP chat");
+        let has_items = a.had_items;
         let cwd = a.cwd.clone();
         match a.resume.clone() {
             // Loom still shows it: pick it up without a replay where the agent can.
@@ -164,12 +188,14 @@ impl Chat {
         let name = self.acp.as_ref()?.name.clone();
         match (what, error) {
             (Pending::Initialize, Some(e)) => {
+                self.acp.as_mut()?.queued.clear();
                 self.note(format!("{name} couldn’t start: {}", message(e)));
                 Some((SessionState::Idle, String::new()))
             }
             (Pending::Initialize, None) => {
                 let r = &v["result"];
                 let a = self.acp.as_mut()?;
+                a.initialized = true;
                 a.can_load = r["agentCapabilities"]["loadSession"] == true;
                 a.can_resume = r["agentCapabilities"]["sessionCapabilities"]["resume"].is_object();
                 a.login = r["authMethods"].as_array().and_then(|ms| {
@@ -180,9 +206,12 @@ impl Chat {
                 self.outbox.push(line);
                 None
             }
-            (Pending::Session { .. }, Some(e)) if e["code"].as_i64() == Some(AUTH_REQUIRED) => {
+            (Pending::Session { .. } | Pending::Prompt { .. }, Some(e)) if e["code"].as_i64() == Some(AUTH_REQUIRED) => {
                 let a = self.acp.as_mut()?;
-                a.queued.clear();  // sent again once you've signed in
+                // Not sent: the sign-in card says to send it again once you have.
+                a.queued.clear();
+                a.session = None;
+                self.streaming = None;
                 let command = match &a.login {
                     Some(args) => [a.command.as_str()].into_iter().chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" "),
                     None => String::new(),
@@ -205,9 +234,14 @@ impl Chat {
                 self.note(format!("{name} couldn’t start a conversation: {}", message(e)));
                 Some((SessionState::Idle, String::new()))
             }
-            (Pending::Session { .. }, None) => {
+            (Pending::Session { load }, None) => {
                 let a = self.acp.as_mut()?;
-                a.session = v["result"]["sessionId"].as_str().map(str::to_string).or_else(|| a.resume.clone());
+                a.session = v["result"]["sessionId"].as_str().map(str::to_string).or_else(|| a.resume.clone().filter(|_| load || a.can_resume));
+                if a.session.is_none() {
+                    a.queued.clear();
+                    self.note(format!("{name} started a conversation without naming it, so Loom can’t talk to it."));
+                    return Some((SessionState::Idle, String::new()));
+                }
                 a.skip_replay = false;
                 self.replaying = false;
                 let queued = std::mem::take(&mut self.acp.as_mut()?.queued);
@@ -299,14 +333,17 @@ impl Chat {
                     }
                 }
             }
-            // A replayed conversation's own messages.
+            // A replayed conversation's own messages (live, Loom already shows what you sent).
             Some("user_message_chunk") => {
-                if let Some(text) = u["content"]["text"].as_str() {
+                let loading = self.acp.as_ref().is_some_and(|a| a.pending.values().any(|p| matches!(p, Pending::Session { load: true })));
+                if let Some(text) = u["content"]["text"].as_str().filter(|_| loading) {
                     self.streaming = None;
                     match self.items.last_mut() {
                         Some(last) if matches!(&last.kind, ChatKind::User { .. }) => {
-                            if let ChatKind::User { text: t } = &mut last.kind {
-                                t.push_str(text);
+                            if let ChatKind::User { text: t } = &mut last.kind
+                                && t.len() < MAX_TEXT
+                            {
+                                t.push_str(&cap(text, MAX_TEXT - t.len()));
                             }
                             self.changed.insert(last.id);
                         }

@@ -42,7 +42,7 @@ pub fn program(command: &str) -> &str {
 }
 
 /// A new agent of yours, checked: a name, and a command whose program is a plain word or path.
-pub fn custom(name: &str, command: &str, taken: &[AcpAgent]) -> Result<AcpAgent, String> {
+pub fn custom(name: &str, command: &str, taken: &[AcpAgent], used: &[String]) -> Result<AcpAgent, String> {
     let (name, command) = (name.trim(), command.trim());
     if name.is_empty() || name.chars().count() > 40 {
         return Err("give it a name of up to 40 characters".into());
@@ -57,7 +57,7 @@ pub fn custom(name: &str, command: &str, taken: &[AcpAgent]) -> Result<AcpAgent,
     }
     let base = id.clone();
     let mut n = 1;
-    while KNOWN.iter().any(|k| k.0 == id) || taken.iter().any(|a| a.id == id) {
+    while KNOWN.iter().any(|k| k.0 == id) || taken.iter().any(|a| a.id == id) || used.contains(&id) {
         n += 1;
         id = format!("{base}-{n}");
     }
@@ -71,7 +71,7 @@ pub async fn locate(shell: String, programs: Vec<String>) -> HashMap<String, Opt
         .filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_./~+".contains(c)))
         .map(|p| format!("printf '%s\\t' '{p}'; command -v '{p}' || echo\n"))
         .collect();
-    let out = tokio::process::Command::new(shell).args(["-l", "-i", "-c", &script]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
+    let out = tokio::process::Command::new(shell).args(["-l", "-i", "-c", &script]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true).output();
     let out = tokio::time::timeout(std::time::Duration::from_secs(10), out).await.ok().and_then(Result::ok);
     let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let mut found: HashMap<String, Option<String>> = programs.into_iter().map(|p| (p, None)).collect();
@@ -101,12 +101,13 @@ mod tests {
 
     #[test]
     fn yours_get_a_free_id_and_are_checked() {
-        let a = custom(" Open Code ", "opencode acp", &[]).unwrap();
+        let a = custom(" Open Code ", "opencode acp", &[], &[]).unwrap();
         assert_eq!((a.id.as_str(), a.name.as_str(), a.custom), ("open-code", "Open Code", true));
-        assert_eq!(custom("Antigravity", "x", &[]).unwrap().id, "antigravity-2", "not a known one's id");
-        assert_eq!(custom("Open Code", "y", &[a.clone()]).unwrap().id, "open-code-2");
-        assert!(custom("", "x", &[]).is_err());
-        assert!(custom("x", "a\nb", &[]).is_err());
+        assert_eq!(custom("Antigravity", "x", &[], &[]).unwrap().id, "antigravity-2", "not a known one's id");
+        assert_eq!(custom("Gone", "x", &[], &["gone".into()]).unwrap().id, "gone-2", "not one a session still names");
+        assert_eq!(custom("Open Code", "y", &[a.clone()], &[]).unwrap().id, "open-code-2");
+        assert!(custom("", "x", &[], &[]).is_err());
+        assert!(custom("x", "a\nb", &[], &[]).is_err());
         let all = all(&[a], &HashMap::from([("agy".to_string(), Some("/u/agy".to_string()))]));
         assert_eq!(all[0].found.as_deref(), Some("/u/agy"));
         assert_eq!(all.last().unwrap().id, "open-code");

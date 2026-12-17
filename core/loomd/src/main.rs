@@ -64,6 +64,8 @@ struct Daemon {
     relay: relay::Relay,
     /// Where each ACP agent's program was found on the PATH (None: not there), once looked for.
     agents_found: HashMap<String, Option<String>>,
+    /// Looking for them now (one login shell at a time).
+    finding_agents: bool,
 }
 
 struct Proc {
@@ -86,6 +88,7 @@ impl Daemon {
     fn new(socket: &Path, changed: mpsc::UnboundedSender<u32>, adopted: &HashSet<u32>) -> Daemon {
         Daemon {
             agents_found: HashMap::new(),
+            finding_agents: false,
             watches: HashMap::new(),
             changed,
             socket: socket.to_path_buf(),
@@ -501,7 +504,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let (prefs, limits, out) = (reply(None, d.store.prefs()), reply(None, d.store.limits()), out.clone());
             let relay = (!d.relay.live.contains_key(&conn)).then(|| reply(None, d.relay.status()));
             let agents = reply(None, DaemonMsg::Agents { agents: agents::all(&d.store.acp_agents, &d.agents_found) });
-            let look = d.agents_found.is_empty();
+            let look = d.agents_found.is_empty() && !d.finding_agents;
             tokio::task::spawn_local(async move {
                 let _ = out.send(prefs).await;
                 let _ = out.send(limits).await;
@@ -536,7 +539,9 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         ClientMsg::AddAgent { name, command } => {
             {
                 let mut d = daemon.borrow_mut();
-                let a = agents::custom(&name, &command, &d.store.acp_agents)?;
+                // An id a session still names isn't reused for a different agent.
+                let used: Vec<String> = d.store.sessions.iter().filter_map(|s| s.acp.clone()).collect();
+                let a = agents::custom(&name, &command, &d.store.acp_agents, &used)?;
                 d.store.acp_agents.push(a);
                 d.store.save();
             }
@@ -760,11 +765,15 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             {
                 c.stopping = true;
             }
-            let lines = daemon.borrow_mut().chats.get_mut(&session).map(|c| c.interrupt()).unwrap_or_default();
+            let (lines, early) = daemon.borrow_mut().chats.get_mut(&session).map(|c| (c.interrupt(), c.acp.is_some() && !c.acp_ready())).unwrap_or_default();
             for l in lines {
                 let _ = p.send(l);
             }
             flush_soon(daemon, &session);
+            // An ACP agent stopped before its conversation began: there's no turn to end, so it's ready now.
+            if early {
+                set_state(daemon, &session, s.terminal, SessionState::Idle, String::new());
+            }
             Ok(DaemonMsg::Done)
         }
         ClientMsg::Limits { limits } => {
@@ -1306,13 +1315,19 @@ mod tests {
 
 /// Looks for the ACP agents' programs, then tells everyone what was found.
 fn find_agents(daemon: &Shared) {
+    if std::mem::replace(&mut daemon.borrow_mut().finding_agents, true) {
+        return;
+    }
     let programs = agents::programs(&daemon.borrow().store.acp_agents);
     let d = daemon.clone();
     tokio::task::spawn_local(async move {
         let found = agents::locate(login_shell(), programs).await;
         let agents = {
             let mut db = d.borrow_mut();
+            db.finding_agents = false;
+            // Looked, even where nothing was found: an empty map would look again on every Subscribe.
             db.agents_found.extend(found);
+            db.agents_found.entry(String::new()).or_insert(None);
             DaemonMsg::Agents { agents: agents::all(&db.store.acp_agents, &db.agents_found) }
         };
         broadcast(&d, agents);
