@@ -27,7 +27,7 @@ public final class DaemonConnection: @unchecked Sendable {
     private let leftover: Data
 
     /// Connects and does the Hello handshake. Throws if nothing is listening or the protocol differs.
-    public init(socket path: String) throws {
+    public convenience init(socket path: String) throws {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw ShuttleError.system("socket", errno) }
         var on: Int32 = 1
@@ -45,6 +45,14 @@ public final class DaemonConnection: @unchecked Sendable {
         // The kernel's word for who is listening, not the daemon's: used to stop it, so it must not be spoofable.
         var pid: Int32 = 0, len = socklen_t(MemoryLayout<Int32>.size)
         getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len)
+        try self.init(fd: fd, pid: pid)
+    }
+
+    /// Takes an open socket that speaks the frame protocol (a Relay device's link, say) and does the Hello
+    /// handshake on it. It owns `fd` from here, and closes it if the handshake fails.
+    public init(fd: Int32, pid: Int32 = 0) throws {
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         var buffer = Data()
         // Something that isn't loomd (or a wedged one) must not hang the caller: bound the handshake.
         var timeout = timeval(tv_sec: 2, tv_usec: 0), none = timeval()
@@ -133,6 +141,7 @@ public final class DaemonConnection: @unchecked Sendable {
     }
 }
 
+#if os(macOS)
 /// Finds or starts the daemon. The daemon outlives the app; the app is just a client.
 public enum DaemonLauncher {
     public static var defaultSocket: String {
@@ -202,3 +211,4 @@ public enum DaemonLauncher {
         Thread.detachNewThread { var status: Int32 = 0; waitpid(pid, &status, 0) }
     }
 }
+#endif

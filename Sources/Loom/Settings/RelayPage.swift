@@ -160,7 +160,7 @@ struct RelayPage: View {
 
     private func showCode() {
         Task {
-            switch await daemon.request(.relayPair) {
+            switch await daemon.request(.relayPair(name: Host.current().localizedName)) {
             case let .relayOffer(url, expires):
                 offer = Offer(url: url, expires: Date(timeIntervalSince1970: TimeInterval(expires)))
                 problem = nil

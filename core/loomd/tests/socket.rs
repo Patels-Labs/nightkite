@@ -646,7 +646,7 @@ fn pair_via_c(url: &str, me: &snow::Keypair, name: &str, confirm: impl FnOnce(&s
 }
 
 fn offer(c: &mut Client, req: u32) -> (String, Mac, [u8; 32]) {
-    let DaemonMsg::RelayOffer { url, .. } = c.request(req, ClientMsg::RelayPair) else { panic!("no pairing code") };
+    let DaemonMsg::RelayOffer { url, .. } = c.request(req, ClientMsg::RelayPair { name: Some("Heet’s MacBook Pro".into()) }) else { panic!("no pairing code") };
     let (mac, secret) = link::parse(&url).unwrap();
     (url, mac, secret.unwrap())
 }
@@ -661,11 +661,12 @@ fn a_device_pairs_watches_and_acts_only_when_allowed() {
     let mut c = d.client();
     c.request(1, ClientMsg::Subscribe);
     assert!(matches!(c.wait_event(|m| matches!(m, DaemonMsg::Relay { .. })), DaemonMsg::Relay { connect: false, port: None, .. }));
-    assert!(matches!(c.request(2, ClientMsg::RelayPair), DaemonMsg::Error { .. }), "no code while devices can't connect");
+    assert!(matches!(c.request(2, ClientMsg::RelayPair { name: None }), DaemonMsg::Error { .. }), "no code while devices can't connect");
 
     c.request(3, ClientMsg::RelaySet { connect: Some(true), answer: None, server: None });
     let DaemonMsg::Relay { port: Some(port), .. } = c.wait_event(|m| matches!(m, DaemonMsg::Relay { port: Some(_), .. })) else { unreachable!() };
     let (url, mac, secret) = offer(&mut c, 4);
+    assert!(url.contains("&name=Heet%E2%80%99s%20MacBook%20Pro"), "the Mac's name, escaped: {url}");
     assert_eq!((mac.port, mac.hosts.clone()), (Some(port), vec!["127.0.0.1".parse().unwrap()]));
 
     let rt = tokio::runtime::Runtime::new().unwrap();

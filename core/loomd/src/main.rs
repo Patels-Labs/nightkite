@@ -732,7 +732,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             Ok(DaemonMsg::SessionChanged { session: changed })
         }
-        ClientMsg::RelaySet { .. } | ClientMsg::RelayPair | ClientMsg::RelayConfirm { .. } | ClientMsg::RelayForget { .. } => relay::handle(msg, daemon),
+        ClientMsg::RelaySet { .. } | ClientMsg::RelayPair { .. } | ClientMsg::RelayConfirm { .. } | ClientMsg::RelayForget { .. } => relay::handle(msg, daemon),
         ClientMsg::DeleteSession { id } => {
             delete_session(daemon, &id);
             Ok(DaemonMsg::Done)

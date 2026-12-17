@@ -12,18 +12,33 @@
 		1E0B96E563590F9EB3DBE7A3 /* LoomDev.icon in Resources */ = {isa = PBXBuildFile; fileRef = 28DF6A85D3AF68A8A9FE57E5 /* LoomDev.icon */; };
 		5C000C0DACB750E7BBA689E8 /* LoomKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0BF8AE07AB992260647EB602 /* LoomKit */; };
 		696D04E0B08E9A0654FB7DFC /* Loom.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8D64C407232F3B69518D3AE8 /* Loom.icon */; };
+		6F3782899F44965A574A81E2 /* Phone in Frameworks */ = {isa = PBXBuildFile; productRef = 5C7C57097745D708D8AFD7F5 /* Phone */; };
+		A941F5B3100B8B0E680196BC /* Shuttle in Frameworks */ = {isa = PBXBuildFile; productRef = 138E93B78A22EAB691D647CB /* Shuttle */; };
+		BA21B00167EE39A3FC877898 /* Loom.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8D64C407232F3B69518D3AE8 /* Loom.icon */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		28DF6A85D3AF68A8A9FE57E5 /* LoomDev.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = LoomDev.icon; sourceTree = "<group>"; };
 		316DDDB1619EA07D0F0F6CD2 /* LoomPreview.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = LoomPreview.icon; sourceTree = "<group>"; };
+		4D61B3CAD69CE8491C1DE7DD /* Phone */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Phone; path = Packages/Phone; sourceTree = SOURCE_ROOT; };
 		8D64C407232F3B69518D3AE8 /* Loom.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Loom.icon; sourceTree = "<group>"; };
+		AB5E39BD46516696FE9E7BEF /* LoomPhone.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LoomPhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		CD443DBAD9200BE0F7A94E7A /* LoomKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LoomKit; path = Packages/LoomKit; sourceTree = SOURCE_ROOT; };
 		CFB0FB42BDCFD78AC68A01BF /* Loom.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Loom.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E50F42D131A19DB70DC4E009 /* Shuttle */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Shuttle; path = Packages/Shuttle; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		CCAD5E45C47FB2C891713423 /* LoomPhone */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			name = LoomPhone;
+			path = LoomPhone;
+			sourceTree = "<group>";
+		};
 		E0A6E161DAFBE37064D702A2 /* Loom */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			explicitFileTypes = {
@@ -46,6 +61,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D40F20427F9D74BC6CE350B6 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6F3782899F44965A574A81E2 /* Phone in Frameworks */,
+				A941F5B3100B8B0E680196BC /* Shuttle in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -53,6 +77,7 @@
 			isa = PBXGroup;
 			children = (
 				CD443DBAD9200BE0F7A94E7A /* LoomKit */,
+				4D61B3CAD69CE8491C1DE7DD /* Phone */,
 				E50F42D131A19DB70DC4E009 /* Shuttle */,
 			);
 			path = Packages;
@@ -62,6 +87,7 @@
 			isa = PBXGroup;
 			children = (
 				E0A6E161DAFBE37064D702A2 /* Loom */,
+				CCAD5E45C47FB2C891713423 /* LoomPhone */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -70,6 +96,7 @@
 			isa = PBXGroup;
 			children = (
 				CFB0FB42BDCFD78AC68A01BF /* Loom.app */,
+				AB5E39BD46516696FE9E7BEF /* LoomPhone.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -123,6 +150,31 @@
 			productReference = CFB0FB42BDCFD78AC68A01BF /* Loom.app */;
 			productType = "com.apple.product-type.application";
 		};
+		B5907A708C7F51698248EB32 /* LoomPhone */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A40B945F9BA37A460A3AD564 /* Build configuration list for PBXNativeTarget "LoomPhone" */;
+			buildPhases = (
+				8A43CCD365B97D51D1BF1E2D /* Build loom-remote */,
+				9A7F86C8B582113DB8B994E0 /* Sources */,
+				1B1A2D274441716957FD3650 /* Resources */,
+				D40F20427F9D74BC6CE350B6 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				CCAD5E45C47FB2C891713423 /* LoomPhone */,
+			);
+			name = LoomPhone;
+			packageProductDependencies = (
+				5C7C57097745D708D8AFD7F5 /* Phone */,
+				138E93B78A22EAB691D647CB /* Shuttle */,
+			);
+			productName = LoomPhone;
+			productReference = AB5E39BD46516696FE9E7BEF /* LoomPhone.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -132,6 +184,10 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
+					B5907A708C7F51698248EB32 = {
+						DevelopmentTeam = XS64NY3897;
+						ProvisioningStyle = Automatic;
+					};
 				};
 			};
 			buildConfigurationList = 8469BC710BBCEBFD6D40602E /* Build configuration list for PBXProject "Loom" */;
@@ -145,6 +201,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				7498584FE4BD95C788180146 /* XCLocalSwiftPackageReference "Packages/LoomKit" */,
+				64036E9A30E1FC725C1E31AD /* XCLocalSwiftPackageReference "Packages/Phone" */,
 				6AEC8002A77BE2E1C0AA289B /* XCLocalSwiftPackageReference "Packages/Shuttle" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -153,11 +210,20 @@
 			projectRoot = "";
 			targets = (
 				92B1BC83B42A8E6DA14FE2C3 /* Loom */,
+				B5907A708C7F51698248EB32 /* LoomPhone */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		1B1A2D274441716957FD3650 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BA21B00167EE39A3FC877898 /* Loom.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8BB123B3A0B5C3FB4CF01850 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -190,6 +256,25 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$CONFIGURATION\" = Release ]; then P=release; F=--release; else P=debug; F=; fi\ncargo build --locked -q -p loomd $F\nH=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers\"\nmkdir -p \"$H\"\ncp \"target/$P/loomd\" \"$H/\"\nif [ \"$CODE_SIGNING_ALLOWED\" = YES ]; then codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$H/loomd\"; fi\n";
 		};
+		8A43CCD365B97D51D1BF1E2D /* Build loom-remote */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build loom-remote";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$PLATFORM_NAME\" = iphonesimulator ]; then T=aarch64-apple-ios-sim; else T=aarch64-apple-ios; fi\nrustup target list --installed | grep -qx \"$T\" || { echo \"error: run: rustup target add $T\"; exit 1; }\n# Xcode's iOS SDK settings would make cargo build its host-side build scripts for the phone.\nenv -u SDKROOT -u PLATFORM_NAME IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked -q -p loom-remote --release --target \"$T\"\n";
+		};
 		9CEF9CBCFF42AF941D968759 /* Render icon previews */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -213,6 +298,13 @@
 
 /* Begin PBXSourcesBuildPhase section */
 		11E15E109E1D18FEFC194441 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9A7F86C8B582113DB8B994E0 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -319,17 +411,79 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 6.0;
 			};
 			name = Release;
+		};
+		9D066917ED6EF5146E233AFC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Loom;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = XS64NY3897;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/core/loom-remote/include";
+				INFOPLIST_FILE = "Resources/LoomPhone-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios/release";
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios-sim/release";
+				OTHER_LDFLAGS = (
+					"-lloom_remote",
+					"-framework",
+					Security,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.heetpatel.loom.phone;
+				PRODUCT_NAME = Loom;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Sources/LoomPhone/LoomRemote.h;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		B936152D6C70C8FFBB8B379A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Loom;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = XS64NY3897;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/core/loom-remote/include";
+				INFOPLIST_FILE = "Resources/LoomPhone-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios/release";
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios-sim/release";
+				OTHER_LDFLAGS = (
+					"-lloom_remote",
+					"-framework",
+					Security,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.heetpatel.loom.phone;
+				PRODUCT_NAME = Loom;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Sources/LoomPhone/LoomRemote.h;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
 		};
 		E1809DB765500FBFE9669DE4 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -387,13 +541,13 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 6.0;
@@ -412,6 +566,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		A40B945F9BA37A460A3AD564 /* Build configuration list for PBXNativeTarget "LoomPhone" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B936152D6C70C8FFBB8B379A /* Debug */,
+				9D066917ED6EF5146E233AFC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		A89C1ED79CFFB2D69BAF407A /* Build configuration list for PBXNativeTarget "Loom" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -424,6 +587,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		64036E9A30E1FC725C1E31AD /* XCLocalSwiftPackageReference "Packages/Phone" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/Phone;
+		};
 		6AEC8002A77BE2E1C0AA289B /* XCLocalSwiftPackageReference "Packages/Shuttle" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/Shuttle;
@@ -438,6 +605,14 @@
 		0BF8AE07AB992260647EB602 /* LoomKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = LoomKit;
+		};
+		138E93B78A22EAB691D647CB /* Shuttle */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Shuttle;
+		};
+		5C7C57097745D708D8AFD7F5 /* Phone */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Phone;
 		};
 		DDCC8F3FFBFD389C1861BCFF /* Shuttle */ = {
 			isa = XCSwiftPackageProductDependency;
