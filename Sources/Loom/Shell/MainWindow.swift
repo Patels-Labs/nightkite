@@ -12,15 +12,7 @@ struct MainWindow: View {
         HStack(spacing: 0) {
             Sidebar(daemon: daemon, workspace: workspace)
                 .frame(width: 240)
-            ZStack(alignment: .top) {
-                Surface.content
-                stage
-                if !daemon.folders.isEmpty { Toolbar(daemon: daemon, workspace: workspace) }
-                if workspace.paletteShown {
-                    CommandPalette(daemon: daemon, workspace: workspace)
-                        .transition(.scale(scale: Scale.appear, anchor: .top).combined(with: .opacity))
-                }
-            }
+            panel
             if let folder = filesFolder {
                 FilesPanel(daemon: daemon, folder: folder).frame(width: 240)
             }
@@ -60,6 +52,24 @@ struct MainWindow: View {
         }
         // The first state can match what's already there (no sessions): prune restored tabs then too.
         .onChange(of: daemon.loaded) { if daemon.loaded { workspace.prune(to: daemon.sessions) } }
+    }
+
+    /// The content is a solid panel set into the glass: the sidebars' glass runs above and below it, so the
+    /// two sidebars read as one frame around it. Corners: radius.lg, about the window's radius less the 8 pt inset.
+    private var panel: some View {
+        ZStack(alignment: .top) {
+            Surface.content
+            stage
+            if !daemon.folders.isEmpty { Toolbar(daemon: daemon, workspace: workspace) }
+            if workspace.paletteShown {
+                CommandPalette(daemon: daemon, workspace: workspace)
+                    .transition(.scale(scale: Scale.appear, anchor: .top).combined(with: .opacity))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Radius.lg, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5) }
+        .padding(.vertical, Space.s8)
+        .padding(.trailing, filesFolder == nil ? Space.s8 : 0)
     }
 
     @ViewBuilder private var stage: some View {
