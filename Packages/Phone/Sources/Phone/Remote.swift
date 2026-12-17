@@ -23,6 +23,8 @@ public final class Remote {
     /// The ACP agents the Mac can start (Antigravity, …), so a session can be called by its agent's name.
     public private(set) var agents: [AcpAgent] = []
     public private(set) var chats: [String: [ChatItem]] = [:]
+    /// What each followed chat's agent offers (models, effort, modes, commands) and how full its context is.
+    public private(set) var chatInfo: [String: ChatInfo] = [:]
     public private(set) var grids: [UInt32: Shuttle.Grid] = [:]
     /// Something the Mac said without being asked (typing refused, say), shown for a few seconds.
     public private(set) var notice: String?
@@ -142,7 +144,11 @@ public final class Remote {
         return nil
     }
 
-    public func send(_ text: String, to session: String) async -> String? { await failure(.chatSend(session: session, text: text)) }
+    public func send(_ text: String, to session: String, images: [ChatImage] = []) async -> String? { await failure(.chatSend(session: session, text: text, images: images)) }
+    /// Changes the model, effort or permission mode, from the next message.
+    public func set(_ session: String, model: String? = nil, effort: String? = nil, mode: String? = nil) async -> String? {
+        await failure(.chatSet(session: session, model: model, effort: effort, mode: mode))
+    }
     public func answer(_ request: String, allow: Bool, in session: String) async -> String? { await failure(.chatAnswer(session: session, request: request, allow: allow)) }
     public func interrupt(_ session: String) async -> String? { await failure(.chatInterrupt(session: session)) }
     public func setView(_ session: String, chat: Bool) async -> String? { await failure(.setView(session: session, chat: chat)) }
@@ -188,6 +194,7 @@ public final class Remote {
         if n > 1 { followed[session] = n - 1; return }
         followed[session] = nil
         chats[session] = nil
+        chatInfo[session] = nil
         conn?.send(.chatDetach(session: session))
     }
 
@@ -246,6 +253,8 @@ public final class Remote {
                 if let i = all.firstIndex(where: { $0.id == it.id }) { all[i] = it } else { all.append(it) }
             }
             chats[session] = all.sorted { $0.id < $1.id }
+        case let .chatInfo(session, info):
+            if followed[session] != nil, chatInfo[session] != info { chatInfo[session] = info }
         case let .agents(a):
             agents = a
         default: break
@@ -274,7 +283,8 @@ public final class Remote {
     }
 
     /// Fills the mirror without a Mac, for renders and tests.
-    public func preview(folders: [Folder], sessions: [Session], chats: [String: [ChatItem]] = [:], grids: [UInt32: Shuttle.Grid] = [:], via: String) {
+    public func preview(folders: [Folder], sessions: [Session], chats: [String: [ChatItem]] = [:], info: [String: ChatInfo] = [:], grids: [UInt32: Shuttle.Grid] = [:], via: String) {
+        self.chatInfo = info
         self.folders = folders
         self.sessions = sessions
         for s in chats.keys { followed[s, default: 0] += 1 }
