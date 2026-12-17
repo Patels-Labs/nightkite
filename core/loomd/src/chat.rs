@@ -86,6 +86,16 @@ const CLAUDE_MODES: [(&str, &str, &str); 4] = [
     ("auto", "Auto", "Asks only before risky or irreversible actions"),
 ];
 
+/// Claude's effort levels, after Auto (its own default, chosen with `/effort auto`; Loom's empty choice).
+fn auto_first(levels: &[String]) -> Vec<ChatChoice> {
+    if levels.is_empty() {
+        return vec![];
+    }
+    std::iter::once(ChatChoice { id: String::new(), name: "Auto".into(), detail: String::new() })
+        .chain(levels.iter().map(|e| ChatChoice { id: e.clone(), name: effort_name(e), detail: String::new() }))
+        .collect()
+}
+
 /// An effort level's name: Claude's ids are short.
 fn effort_name(id: &str) -> String {
     match id {
@@ -411,9 +421,15 @@ impl Chat {
             if let Some(e) = &effort { i.effort = e.clone() }
             if let Some(m) = &mode { i.mode = m.clone() }
         });
+        let mut effort = effort;
         if let Some(m) = &model {
             self.model_name = self.info.models.iter().find(|c| &c.id == m).map(|c| c.name.clone()).unwrap_or_default();
+            let before = self.info.effort.clone();
             self.efforts_for(m);
+            // The new model doesn't have the level it ran at: it goes back to Auto, in the agent too.
+            if effort.is_none() && !before.is_empty() && self.info.effort.is_empty() {
+                effort = Some(String::new());
+            }
         }
         let w = Wanted { model, effort, mode };
         if !running {
@@ -466,11 +482,14 @@ impl Chat {
             name: cap(m["displayName"].as_str().unwrap_or(""), 60),
             detail: cap(m["description"].as_str().unwrap_or(""), 120),
         }).collect();
-        let efforts = self.resolved.first().map(|r| r.3.iter().map(|e| ChatChoice { id: e.clone(), name: effort_name(e), detail: String::new() }).collect()).unwrap_or_default();
+        let efforts = self.resolved.first().map(|r| auto_first(&r.3)).unwrap_or_default();
         let auto = list.iter().any(|m| m["supportsAutoMode"] == true);
         let modes = CLAUDE_MODES.iter().filter(|m| m.0 != "auto" || auto).map(|(id, name, detail)| ChatChoice { id: (*id).into(), name: (*name).into(), detail: (*detail).into() }).collect();
         let commands = commands(&r["commands"]);
         let mode = r["current_permission_mode"].as_str().map(str::to_string);
+        // Until Claude says which model answers, the one its default stands for (so the app shows "Opus 5.5", not "Default").
+        let default_model = list.iter().find(|m| m["value"] == "default").and_then(|d| d["resolvedModel"].as_str())
+            .and_then(|r| self.resolved.iter().find(|x| x.0 == r)).map(|x| (x.1.clone(), x.2.clone()));
         self.set_info(|i| {
             i.models = models;
             i.efforts = efforts;
@@ -478,7 +497,12 @@ impl Chat {
             i.commands = commands;
             i.images = true;
             if let Some(m) = mode.filter(|_| i.mode.is_empty()) { i.mode = m }
+            if let Some((id, _)) = default_model.clone().filter(|_| i.model.is_empty()) { i.model = id }
         });
+        if let Some((id, name)) = default_model.filter(|_| self.model_name.is_empty()) {
+            self.model_name = name;
+            self.efforts_for(&id);
+        }
         if !self.model_name.is_empty() || self.info.model.is_empty() {
             return;
         }
@@ -510,6 +534,7 @@ impl Chat {
             i.commands = o.commands.clone();
             i.images = o.images;
             if i.mode.is_empty() { i.mode = o.mode.clone() }
+            if i.model.is_empty() { i.model = o.model.clone() }
         });
     }
 
@@ -521,6 +546,7 @@ impl Chat {
     /// What it offers (not what's chosen here, nor this context).
     pub fn offers(&self) -> Option<ChatInfo> {
         (!self.info.models.is_empty() || !self.info.commands.is_empty()).then(|| ChatInfo {
+            model: self.info.model.clone(),
             models: self.info.models.clone(),
             efforts: self.info.efforts.clone(),
             modes: self.info.modes.clone(),
@@ -549,7 +575,7 @@ impl Chat {
             return;
         }
         self.set_info(|i| {
-            i.efforts = levels.iter().map(|e| ChatChoice { id: e.clone(), name: effort_name(e), detail: String::new() }).collect();
+            i.efforts = auto_first(&levels);
             if !i.effort.is_empty() && !levels.contains(&i.effort) { i.effort.clear() }
         });
     }
@@ -1100,8 +1126,9 @@ mod tests {
         let mut c = Chat::default();
         c.apply(&ev(r#"{"type":"control_response","response":{"subtype":"success","request_id":"loom-init","response":{"current_permission_mode":"default","models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default"},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"Best for everyday","supportedEffortLevels":["low","xhigh","max"],"supportsAutoMode":true},{"value":"haiku","resolvedModel":"claude-haiku-5-5","displayName":"Haiku 5.5","supportedEffortLevels":["low"]},{"value":"claude-opus-4-8","resolvedModel":"claude-opus-4-8","displayName":"Opus 4.8","overflow":true}],"commands":[{"name":"compact","description":"Free up context. Then more. (user)","descriptionEnding":" (user)","argumentHint":"[instructions]"}]}}}"#));
         assert_eq!(c.info.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["opus", "haiku"], "the default alias and older models are left out");
-        assert_eq!(c.info.efforts.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Low", "Extra", "Max"]);
+        assert_eq!(c.info.efforts.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Auto", "Low", "Extra", "Max"]);
         assert_eq!(c.info.modes.len(), 4, "auto is offered when a model supports it");
+        assert_eq!(c.info.model, "opus", "before Claude says, the model its default stands for");
         assert_eq!((c.info.mode.as_str(), c.info.commands[0].detail.as_str(), c.info.commands[0].hint.as_str()), ("default", "Free up context", "[instructions]"));
         c.apply(&ev(r#"{"type":"system","subtype":"init","model":"claude-haiku-5-5","permissionMode":"plan"}"#));
         assert_eq!((c.info.model.as_str(), c.info.mode.as_str()), ("haiku", "plan"));

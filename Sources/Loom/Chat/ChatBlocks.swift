@@ -109,7 +109,7 @@ struct ThinkingBlock: View {
             }
             .accessibilityElement(children: .combine)
         } else {
-            let title = took > 0 ? "Thought for \(Block.took(Double(took) / 1000))" : "Thought"
+            let title = took >= 1000 ? "Thought for \(Block.took(Double(took) / 1000))" : took > 0 ? "Thought for a moment" : "Thought"
             VStack(alignment: .leading, spacing: Space.s4) {
                 Button { withAnimation(Motion.smooth.animation) { open.toggle() } } label: {
                     HStack(spacing: Space.s4) {

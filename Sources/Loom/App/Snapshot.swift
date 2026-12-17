@@ -11,7 +11,9 @@ enum Snapshot {
     /// `--snapshot-palette <query>`: with the command palette open on that query.
     static var palette: String? { argument("--snapshot-palette") }
     /// `--snapshot-relay`: the sidebar's Relay popover, open (and captured instead of the window).
-    static var relay: Bool { CommandLine.arguments.contains("--snapshot-relay") }
+    static var relay: Bool { CommandLine.arguments.contains("--snapshot-relay") || popover != nil }
+    /// `--snapshot-popover model|mode|context`: the open chat's popover, open (and captured instead of the window).
+    static var popover: String? { argument("--snapshot-popover") }
     /// `--snapshot-welcome hello|bring|keys|agents|look|start`: with the welcome open on that step.
     static var welcome: String? { argument("--snapshot-welcome") }
     /// `--snapshot-draft <text>`: see `runIfRequested`.
@@ -38,7 +40,16 @@ enum Snapshot {
                 config.width = Int(sc.frame.width * window.backingScaleFactor)
                 config.height = Int(sc.frame.height * window.backingScaleFactor)
                 config.ignoreShadowsSingleWindow = true
-                let filter = SCContentFilter(desktopIndependentWindow: sc)
+                var filter = SCContentFilter(desktopIndependentWindow: sc)
+                // A chat popover: the main window with every window of this app over it, cropped to the main one.
+                if popover != nil, let main = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
+                   let mainSC = content.windows.first(where: { $0.windowID == CGWindowID(main.windowNumber) }),
+                   let display = content.displays.first(where: { $0.frame.intersects(mainSC.frame) }) {
+                    filter = SCContentFilter(display: display, including: content.windows.filter { $0.isOnScreen })
+                    config.sourceRect = mainSC.frame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+                    config.width = Int(mainSC.frame.width * main.backingScaleFactor)
+                    config.height = Int(mainSC.frame.height * main.backingScaleFactor)
+                }
                 // `--snapshot-frames N [--snapshot-every ms]`: N frames, out-001.png…, for studying motion.
                 let frames = Int(argument("--snapshot-frames") ?? "") ?? 1
                 let every = Double(argument("--snapshot-every") ?? "") ?? 100
