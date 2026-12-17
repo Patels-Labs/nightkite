@@ -103,6 +103,13 @@ struct ChatPane: View {
             }
             .animation(Motion.smooth.animation, value: Block.plan(items, working: session.state == .working))
         }
+        // Already loaded (back on its tab), nothing changes to place it: once the composer has its room, go to the end.
+        .task(id: session.id) {
+            try? await Task.sleep(for: .milliseconds(60))
+            following = true
+            scroll.scrollTo(edge: .bottom)
+            placed = !items.isEmpty
+        }
         .onAppear {
             daemon.follow(session.id)
             composing = true
@@ -123,17 +130,10 @@ struct ChatPane: View {
     // ponytail: every delta rebuilds the blocks and re-parses visible Markdown; cache per item if long chats lag.
     @ViewBuilder private func block(for b: Block, last: Bool, primaryAsk: Bool) -> some View {
         switch b.kind {
-        case let .user(text):
-            Text(text)
-                .loomText(.body)
-                .lineSpacing(4)
-                .textSelection(.enabled)
-                .padding(.horizontal, Space.s16)
-                .padding(.vertical, Space.s8)
-                .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
-                .frame(maxWidth: 480, alignment: .trailing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .accessibilityLabel("You: \(text)")
+        case let .user(text, sent):
+            YourMessage(text: text, sent: sent, canSend: canSend,
+                        edit: { draft = text; composing = true },
+                        again: { draft = text; send() })
         case let .text(text):
             Text(Self.markdown(text))
                 .loomText(.body)
@@ -468,6 +468,61 @@ private struct EditCard: View {
     private var shown: String {
         guard let folder, file.hasPrefix(folder + "/") else { return file }
         return String(file.dropFirst(folder.count + 1))
+    }
+}
+
+/// Your message. Hovering it shows when you sent it, and Copy, Edit (back into the composer) and Send Again.
+/// (Agents can't rewind a conversation, so there's no undo or branch.)
+private struct YourMessage: View {
+    let text: String
+    let sent: UInt64
+    let canSend: Bool
+    let edit: () -> Void
+    let again: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: Space.s4) {
+            Text(text)
+                .loomText(.body)
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                .padding(.horizontal, Space.s16)
+                .padding(.vertical, Space.s8)
+                .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+            HStack(spacing: 2) {
+                if let when = Block.when(sent) { Text(when).padding(.trailing, 6) }
+                action("doc.on.doc", "Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                action("pencil", "Edit", edit)
+                action("arrow.clockwise", "Send Again", again).disabled(!canSend)
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .frame(height: Height.h24)
+            .opacity(hovering ? 1 : 0)
+            .animation(Motion.snap.animation, value: hovering)
+        }
+        .frame(maxWidth: 480, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("You\(Block.when(sent).map { ", \($0)" } ?? ""): \(text)")
+        .accessibilityAction(named: "Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
+        .accessibilityAction(named: "Edit", edit)
+        .accessibilityAction(named: "Send Again") { if canSend { again() } }
+    }
+
+    private func action(_ symbol: String, _ label: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .medium)).frame(width: Height.h24, height: Height.h24)
+        }
+        .buttonStyle(HoverButtonStyle(radius: Radius.xs))
+        .help(label == "Edit" ? "Edit: back into the reply box" : label)
+        .accessibilityLabel(label)
     }
 }
 

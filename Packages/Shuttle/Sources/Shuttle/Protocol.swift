@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 16
+    public static let protocolVersion: UInt32 = 17
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -220,16 +220,21 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
         public init(text: String, state: State) { (self.text, self.state) = (text, state) }
     }
 
-    public init(id: UInt32, kind: Kind) {
+    /// When it was sent, Unix milliseconds: for your messages (0 when not known).
+    public let sent: UInt64
+
+    public init(id: UInt32, kind: Kind, sent: UInt64 = 0) {
         self.id = id
         self.kind = kind
+        self.sent = sent
     }
 
-    private enum K: String, CodingKey { case id, kind, text, tool, arg, result, failed, diff, added, removed, note, output, at, took, todos, request, title, allowed, agent, command }
+    private enum K: String, CodingKey { case id, kind, sent, text, tool, arg, result, failed, diff, added, removed, note, output, at, took, todos, request, title, allowed, agent, command }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(UInt32.self, forKey: .id)
+        sent = try c.decodeIfPresent(UInt64.self, forKey: .sent) ?? 0
         let text = { try c.decodeIfPresent(String.self, forKey: .text) ?? "" }
         switch try c.decode(String.self, forKey: .kind) {
         case "user": kind = .user(try text())

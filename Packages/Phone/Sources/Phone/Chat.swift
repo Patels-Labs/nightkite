@@ -88,6 +88,13 @@ public struct ChatView: View {
             }
             .animation(P.smooth, value: Block.plan(remote.chats[session.id] ?? [], working: session.state == .working))
         }
+        // Already loaded, nothing changes to place it: once the composer has its room, go to the end.
+        .task(id: session.id) {
+            try? await Task.sleep(for: .milliseconds(60))
+            following = true
+            scroll.scrollTo(edge: .bottom)
+            placed = !items.isEmpty
+        }
         .onAppear { remote.follow(session.id) }
         .onDisappear { remote.unfollow(session.id) }
     }
@@ -99,16 +106,28 @@ public struct ChatView: View {
 
     @ViewBuilder private func block(_ b: Block, last: Bool) -> some View {
         switch b.kind {
-        case let .user(text):
+        case let .user(text, sent):
+            // Press and hold: when you sent it, then Copy, Edit (back into the reply box) and Send Again.
             Text(text)
                 .font(P.body)
-                .textSelection(.enabled)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(P.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .contextMenu {
+                    if let when = Block.when(sent) { Text(when) }
+                    Button("Copy", systemImage: "doc.on.doc") {
+                        #if os(iOS)
+                        UIPasteboard.general.string = text
+                        #else
+                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+                        #endif
+                    }
+                    Button("Edit", systemImage: "pencil") { draft = text; composing = true }
+                    Button("Send Again", systemImage: "arrow.clockwise") { draft = text; send() }.disabled(!canSend)
+                }
                 .frame(maxWidth: 300, alignment: .trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .accessibilityLabel("You: \(text)")
+                .accessibilityLabel("You\(Block.when(sent).map { ", \($0)" } ?? ""): \(text)")
         case let .text(text):
             Text(Self.markdown(text))
                 .font(P.body)
