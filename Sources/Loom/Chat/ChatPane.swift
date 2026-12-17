@@ -28,8 +28,7 @@ struct ChatPane: View {
     @State private var sends = 0
     /// Going with the next message.
     @State private var attachments: [Attachment] = []
-    /// Typed while the agent worked: sent when it's done (or now, with Send Now).
-    @State private var queued: (text: String, attachments: [Attachment])?
+
     /// The `/` or `@` list's highlighted row.
     @State private var pick = 0
     /// A list closed with esc stays closed until the draft changes.
@@ -53,6 +52,11 @@ struct ChatPane: View {
         nonmutating set { Workspace.shared.drafts[session.id] = newValue.isEmpty ? nil : newValue }
     }
     private var trigger: Trigger? { draft == dismissed ? nil : Trigger.of(draft) }
+    /// Typed while the agent worked: sent when it's done (or now, with Send Now).
+    private var queued: (text: String, attachments: [Attachment])? {
+        get { Workspace.shared.queued[session.id] }
+        nonmutating set { Workspace.shared.queued[session.id] = newValue }
+    }
 
     var body: some View {
         let blocks = Block.from(items)
@@ -116,13 +120,10 @@ struct ChatPane: View {
             if placed { withAnimation(Motion.smooth.animation) { scroll.scrollTo(y: end) } } else { scroll.scrollTo(y: end) }
             placed = !items.isEmpty
         }
-        .onChange(of: session.state, initial: true) { old, now in
+        .onChange(of: session.state, initial: true) { _, now in
             if now == .working || now == .starting { since = since ?? .now } else { since = nil }
-            // Between turns: what you queued goes now.
-            if now == .idle, old != .idle, let q = queued {
-                queued = nil
-                send(q.text, q.attachments)
-            }
+            // Between turns (or after it stopped): what you queued goes now.
+            if now == .idle || now == .ended { drainQueue() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: Space.s8) {
@@ -145,6 +146,7 @@ struct ChatPane: View {
         }
         // Already loaded (back on its tab), nothing changes to place it: once the composer has its room, go to the end.
         .task(id: session.id) {
+            drainQueue()  // queued while you were on another tab, and the agent has since finished
             try? await Task.sleep(for: .milliseconds(60))
             guard !scrolling else { return }
             following = true
@@ -154,6 +156,7 @@ struct ChatPane: View {
             daemon.follow(session.id)
             daemon.watch(session.folder)
             composing = true
+            if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
             pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in pasted(e) ? nil : e }
         }
         .onDisappear {
@@ -233,6 +236,7 @@ struct ChatPane: View {
             let added = new.count - draft.count
             if added > 0, new.hasPrefix(draft), Attachment.isLong(String(new.dropFirst(draft.count))) {
                 withAnimation(Motion.bouncy.animation) { attachments.append(Attachment(kind: .paste(String(new.dropFirst(draft.count))))) }
+                draft = draft  // the field shows the box as it was, the paste being in its chip
                 return
             }
             draft = new
@@ -275,9 +279,8 @@ struct ChatPane: View {
                 .onSubmit { submit() }
                 .onKeyPress(.upArrow) { move(-1) }
                 .onKeyPress(.downArrow) { move(1) }
-                .onKeyPress(.tab) { complete() }
+                .onKeyPress(keys: [.tab], phases: .down) { press in press.modifiers.contains(.shift) ? cycleMode() : complete() }
                 .onKeyPress(.escape) { escape() }
-                .onKeyPress(keys: [.tab], phases: .down) { press in press.modifiers.contains(.shift) ? cycleMode() : .ignored }
                 .padding(.trailing, Space.s8)
             HStack(spacing: Space.s4) {
                 Button(action: chooseFiles) {
@@ -508,7 +511,11 @@ struct ChatPane: View {
         if let t = trigger, let r = rows(for: t)[safe: pick] {
             if case .command = t, !r.title.isEmpty {
                 // A command runs at once unless it takes something.
-                if info.commands.first(where: { $0.name == r.id })?.hint.isEmpty ?? true { draft = ""; send("/\(r.id)", []); return }
+                if info.commands.first(where: { $0.name == r.id })?.hint.isEmpty ?? true {
+                    draft = ""
+                    if working { queued = queued.map { ($0.text + "\n\n/\(r.id)", $0.attachments) } ?? ("/\(r.id)", []) } else { send("/\(r.id)", []) }
+                    return
+                }
             }
             choose(r)
             return
@@ -522,6 +529,13 @@ struct ChatPane: View {
             return
         }
         send(t, a)
+    }
+
+    /// What you queued, sent now that the agent can take it.
+    private func drainQueue() {
+        guard let q = queued, canSend else { return }
+        queued = nil
+        send(q.text, q.attachments)
     }
 
     /// Stops the turn; what's queued goes as soon as it has.
@@ -541,6 +555,7 @@ struct ChatPane: View {
             }
         }
         if !images.isEmpty, !info.images, !info.models.isEmpty { failure = "\(who) doesn’t take images"; return }
+        if Attachment.size(attached) > 850_000 { failure = "Those images are too big to send together. Send fewer."; attachments = attached; draft = text; return }
         if words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { words = "What’s in this image?" }
         failure = nil
         following = true  // you sent it: show it, and what comes back
@@ -590,7 +605,7 @@ struct ChatPane: View {
 
     /// ⌘V with an image (and no text) on the clipboard, while typing: it attaches.
     private func pasted(_ e: NSEvent) -> Bool {
-        guard composing, e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, e.charactersIgnoringModifiers == "v" else { return false }
+        guard composing, e.window?.isKeyWindow == true, e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, e.charactersIgnoringModifiers == "v" else { return false }
         let pb = NSPasteboard.general
         guard pb.string(forType: .string) == nil else { return false }
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {

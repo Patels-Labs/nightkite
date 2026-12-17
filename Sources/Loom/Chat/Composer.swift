@@ -26,9 +26,12 @@ struct Attachment: Identifiable, Equatable {
         return url.isFileURL ? Attachment(kind: .file(url.path)) : nil
     }
 
-    /// An image, made small enough to send (at most 2048 pt on a side), with a preview for the conversation.
+    /// An image, made small enough to send (a message is one 1 MB frame, so each stays under ~200 KB), with a
+    /// preview for the conversation.
     static func from(_ image: NSImage) -> Attachment? {
-        guard let data = encode(image, max: 2048, quality: 0.85), let preview = encode(image, max: 160, quality: 0.7) else { return nil }
+        let tries: [(CGFloat, CGFloat)] = [(1568, 0.8), (1568, 0.6), (1200, 0.6), (900, 0.55), (700, 0.5)]
+        guard let data = tries.lazy.compactMap({ encode(image, max: $0.0, quality: $0.1) }).first(where: { $0.count <= maxBytes }),
+              let preview = encode(image, max: 160, quality: 0.7) else { return nil }
         return Attachment(kind: .image(ChatImage(mediaType: "image/jpeg", data: data.base64EncodedString(), preview: preview.base64EncodedString()), image))
     }
 
@@ -48,6 +51,13 @@ struct Attachment: Identifiable, Equatable {
         return rep.representation(using: .jpeg, properties: [.compressionFactor: quality])
     }
 
+    /// Bytes of one image as sent (base64 grows it by a third); a message's images share well under 1 MB.
+    static let maxBytes = 150_000
+    /// All of a message's images, base64.
+    static func size(_ all: [Attachment]) -> Int {
+        all.reduce(0) { n, a in if case let .image(i, _) = a.kind { n + i.data.count + i.preview.count } else { n } }
+    }
+
     /// Pastes longer than this fold into a chip.
     static func isLong(_ text: String) -> Bool { text.count > 1200 || text.split(separator: "\n", omittingEmptySubsequences: false).count > 15 }
 }
@@ -59,7 +69,7 @@ enum Trigger: Equatable {
 
     static func of(_ draft: String) -> Trigger? {
         if draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) { return .command(String(draft.dropFirst())) }
-        guard let last = draft.split(separator: " ", omittingEmptySubsequences: false).last, last.hasPrefix("@"), !last.contains("\n") else { return nil }
+        guard let last = draft.split(omittingEmptySubsequences: false, whereSeparator: \.isWhitespace).last, last.hasPrefix("@") else { return nil }
         return .mention(String(last.dropFirst()))
     }
 }

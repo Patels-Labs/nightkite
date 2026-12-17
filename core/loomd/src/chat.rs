@@ -67,6 +67,8 @@ pub struct Chat {
     quiet: u32,
     /// Images for the message an ended session starts again with.
     pub next_images: Vec<ChatImage>,
+    /// What it offers changed since the daemon last remembered it.
+    offers_changed: bool,
 }
 
 #[derive(Default, Clone)]
@@ -107,6 +109,7 @@ impl Chat {
         Some(&mut self.items[i].kind)
     }
 
+    #[cfg(test)]
     pub fn user(&mut self, text: &str) {
         self.user_at(text, now_ms(), vec![]);
     }
@@ -377,6 +380,11 @@ impl Chat {
         if self.acp.is_some() {
             return self.acp_opening();
         }
+        // A new process: nothing of the last one's is still to come, and it starts at its default effort.
+        self.quiet = 0;
+        if self.wanted.effort.is_none() && !self.info.effort.is_empty() {
+            self.wanted.effort = Some(self.info.effort.clone());
+        }
         let mut lines = vec![initialize(), context_line()];
         let wanted = std::mem::take(&mut self.wanted);
         lines.extend(self.claude_set(wanted));
@@ -384,6 +392,7 @@ impl Chat {
     }
 
     /// A message from you: shown, and the lines that send it.
+    #[cfg(test)]
     pub fn send(&mut self, text: &str) -> Vec<String> {
         self.send_with(text, &[])
     }
@@ -404,6 +413,7 @@ impl Chat {
         });
         if let Some(m) = &model {
             self.model_name = self.info.models.iter().find(|c| &c.id == m).map(|c| c.name.clone()).unwrap_or_default();
+            self.efforts_for(m);
         }
         let w = Wanted { model, effort, mode };
         if !running {
@@ -481,7 +491,8 @@ impl Chat {
         if let Some((_, id, name, _)) = self.resolved.iter().find(|r| r.0 == resolved).cloned() {
             self.model_name = name;
             if self.info.model != id {
-                self.set_info(|i| i.model = id);
+                self.set_info(|i| i.model = id.clone());
+                self.efforts_for(&id);
             }
         }
     }
@@ -502,7 +513,12 @@ impl Chat {
         });
     }
 
-    /// What it offers, to remember for its other chats (not what's chosen here, nor this context).
+    /// What it offers, once it changed, to remember for its other chats (not what's chosen here, nor this context).
+    pub fn take_offers(&mut self) -> Option<ChatInfo> {
+        std::mem::take(&mut self.offers_changed).then(|| self.offers()).flatten()
+    }
+
+    /// What it offers (not what's chosen here, nor this context).
     pub fn offers(&self) -> Option<ChatInfo> {
         (!self.info.models.is_empty() || !self.info.commands.is_empty()).then(|| ChatInfo {
             models: self.info.models.clone(),
@@ -520,7 +536,22 @@ impl Chat {
         f(&mut self.info);
         if self.info != before {
             self.info_changed = true;
+            if self.info.models != before.models || self.info.commands != before.commands || self.info.modes != before.modes || self.info.efforts != before.efforts {
+                self.offers_changed = true;
+            }
         }
+    }
+
+    /// Effort levels follow the model (Claude's differ by model).
+    fn efforts_for(&mut self, model: &str) {
+        let Some(levels) = self.resolved.iter().find(|r| r.1 == model).map(|r| r.3.clone()) else { return };
+        if levels.is_empty() {
+            return;
+        }
+        self.set_info(|i| {
+            i.efforts = levels.iter().map(|e| ChatChoice { id: e.clone(), name: effort_name(e), detail: String::new() }).collect();
+            if !i.effort.is_empty() && !levels.contains(&i.effort) { i.effort.clear() }
+        });
     }
 
     /// The thinking that was streaming is over (at `end`, Unix ms): how long it took.

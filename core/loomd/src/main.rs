@@ -68,7 +68,7 @@ struct Daemon {
     finding_agents: bool,
     /// What each kind of chat agent offers ("claude", or an ACP agent's id), from its last chat or a quick look.
     offers: HashMap<String, loom_proto::ChatInfo>,
-    /// A quick look at what Claude offers is under way.
+    /// A quick look at what Claude offers was made (once per daemon: a failed one isn't tried again).
     probing: bool,
     find_again: bool,
 }
@@ -732,9 +732,12 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             if text.trim().is_empty() {
                 return Err("nothing to send".into());
             }
-            const KINDS: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-            if images.len() > 10 || images.iter().any(|i| !KINDS.contains(&i.media_type.as_str()) || i.data.len() > 7_000_000 || i.preview.len() > 60_000) {
-                return Err("Images go as PNG, JPEG, GIF or WebP, up to 10 of 5 MB each.".into());
+            // A message is one frame (1 MB), so its images share well under that; each must really be the image it says.
+            if images.len() > 10 || images.iter().map(|i| i.data.len() + i.preview.len()).sum::<usize>() > 900_000 {
+                return Err("Those images are too big to send together. Send fewer, or smaller ones.".into());
+            }
+            if images.iter().any(|i| !image_ok(&i.media_type, &i.data) || i.preview.len() > 40_000 || (!i.preview.is_empty() && !image_ok("image/jpeg", &i.preview) && !image_ok("image/png", &i.preview))) {
+                return Err("Images go as PNG, JPEG, GIF or WebP.".into());
             }
             let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
             if !s.chat {
@@ -746,7 +749,13 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 }
                 // Ended: start it again with this as its next message.
                 daemon.borrow_mut().chats.entry(session.clone()).or_default().next_images = images;
-                return launch(daemon, &session, true, Some(&text), 100, 30, None);
+                let started = launch(daemon, &session, true, Some(&text), 100, 30, None);
+                if started.is_err()
+                    && let Some(c) = daemon.borrow_mut().chats.get_mut(&session)
+                {
+                    c.next_images.clear(); // not for a later, unrelated start
+                }
+                return started;
             };
             let name = daemon.borrow().chats.get(&session).map_or("Claude".into(), |c| c.agent_name());
             let signing_in = s.state == SessionState::NeedsYou && !daemon.borrow().chats.get(&session).is_some_and(|c| c.asking());
@@ -768,6 +777,13 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let s = daemon.borrow().store.session(&session).cloned().ok_or(format!("no session {session}"))?;
             if !s.chat {
                 return Err(format!("{} isn’t a chat", s.title));
+            }
+            // Only what the agent offers (a device can't ask for a mode the app wouldn't show).
+            if let Some(c) = daemon.borrow().chats.get(&session) {
+                let offered = |list: &[loom_proto::ChatChoice], id: &Option<String>| id.as_ref().is_none_or(|id| list.is_empty() || list.iter().any(|c| &c.id == id));
+                if !offered(&c.info.models, &model) || !offered(&c.info.modes, &mode) || !offered(&c.info.efforts, &effort) {
+                    return Err(format!("{} doesn’t offer that", c.agent_name()));
+                }
             }
             let p = running(daemon, &s);
             let idle = s.state == SessionState::Idle;
@@ -1022,7 +1038,7 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
                         }
                         let Some((state, out, acp_session, offers)) = d.borrow_mut().chats.get_mut(&session).map(|c| {
                             let state = c.apply(&v);
-                            (state, std::mem::take(&mut c.outbox), c.acp.as_ref().and_then(|a| a.session_id().map(str::to_string)), c.offers())
+                            (state, std::mem::take(&mut c.outbox), c.acp.as_ref().and_then(|a| a.session_id().map(str::to_string)), c.take_offers())
                         }) else { continue };
                         if let Some(o) = offers {
                             let key = d.borrow().store.session(&session).and_then(|s| s.acp.clone()).unwrap_or_else(|| "claude".into());
@@ -1084,10 +1100,7 @@ fn probe_claude(daemon: &Shared) {
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .spawn();
-    let Ok(mut child) = child else {
-        daemon.borrow_mut().probing = false;
-        return;
-    };
+    let Ok(mut child) = child else { return };
     let d = daemon.clone();
     tokio::task::spawn_local(async move {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
@@ -1113,7 +1126,6 @@ fn probe_claude(daemon: &Shared) {
         }
         let _ = child.start_kill();
         let mut dm = d.borrow_mut();
-        dm.probing = false;
         let Some(o) = probe.offers() else { return };
         dm.offers.entry("claude".into()).or_insert(o.clone());
         let claude: Vec<String> = dm.store.sessions.iter().filter(|s| s.agent == Agent::Claude).map(|s| s.id.clone()).collect();
@@ -1131,6 +1143,23 @@ fn probe_claude(daemon: &Shared) {
             flush_soon(&d, &id);
         }
     });
+}
+
+/// Whether base64 `data` decodes to an image of `media_type` (its first bytes say so).
+fn image_ok(media_type: &str, data: &str) -> bool {
+    use base64::Engine;
+    let head: String = data.chars().take(24).collect();
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&head[..head.len() / 4 * 4]) else { return false };
+    if base64::engine::general_purpose::STANDARD.decode(data).is_err() {
+        return false;
+    }
+    match media_type {
+        "image/png" => bytes.starts_with(b"\x89PNG"),
+        "image/jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+        "image/gif" => bytes.starts_with(b"GIF8"),
+        "image/webp" => bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        _ => false,
+    }
 }
 
 /// The input of a session's running chat process.
@@ -1395,6 +1424,15 @@ fn title_from(prompt: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::image_ok;
+
+    #[test]
+    fn an_image_must_be_what_it_says() {
+        assert!(image_ok("image/png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"));
+        assert!(!image_ok("image/jpeg", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"), "a PNG called a JPEG");
+        assert!(!image_ok("image/png", "not base64 at all!"));
+    }
+
     use super::*;
 
     #[test]

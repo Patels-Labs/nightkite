@@ -83,6 +83,8 @@ final class Workspace {
     var notes: [ReviewNote] = []
     /// What you've typed to each chat and not sent yet, so it survives switching sessions and views.
     var drafts: [String: String] = [:]
+    /// Messages typed while a chat's agent worked, sent when it's done (kept here so switching tabs doesn't lose them).
+    var queued: [String: (text: String, attachments: [Attachment])] = [:]
     /// What the sidebar's search field holds; the search tab looks for it.
     var query = "" { didSet { if query != oldValue { save() } } }
     /// The search tab's filter: archived sessions only (true), the rest (false), or all (nil).

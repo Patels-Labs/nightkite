@@ -23,8 +23,8 @@ public struct ChatView: View {
     @State private var copied: UInt32?
     /// Images going with the next message.
     @State private var images: [ChatImage] = []
-    /// Typed while the agent worked: sent when it's done.
-    @State private var queued: String?
+    /// Typed while the agent worked (with its images): sent when it's done.
+    @State private var queued: (text: String, images: [ChatImage])?
     @State private var contextOpen = false
     #if os(iOS)
     @State private var picked: [PhotosPickerItem] = []
@@ -94,7 +94,7 @@ public struct ChatView: View {
         }
         .onChange(of: session.state, initial: true) { old, now in
             if now == .working || now == .starting { since = since ?? .now } else { since = nil }
-            if now == .idle, old != .idle, let q = queued { queued = nil; send(again: q) }
+            if now == .idle || now == .ended, let q = queued, canSend { queued = nil; send(q.text, q.images) }
         }
         .background(P.ground)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -233,14 +233,14 @@ public struct ChatView: View {
                 .padding(.bottom, 4)
                 .transition(.opacity)
             }
-            if let queued {
+            if let queued = queued?.text {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Queued · sends when \(who) finishes").font(P.foot).foregroundStyle(P.secondary)
                         Text(queued).font(P.sub).lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    Button { draft = draft.isEmpty ? queued : draft; self.queued = nil } label: { Image(systemName: "xmark").frame(width: P.target, height: P.target) }
+                    Button { draft = draft.isEmpty ? queued : draft; images = self.queued?.images ?? []; self.queued = nil } label: { Image(systemName: "xmark").frame(width: P.target, height: P.target) }
                         .buttonStyle(.plain).foregroundStyle(P.secondary).accessibilityLabel("Take it back")
                 }
                 .padding(.leading, 12)
@@ -374,17 +374,28 @@ public struct ChatView: View {
     /// Sends what's in the reply box, or `again` (a message sent before) without touching the box. While the agent
     /// works, what's typed is queued instead, and goes when it's done.
     private func send(again: String? = nil) {
-        var text = (again ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (again ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         let attached = again == nil ? images : []
         guard !text.isEmpty || !attached.isEmpty else { return }
         if !canSend {
             guard again == nil else { return }
-            queued = queued.map { $0 + "\n\n" + text } ?? text
+            queued = queued.map { ($0.text.isEmpty ? text : text.isEmpty ? $0.text : $0.text + "\n\n" + text, $0.images + attached) } ?? (text, attached)
             draft = ""
+            images = []
             return
         }
-        if text.isEmpty { text = "What’s in this image?" }
         if again == nil { draft = ""; images = [] }
+        send(text, attached)
+    }
+
+    /// Sends words with images (a message of images alone asks what's in them).
+    private func send(_ words: String, _ attached: [ChatImage]) {
+        let text = words.isEmpty ? "What’s in this image?" : words
+        guard attached.reduce(0, { $0 + $1.data.count + $1.preview.count }) <= 850_000 else {
+            failure = "Those photos are too big to send together. Send fewer."
+            images = attached
+            return
+        }
         failure = nil
         following = true
         since = .now
@@ -392,7 +403,7 @@ public struct ChatView: View {
             if let m = await remote.send(text, to: session.id, images: attached) {
                 failure = m
                 since = nil
-                if again == nil { draft = draft.isEmpty ? text : text + "\n" + draft }  // give it back
+                if draft.isEmpty { draft = words; images = attached }  // give it back
             }
         }
     }
@@ -436,9 +447,13 @@ public struct ChatView: View {
             func jpeg(_ max: CGFloat, _ q: CGFloat) -> Data? {
                 let k = min(1, max / Swift.max(ui.size.width, ui.size.height))
                 let size = CGSize(width: (ui.size.width * k).rounded(), height: (ui.size.height * k).rounded())
-                return UIGraphicsImageRenderer(size: size).image { _ in ui.draw(in: CGRect(origin: .zero, size: size)) }.jpegData(compressionQuality: q)
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1  // pixels, not points: at the screen's 3x a photo would be several MB
+                return UIGraphicsImageRenderer(size: size, format: format).image { _ in ui.draw(in: CGRect(origin: .zero, size: size)) }.jpegData(compressionQuality: q)
             }
-            guard let full = jpeg(2048, 0.85), let small = jpeg(160, 0.7) else { continue }
+            // A message is one 1 MB frame, so each photo stays under ~150 KB.
+            let tries: [(CGFloat, CGFloat)] = [(1568, 0.8), (1568, 0.6), (1200, 0.6), (900, 0.55), (700, 0.5)]
+            guard let full = tries.lazy.compactMap({ jpeg($0.0, $0.1) }).first(where: { $0.count <= 150_000 }), let small = jpeg(160, 0.7) else { continue }
             withAnimation(P.bouncy) { images.append(ChatImage(mediaType: "image/jpeg", data: full.base64EncodedString(), preview: small.base64EncodedString())) }
         }
         picked = []

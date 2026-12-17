@@ -822,6 +822,7 @@ name = "loomd"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "base64",
  "ignore",
  "libc",
  "loom-proto",
