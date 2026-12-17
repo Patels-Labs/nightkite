@@ -111,7 +111,7 @@ private struct HitRow: View {
     }
 
     private var meta: String {
-        ([session.agent.name, Date(timeIntervalSince1970: TimeInterval(session.active)).loomDay] + (session.archived ? ["archived"] : [])).joined(separator: " · ")
+        ([session.agentName, Date(timeIntervalSince1970: TimeInterval(session.active)).loomDay] + (session.archived ? ["archived"] : [])).joined(separator: " · ")
     }
 
     /// The words around the match, quiet; the match itself in ink on paper.
@@ -184,7 +184,7 @@ struct ArchiveView: View {
 
     private func meta(_ s: Session) -> String {
         let folder = daemon.folders.first { $0.id == s.folder }?.name
-        return [folder, s.agent.name, "last active " + Date(timeIntervalSince1970: TimeInterval(s.active)).loomDay].compactMap { $0 }.joined(separator: " · ")
+        return [folder, s.agentName, "last active " + Date(timeIntervalSince1970: TimeInterval(s.active)).loomDay].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var months: [(title: String, sessions: [Session])] {

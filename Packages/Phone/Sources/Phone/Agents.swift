@@ -30,7 +30,7 @@ public struct AgentsView: View {
                 ForEach(waiting) { s in
                     if let ask = remote.ask(in: s.id) {
                         let words = askWords(tool: ask.tool, arg: ask.arg, folder: remote.folder(s.folder)?.name)
-                        AskCard(context: "\(s.title) · \(s.agent.name) · \(remote.folder(s.folder)?.name ?? "")", title: ask.title, arg: words.arg) { allow in
+                        AskCard(context: "\(s.title) · \(remote.name(of: s)) · \(remote.folder(s.folder)?.name ?? "")", title: ask.title, arg: words.arg) { allow in
                             await remote.answer(ask.request, allow: allow, in: s.id)
                         }
                         .transition(.opacity.combined(with: .scale(scale: 0.97)))
@@ -104,7 +104,7 @@ public struct AgentsView: View {
                 Glyph(state: s.state)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(s.title).font(P.body).lineLimit(1)
-                    Text(s.line).font(P.sub).foregroundStyle(P.secondary).lineLimit(1)
+                    Text(remote.line(s)).font(P.sub).foregroundStyle(P.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(P.secondary)
@@ -114,7 +114,7 @@ public struct AgentsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(s.title), \(s.line)")
+        .accessibilityLabel("\(s.title), \(remote.line(s))")
     }
 
     private func offline(_ why: String) -> some View {

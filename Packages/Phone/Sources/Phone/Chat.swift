@@ -33,7 +33,7 @@ public struct ChatView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {  // not lazy: its height animates, so growth eases in
                 if blocks.isEmpty && remote.chats[session.id] != nil {
-                    Text("\(session.agent.name) is ready in \(folder?.name ?? "this folder"). What should it do?")
+                    Text("\(remote.name(of: session)) is ready in \(folder?.name ?? "this folder"). What should it do?")
                         .font(P.foot).foregroundStyle(P.secondary).frame(maxWidth: .infinity)
                 }
                 ForEach(blocks) { b in
@@ -144,7 +144,7 @@ public struct ChatView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 4) {
-            TextField(session.state == .ended ? "Message \(session.agent.name) to pick up where it left off" : "Reply to \(session.agent.name)", text: $draft, axis: .vertical)
+            TextField(session.state == .ended ? "Message \(remote.name(of: session)) to pick up where it left off" : "Reply to \(remote.name(of: session))", text: $draft, axis: .vertical)
                 .font(P.body)
                 .textFieldStyle(.plain)
                 .lineLimit(1...5)
@@ -172,7 +172,7 @@ public struct ChatView: View {
                             .background(Color.primary, in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Stop \(session.agent.name)")
+                    .accessibilityLabel("Stop \(remote.name(of: session))")
                 }
             }
         }

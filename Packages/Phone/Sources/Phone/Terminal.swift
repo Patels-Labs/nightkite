@@ -137,7 +137,7 @@ public struct TerminalPane: View {
     private var needsYou: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(session.agent.name) needs you").font(P.headline)
+                Text("\(remote.name(of: session)) needs you").font(P.headline)
                 if !session.detail.isEmpty { Text(session.detail).font(P.foot).foregroundStyle(P.secondary).lineLimit(2) }
             }
             .padding(.horizontal, 4)

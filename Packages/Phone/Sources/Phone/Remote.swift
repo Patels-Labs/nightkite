@@ -20,6 +20,8 @@ public final class Remote {
     public private(set) var link: Link = .connecting
     public private(set) var folders: [Folder] = []
     public private(set) var sessions: [Session] = []
+    /// The ACP agents the Mac can start (Antigravity, …), so a session can be called by its agent's name.
+    public private(set) var agents: [AcpAgent] = []
     public private(set) var chats: [String: [ChatItem]] = [:]
     public private(set) var grids: [UInt32: Shuttle.Grid] = [:]
     /// Something the Mac said without being asked (typing refused, say), shown for a few seconds.
@@ -147,9 +149,9 @@ public final class Remote {
     public func resume(_ session: String) async -> String? { await failure(.resumeSession(id: session, cols: Self.cols, rows: Self.rows)) }
 
     /// Starts an agent. Its terminal is sized like a Mac window's, not the phone's: it's the Mac's terminal.
-    public func start(in folder: UInt32, agent: Agent, prompt: String, chat: Bool) async -> Result<Session, Refusal> {
+    public func start(in folder: UInt32, agent: Agent, prompt: String, chat: Bool, acp: String? = nil) async -> Result<Session, Refusal> {
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch await request(.newSession(folder: folder, agent: agent, prompt: prompt.isEmpty ? nil : prompt, chat: chat, cols: Self.cols, rows: Self.rows)) {
+        switch await request(.newSession(folder: folder, agent: agent, prompt: prompt.isEmpty ? nil : prompt, chat: chat, acp: acp, cols: Self.cols, rows: Self.rows)) {
         case let .sessionChanged(s): return .success(s)
         case let .error(m): return .failure(Refusal(message: m))
         default: return .failure(Refusal(message: "\(macName) didn't start it"))
@@ -157,6 +159,16 @@ public final class Remote {
     }
 
     static let cols: UInt16 = 100, rows: UInt16 = 32
+
+    /// A session's agent as people call it: an ACP agent by its own name.
+    public func name(of s: Session) -> String {
+        s.agent == .acp ? agents.first { $0.id == s.acp }?.name ?? s.agent.name : s.agent.name
+    }
+
+    /// The line under its title, with its agent's own name.
+    public func line(_ s: Session) -> String {
+        s.agent == .acp ? s.line.replacingOccurrences(of: s.agent.name, with: name(of: s), options: .anchored) : s.line
+    }
 
     /// Keystrokes to a terminal.
     /// ponytail: writes on the main thread to a blocking socket; a stalled link that fills its buffer would stall
@@ -234,6 +246,8 @@ public final class Remote {
                 if let i = all.firstIndex(where: { $0.id == it.id }) { all[i] = it } else { all.append(it) }
             }
             chats[session] = all.sorted { $0.id < $1.id }
+        case let .agents(a):
+            agents = a
         default: break
         }
     }

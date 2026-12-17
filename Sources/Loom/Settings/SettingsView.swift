@@ -275,11 +275,91 @@ struct IconPicker: View {
 
 // MARK: - Agents
 
+/// An ACP agent: where it is and how it runs; one not installed says how to get it; one you added can go.
+private struct AcpRow: View {
+    let agent: AcpAgent
+    @State private var showing = false
+
+    var body: some View {
+        SettingsRow(label: agent.name, detail: (agent.found.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? (agent.custom ? agent.command : "Not found")) + " · chat, over ACP") {
+            if agent.custom {
+                Button("Remove") { Task { await Daemon.shared.request(.removeAgent(id: agent.id)) } }
+                    .buttonStyle(QuietCapsuleButtonStyle.small)
+                    .accessibilityLabel("Remove \(agent.name)")
+            } else if agent.found == nil, let install = agent.install {
+                Button("How to Install") { showing = true }
+                    .buttonStyle(QuietCapsuleButtonStyle.small)
+                    .popover(isPresented: $showing, arrowEdge: .trailing) {
+                        VStack(alignment: .leading, spacing: Space.s8) {
+                            Text("Install \(agent.name)").loomText(.headline)
+                            Text("Run this in a terminal, then come back here:").loomText(.footnote).foregroundStyle(.secondary)
+                            Text(install).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                                .padding(Space.s8)
+                                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+                            HStack {
+                                Spacer()
+                                Button("Copy") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(install, forType: .string)
+                                }
+                                .buttonStyle(QuietCapsuleButtonStyle.small)
+                            }
+                        }
+                        .padding(Space.s16)
+                        .frame(width: 380)
+                    }
+            }
+        }
+    }
+}
+
+/// Adding an ACP agent: a name, and the line that starts it in ACP mode.
+private struct AddAgentSheet: View {
+    let done: () -> Void
+    @State private var name = ""
+    @State private var command = ""
+    @State private var failure: String?
+    @State private var adding = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s12) {
+            Text("Add an Agent").loomText(.headline)
+            Text("Any agent that speaks ACP. Loom starts it in your login shell, in the session’s folder.").loomText(.footnote).foregroundStyle(.secondary)
+            TextField("Name", text: $name, prompt: Text(verbatim: "OpenCode"))
+            TextField("Command", text: $command, prompt: Text(verbatim: "opencode acp")).font(.system(size: 12, design: .monospaced))
+            if let failure { Text(failure).loomText(.footnote).foregroundStyle(.red) }
+            HStack(spacing: Space.s8) {
+                Spacer()
+                Button("Cancel", action: done).buttonStyle(QuietCapsuleButtonStyle()).keyboardShortcut(.cancelAction)
+                Button("Add", action: add).buttonStyle(ProminentButtonStyle()).keyboardShortcut(.defaultAction)
+                    .disabled(adding || name.trimmingCharacters(in: .whitespaces).isEmpty || command.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+        .loomText(.body)
+        .padding(Space.s20)
+        .frame(width: 420)
+    }
+
+    private func add() {
+        adding = true
+        Task {
+            defer { adding = false }
+            switch await Daemon.shared.request(.addAgent(name: name, command: command)) {
+            case .agents: done()
+            case let .error(message): failure = message
+            default: failure = "Loom’s core didn’t answer"
+            }
+        }
+    }
+}
+
 struct AgentsPage: View {
     struct Found: Equatable, Sendable { let path: String; let version: String }
     /// What was found, kept while the app runs: looking means starting a login shell per agent.
     @MainActor private static var cache: [Agent: Found?] = [:]
     @State private var found: [Agent: Found?] = Self.cache
+    @State private var adding = false
 
     var body: some View {
         SettingsGroup(title: "Installed", foot: "Loom finds agents on your PATH, as the shell it starts them in sees it. Each agent signs in and manages its own branches.") {
@@ -290,7 +370,7 @@ struct AgentsPage: View {
                             .buttonStyle(QuietCapsuleButtonStyle.small)
                     }
                 } else {
-                    SettingsRow(label: agent.name, detail: detail(agent)) {
+                    SettingsRow(label: agent.name, detail: detail(agent) + (agent == .claude ? " · chat or terminal" : " · terminal")) {
                         if case let found?? = found[agent] { mono(found.version) } else if case .some(nil) = found[agent] {
                             Button("Choose…") { Task { _ = await Recovery.choose(agent) } }
                                 .buttonStyle(QuietCapsuleButtonStyle.small)
@@ -298,8 +378,17 @@ struct AgentsPage: View {
                     }
                 }
             }
+            ForEach(Daemon.shared.agents.filter { !$0.custom }) { a in AcpRow(agent: a) }
         }
+        SettingsGroup(title: "Other Agents", foot: "ACP agents chat in Loom like Claude does: steps, plans and permission prompts. GitHub Copilot, Cursor, Kiro, Goose and more speak it.") {
+            ForEach(Daemon.shared.agents.filter(\.custom)) { a in AcpRow(agent: a) }
+            SettingsRow(label: "Add an Agent", detail: "Any ACP agent: its name and the command that starts it") {
+                Button("Add…") { adding = true }.buttonStyle(QuietCapsuleButtonStyle.small)
+            }
+        }
+        .sheet(isPresented: $adding) { AddAgentSheet { adding = false } }
         .task { if found.count < 2 { await detect() } }
+        .task { await Daemon.shared.request(.findAgents) }
         .onReceive(SettingsWindow.reopened) { _ in Task { await detect() } }  // installed or moved meanwhile
     }
 

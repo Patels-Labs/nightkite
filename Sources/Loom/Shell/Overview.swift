@@ -168,7 +168,7 @@ private struct AskBar: View {
                     Text(arg.isEmpty ? title : arg).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
                     Text(title).loomText(.footnote).lineLimit(1)
                 } else {
-                    Text(session.detail.isEmpty ? "\(session.agent.name) needs you" : session.detail).fontWeight(.semibold).lineLimit(1)
+                    Text(session.detail.isEmpty ? "\(session.agentName) needs you" : session.detail).fontWeight(.semibold).lineLimit(1)
                     Text(session.chat ? "Open it to answer" : "Answer it in the terminal").loomText(.footnote)
                 }
             }
