@@ -45,7 +45,7 @@ enum Render {
             session("nav", 2, "claude", "Fix nav on mobile", "working", chat: true, active: 60),
         ]
         let tool = { (id: UInt32, t: String, a: String, res: String?, diff: [String], add: UInt32) in
-            ChatItem(id: id, kind: .tool(tool: t, arg: a, result: res, failed: false, diff: diff, added: add, removed: 0))
+            ChatItem(id: id, kind: .tool(.init(tool: t, arg: a, result: res, diff: diff, added: add)))
         }
         var chat: [ChatItem] = [
             ChatItem(id: 1, kind: .user("Add CSV export to the reports page. Stream rows, don’t buffer the whole table. Add a test.")),
@@ -55,8 +55,9 @@ enum Render {
             tool(5, "Edit", "/Users/you/code/atlas-api/app/exports/reports_csv.rb", nil, ["+class ReportsCsv", "+  BATCH = 500", "+  def each", "+    yield CSV.generate_line(HEADERS)"], 61),
         ]
         chat.append(answered
-            ? tool(6, "Bash", "bin/rails db:migrate", nil, [], 0)
+            ? ChatItem(id: 6, kind: .tool(.init(tool: "Bash", arg: "bin/rails db:migrate", note: "Migrate the development database", at: UInt64((Date.now.timeIntervalSince1970 - 26) * 1000))))
             : ChatItem(id: 6, kind: .ask(request: "r1", tool: "Bash", title: "Allow Codex to run this command?", arg: "bin/rails db:migrate", allowed: nil)))
+        chat.append(ChatItem(id: 7, kind: .plan([.init(text: "Stream the rows", state: .completed), .init(text: "Add the index", state: .inProgress), .init(text: "Write the test", state: .pending)])))
         let lines = ["> Add CSV export to the reports page. Stream rows,", "  don't buffer the whole table. Add a test.", "", "• Explored app/controllers/reports_controller.rb",
                      "• Added app/exports/reports_csv.rb (+61)", "• Added test/exports/reports_csv_test.rb (+27)", "• New migration: add_index_reports_created_at", "Waiting for approval…"]
         var grid = Grid()

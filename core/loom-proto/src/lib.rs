@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 14; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 15; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -299,6 +299,10 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
+fn is_zero_u64(n: &u64) -> bool {
+    *n == 0
+}
+
 /// One thing in a chat. Text is capped so any item fits a frame.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -331,7 +335,21 @@ pub enum ChatKind {
         added: u32,
         #[serde(default, skip_serializing_if = "is_zero")]
         removed: u32,
+        /// What it's for, in the agent's words (a command's description).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        /// For commands: the last lines of what it printed, capped.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        output: Vec<String>,
+        /// When it started, in Unix milliseconds on the Mac (0 when not known, as for a conversation read back).
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        at: u64,
+        /// How long it took, in milliseconds, once done.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        took: u32,
     },
+    /// The agent's plan (its to-do list) as it last wrote it. One per conversation, updated in place.
+    Plan { todos: Vec<Todo> },
     /// The agent asks to use a tool. `allowed` once answered.
     Ask {
         request: String,
@@ -343,6 +361,21 @@ pub enum ChatKind {
     },
     /// A note between turns: how long it worked, or what went wrong.
     Meta { text: String },
+}
+
+/// A step of the agent's plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Todo {
+    pub text: String,
+    pub state: TodoState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TodoState {
+    Pending,
+    InProgress,
+    Completed,
 }
 
 /// A session that mentions what was searched for: the words around the mention, or all empty when only its title

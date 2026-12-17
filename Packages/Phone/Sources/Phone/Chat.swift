@@ -49,7 +49,13 @@ public struct ChatView: View {
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .background(P.ground)
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 8) {
+                if let plan = Block.plan(remote.chats[session.id] ?? []) { PlanCard(todos: plan).transition(.move(edge: .bottom).combined(with: .opacity)) }
+                composer
+            }
+            .animation(P.smooth, value: Block.plan(remote.chats[session.id] ?? []))
+        }
         .onAppear { remote.follow(session.id) }
         .onDisappear { remote.unfollow(session.id) }
     }
@@ -73,7 +79,7 @@ public struct ChatView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case let .tools(tools):
-            Steps(tools: tools, open: open.contains(b.id), running: last && session.state == .working) {
+            Steps(tools: tools, folder: folder?.path, open: open.contains(b.id), running: last && session.state == .working) {
                 withAnimation(P.smooth) { if open.remove(b.id) == nil { open.insert(b.id) } }
             }
         case let .edit(arg, diff, added, removed, failed):
@@ -92,8 +98,8 @@ public struct ChatView: View {
 
     /// Whether the last fold already shows what's running.
     private func runningShown(_ blocks: [Block]) -> Bool {
-        guard case let .tools(t)? = blocks.last?.kind, case let .tool(_, _, result, _, _, _, _)? = t.last?.kind else { return false }
-        return result == nil
+        guard case let .tools(t)? = blocks.last?.kind, let current = t.last else { return false }
+        return current.result == nil
     }
 
     private var composer: some View {
@@ -160,28 +166,22 @@ public struct ChatView: View {
     }
 }
 
-/// A run of tool calls under one line that opens it; what's running now shows under it.
+/// A run of tool calls under a line that says what they did and how long it took; what's running now shows under
+/// it in words, with how long it's been going. A command opens to what it ran and the end of its output.
 private struct Steps: View {
-    let tools: [ChatItem]
+    let tools: [ChatItem.Tool]
+    let folder: String?
     let open: Bool
     let running: Bool
     let toggle: () -> Void
-
-    private struct Row: Identifiable {
-        let id: UInt32, tool: String, arg: String, result: String?, failed: Bool
-        init?(_ item: ChatItem) {
-            guard case let .tool(tool, arg, result, failed, _, _, _) = item.kind else { return nil }
-            (id, self.tool, self.arg, self.result, self.failed) = (item.id, Block.toolName(tool), arg, result, failed)
-        }
-    }
+    @State private var shown: Set<Int> = []
 
     var body: some View {
-        let rows = tools.compactMap(Row.init)
-        let current = running ? rows.last : nil
+        let title = [Block.summary(tools), Block.duration(tools)].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: 4) {
             Button(action: toggle) {
                 HStack(spacing: 4) {
-                    Text(rows.count == 1 ? "1 step" : "\(rows.count) steps")
+                    Text(title).lineLimit(2).multilineTextAlignment(.leading)
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .font(P.sub)
@@ -194,27 +194,97 @@ private struct Steps: View {
             .accessibilityValue(open ? "expanded" : "collapsed")
             if open {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows) { r in
-                        HStack(spacing: 8) {
-                            Text(r.tool).font(P.foot.weight(.semibold)).frame(width: 52, alignment: .leading).lineLimit(1)
-                            Text(r.arg).font(P.monoSmall).lineLimit(1).truncationMode(.middle)
-                            Spacer(minLength: 0)
-                            Text(r.result ?? "").font(P.monoSmall).foregroundStyle(r.failed ? P.removed : P.added).lineLimit(1)
-                        }
-                        .frame(height: 28)
-                    }
+                    ForEach(Array(tools.enumerated()), id: \.offset) { i, t in row(t, shown: shown.contains(i)) { withAnimation(P.smooth) { if shown.remove(i) == nil { shown.insert(i) } } } }
                 }
                 .padding(.leading, 12)
                 .transition(.opacity)
-            } else if let current, current.result == nil {
+            } else if running, let current = tools.last, current.result == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).frame(width: 20, height: 20)
-                    Text(current.arg.isEmpty ? current.tool : current.arg).font(P.mono).lineLimit(1)
+                    Text(Block.doing(current)).font(P.sub).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
-                    Text("Running").font(P.foot).foregroundStyle(P.secondary)
+                    if current.at > 0 {
+                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                            Text(Block.took(ctx.date.timeIntervalSince1970 - Double(current.at) / 1000)).monospacedDigit()
+                        }
+                        .font(P.foot).foregroundStyle(P.secondary)
+                    }
                 }
+                .accessibilityElement(children: .combine)
             }
         }
+    }
+
+    @ViewBuilder private func row(_ t: ChatItem.Tool, shown: Bool, toggle: @escaping () -> Void) -> some View {
+        let opens = t.tool == "Bash" && !t.arg.isEmpty
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(Block.toolName(t.tool)).font(P.foot.weight(.semibold)).frame(width: 52, alignment: .leading).lineLimit(1)
+                Group {
+                    if t.tool == "Bash", !t.note.isEmpty { Text(t.note).font(P.foot) } else { Text(ChatView.inFolder(t.arg, folder)).font(P.monoSmall) }
+                }
+                .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Text(t.result ?? "").font(P.monoSmall).foregroundStyle(t.failed ? P.removed : P.secondary).lineLimit(1)
+                if opens {
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(P.secondary).rotationEffect(.degrees(shown ? 90 : 0))
+                }
+            }
+            .frame(minHeight: P.target)
+            .contentShape(Rectangle())
+            .onTapGesture { if opens { toggle() } }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(opens ? .isButton : [])
+            if shown {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("$ \(t.arg)").foregroundStyle(P.secondary)
+                    ForEach(Array(t.output.enumerated()), id: \.offset) { _, line in
+                        Text(line).foregroundStyle(line.contains("FAIL") || line.contains("error") || line.contains("panicked") ? P.removed : Color.primary)
+                    }
+                }
+                .font(P.monoSmall)
+                .lineLimit(1)
+                .textSelection(.enabled)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(P.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.bottom, 8)
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
+/// The agent's plan, pinned above the composer while it has steps left.
+private struct PlanCard: View {
+    let todos: [ChatItem.Todo]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Plan · \(todos.count { $0.state == .completed }) of \(todos.count)").font(P.foot.weight(.semibold)).foregroundStyle(P.secondary)
+                .frame(height: 28)
+            ForEach(Array(todos.enumerated()), id: \.offset) { _, t in
+                HStack(spacing: 8) {
+                    Group {
+                        switch t.state {
+                        case .completed: Image(systemName: "checkmark.circle").foregroundStyle(P.secondary)
+                        case .inProgress: ProgressView().controlSize(.small)
+                        case .pending: Image(systemName: "circle").foregroundStyle(P.secondary)
+                        }
+                    }
+                    .frame(width: 20, height: 20)
+                    Text(t.text).font(P.sub).foregroundStyle(t.state == .completed ? P.secondary : Color.primary).lineLimit(1)
+                }
+                .frame(height: 28)
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(t.state == .completed ? "done" : t.state == .inProgress ? "in progress" : "to do")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .padding(.horizontal, 12)
     }
 }
 

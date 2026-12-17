@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use loom_proto::{ChatItem, ChatKind, DaemonMsg, Reply, SessionState};
+use loom_proto::{ChatItem, ChatKind, DaemonMsg, Reply, SessionState, Todo, TodoState};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
@@ -16,6 +16,9 @@ use crate::terminal::Out;
 const MAX_TEXT: usize = 200_000;
 const MAX_LINE: usize = 300;
 const MAX_DIFF_LINES: usize = 40;
+/// The end of a command's output that's kept.
+const MAX_OUTPUT_LINES: usize = 12;
+const MAX_TODOS: usize = 50;
 /// Unchanged lines shown either side of a change.
 const CONTEXT: usize = 3;
 
@@ -34,10 +37,14 @@ pub struct Chat {
     streaming: Option<u32>,
     /// Claude's tool_use id → the item showing it.
     tools: HashMap<String, u32>,
+    /// The item showing the agent's plan, once it has one.
+    plan: Option<u32>,
     /// Open permission requests: request id → (item, the tool's input, which an allow hands back).
     asks: HashMap<String, (u32, Value)>,
     /// The user asked to stop this turn, so its end reads as theirs, not an error.
     pub stopping: bool,
+    /// Reading back a saved conversation: times come from its lines, not the clock.
+    replaying: bool,
 }
 
 impl Chat {
@@ -123,8 +130,14 @@ impl Chat {
                         Some("tool_use") => {
                             self.streaming = None;
                             let (tool, input) = (s(block, "name"), &block["input"]);
+                            if tool == "TodoWrite" {
+                                self.set_plan(input);
+                                state = Some((SessionState::Working, hooks::doing(&tool, Some(input))));
+                                continue;
+                            }
                             let (diff, added, removed) = diff(&tool, input);
-                            let id = self.push(ChatKind::Tool { tool: tool.clone(), arg: arg(&tool, input), result: None, failed: false, diff, added, removed });
+                            let note = if tool == "Bash" { cap(input["description"].as_str().unwrap_or("").lines().next().unwrap_or(""), MAX_LINE) } else { String::new() };
+                            let id = self.push(ChatKind::Tool { tool: tool.clone(), arg: arg(&tool, input), result: None, failed: false, diff, added, removed, note, output: vec![], at: self.when(v), took: 0 });
                             self.tools.insert(s(block, "id"), id);
                             state = Some((SessionState::Working, hooks::doing(&tool, Some(input))));
                         }
@@ -140,9 +153,20 @@ impl Chat {
                     }
                     let Some(&id) = self.tools.get(block["tool_use_id"].as_str().unwrap_or("")) else { continue };
                     let failed = block["is_error"].as_bool().unwrap_or(false);
-                    if let Some(ChatKind::Tool { result, failed: f, .. }) = self.item(id) {
+                    let end = self.when(v);
+                    if let Some(ChatKind::Tool { tool, result, failed: f, output, at, took, .. }) = self.item(id) {
                         *result = Some(outcome(&block["content"]));
                         *f = failed;
+                        if tool == "Bash" {
+                            *output = tail(&block["content"]);
+                            // A command's last line is usually its verdict ("3 passed"): it says more than a count.
+                            if let Some(last) = output.last() {
+                                *result = Some(cap(last.trim(), 120));
+                            }
+                        }
+                        if *at > 0 && end > 0 {
+                            *took = end.saturating_sub(*at).min(u32::MAX as u64) as u32;
+                        }
                     }
                 }
                 Some((SessionState::Working, "Thinking".into()))
@@ -175,6 +199,23 @@ impl Chat {
                 Some((SessionState::Idle, String::new()))
             }
             _ => None,
+        }
+    }
+
+    /// The agent rewrote its plan: show the new one where the old one was.
+    fn set_plan(&mut self, input: &Value) {
+        let todos = input["todos"].as_array().map(Vec::as_slice).unwrap_or_default().iter().take(MAX_TODOS).map(|t| Todo {
+            text: cap(t["content"].as_str().unwrap_or(""), MAX_LINE),
+            state: match t["status"].as_str() {
+                Some("completed") => TodoState::Completed,
+                Some("in_progress") => TodoState::InProgress,
+                _ => TodoState::Pending,
+            },
+        });
+        let todos: Vec<Todo> = todos.collect();
+        match self.plan.and_then(|id| self.item(id)) {
+            Some(ChatKind::Plan { todos: old }) => *old = todos,
+            _ => self.plan = Some(self.push(ChatKind::Plan { todos })),
         }
     }
 
@@ -317,6 +358,55 @@ fn outcome(content: &Value) -> String {
     }
 }
 
+/// The last lines of a tool's output that say something, each capped.
+fn tail(content: &Value) -> Vec<String> {
+    let text = match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    };
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(MAX_OUTPUT_LINES)..].iter().map(|l| cap(l.trim_end(), MAX_LINE)).collect()
+}
+
+impl Chat {
+    /// When a line happened. Live, now. Read back from a saved conversation, the line's own timestamp, or 0 (not
+    /// known) when it has none that reads: never the clock, which would mix the file's times with today's.
+    fn when(&self, v: &Value) -> u64 {
+        if self.replaying { v["timestamp"].as_str().and_then(iso_ms).unwrap_or(0) } else { now_ms() }
+    }
+}
+
+/// `2026-12-17T08:47:47.123Z` (or `+00:00`) as Unix milliseconds. UTC only, as Claude writes it.
+fn iso_ms(t: &str) -> Option<u64> {
+    let t = t.strip_suffix('Z').or_else(|| t.strip_suffix("+00:00"))?;
+    let (date, time) = t.split_once('T')?;
+    let mut d = date.splitn(3, '-').map(|x| x.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let (hms, frac) = time.split_once('.').unwrap_or((time, "0"));
+    let mut h = hms.splitn(3, ':').map(|x| x.parse::<i64>().ok());
+    let (hh, mm, ss) = (h.next()??, h.next()??, h.next()??);
+    if !(1970..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&day) || !(0..24).contains(&hh) || !(0..60).contains(&mm) || !(0..61).contains(&ss) {
+        return None;
+    }
+    let digits: String = frac.chars().take(3).collect();
+    if !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let ms: i64 = format!("{digits:0<3}").parse().ok()?;
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    u64::try_from(((days * 24 + hh) * 60 + mm) * 60_000 + ss * 1000 + ms).ok()
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 /// At most `max` bytes, without control characters (other than newline and tab), which JSON would escape to six
 /// bytes each: so a capped string stays small on the wire too.
 fn cap(s: &str, max: usize) -> String {
@@ -361,8 +451,8 @@ impl Chat {
     /// ran in the terminal). Only its last part, if it's long.
     pub fn from_transcript(path: &Path) -> Chat {
         use std::io::{BufRead, Seek, SeekFrom};
-        let mut c = Chat::default();
-        let Ok(mut f) = std::fs::File::open(path) else { return c };
+        let Ok(mut f) = std::fs::File::open(path) else { return Chat::default() };
+        let mut c = Chat { replaying: true, ..Chat::default() };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
         // Long: start 16 MB from the end, after the line that cuts through (unless it starts exactly there).
         let mut skip_first = false;
@@ -396,6 +486,7 @@ impl Chat {
             }
         }
         c.drop_asks();
+        c.replaying = false; // what comes next is live
         if c.items.len() > HISTORY_ITEMS {
             c.items.drain(..c.items.len() - HISTORY_ITEMS);
         }
@@ -442,8 +533,66 @@ pub fn trusted(folder: &Path) -> bool {
 mod tests {
     use super::*;
 
+    /// The items, with when each tool ran left out (it's the clock's).
     fn kinds(c: &Chat) -> Vec<ChatKind> {
-        c.items.iter().map(|i| i.kind.clone()).collect()
+        c.items
+            .iter()
+            .map(|i| match i.kind.clone() {
+                ChatKind::Tool { tool, arg, result, failed, diff, added, removed, note, output, .. } => ChatKind::Tool { tool, arg, result, failed, diff, added, removed, note, output, at: 0, took: 0 },
+                k => k,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_command_keeps_what_it_was_for_its_output_and_how_long_it_took() {
+        let mut c = Chat { replaying: true, ..Chat::default() };
+        let ev = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        c.apply(&ev(r#"{"type":"assistant","timestamp":"2026-12-17T08:00:00.000Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo test","description":"Run the tests"}}]}}"#));
+        let out: Vec<String> = (1..=20).map(|i| format!("line {i}")).collect();
+        let line = json!({"type":"user","timestamp":"2026-12-17T08:01:12.500Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":out.join("\n\n")}]}});
+        c.apply(&line);
+        let ChatKind::Tool { note, output, at, took, result, .. } = &c.items[0].kind else { panic!() };
+        assert_eq!(note, "Run the tests");
+        assert_eq!(output.len(), MAX_OUTPUT_LINES);
+        assert_eq!(output.last().map(String::as_str), Some("line 20"), "the end of it, blank lines left out");
+        assert_eq!(*at, 1_797_494_400_000);
+        assert_eq!(*took, 72_500);
+        // Live, the clock: a line's timestamp isn't trusted over it.
+        let mut live = Chat::default();
+        live.apply(&ev(r#"{"type":"assistant","timestamp":"2001-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}"#));
+        let ChatKind::Tool { at, .. } = &live.items[0].kind else { panic!() };
+        assert!(*at > 1_797_000_000_000);
+        assert_eq!(result.as_deref(), Some("line 20"), "a command's result is its last line");
+    }
+
+    #[test]
+    fn the_plan_is_one_item_updated_in_place() {
+        let mut c = Chat::default();
+        let ev = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        let todo = |a: &str, b: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"x","name":"TodoWrite","input":{{"todos":[{{"content":"Find it","status":"{a}","activeForm":"Finding it"}},{{"content":"Fix it","status":"{b}","activeForm":"Fixing it"}}]}}}}]}}}}"#);
+        c.apply(&ev(&todo("in_progress", "pending")));
+        c.apply(&ev(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Found."}]}}"#));
+        c.apply(&ev(&todo("completed", "in_progress")));
+        assert_eq!(
+            kinds(&c),
+            vec![
+                ChatKind::Plan { todos: vec![Todo { text: "Find it".into(), state: TodoState::Completed }, Todo { text: "Fix it".into(), state: TodoState::InProgress }] },
+                ChatKind::Text { text: "Found.".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn iso_times() {
+        assert_eq!(iso_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(iso_ms("2000-03-01T00:00:00.5Z"), Some(951_868_800_500));
+        assert_eq!(iso_ms("2026-12-17T08:00:00.000Z"), Some(1_797_494_400_000));
+        assert_eq!(iso_ms("2026-12-17T08:00:00+00:00"), Some(1_797_494_400_000));
+        assert_eq!(iso_ms("2026-12-17 08:00"), None);
+        assert_eq!(iso_ms("2026-12-17T08:00:00.éZ"), None, "no panic on a strange fraction");
+        assert_eq!(iso_ms("99999999999-01-01T00:00:00Z"), None, "nor on a huge year");
+        assert_eq!(iso_ms("2026-13-01T00:00:00Z"), None);
     }
 
     #[test]
@@ -470,7 +619,7 @@ mod tests {
             vec![
                 ChatKind::User { text: "write a file".into() },
                 ChatKind::Text { text: "Writing it.".into() },
-                ChatKind::Tool { tool: "Write".into(), arg: "/a/b.txt".into(), result: Some("File created".into()), failed: false, diff: vec!["+hi".into(), "+there".into()], added: 2, removed: 0 },
+                ChatKind::Tool { tool: "Write".into(), arg: "/a/b.txt".into(), result: Some("File created".into()), failed: false, diff: vec!["+hi".into(), "+there".into()], added: 2, removed: 0, note: String::new(), output: vec![], at: 0, took: 0 },
                 ChatKind::Ask { request: "r1".into(), tool: "Write".into(), title: "Allow Claude to edit this file?".into(), arg: "/a/b.txt".into(), allowed: Some(true) },
                 ChatKind::Meta { text: "Worked for 1m 12s".into() },
             ]
@@ -499,7 +648,7 @@ mod tests {
             kinds(&c),
             vec![
                 ChatKind::User { text: "Fix the bug".into() },
-                ChatKind::Tool { tool: "Bash".into(), arg: "make".into(), result: Some("built".into()), failed: false, diff: vec![], added: 0, removed: 0 },
+                ChatKind::Tool { tool: "Bash".into(), arg: "make".into(), result: Some("built".into()), failed: false, diff: vec![], added: 0, removed: 0, note: String::new(), output: vec!["built".into()], at: 0, took: 0 },
                 ChatKind::Text { text: "Done.".into() },
             ]
         );
