@@ -1,0 +1,21 @@
+# Security
+
+Loom runs coding agents on your Mac and, if you turn Relay on, lets your phone reach them. Problems in either matter.
+
+## Reporting
+
+Please report security problems privately, through [GitHub's private vulnerability reporting](https://github.com/Patels-Labs/loom/security/advisories/new), not in a public issue. Say what you found, how to reproduce it, and what someone could do with it. You'll hear back within a few days.
+
+## What's in scope
+
+- **Loom and loomd:** the app and its background service, including the local socket and the session store.
+- **Relay:** pairing (the QR code and the 4 digits), the Noise handshakes, what a paired device can do, and anything that lets someone reach your Mac without pairing.
+- **[loom-relay](https://github.com/Patels-Labs/loom-relay):** the self-hosted relay server.
+
+The agents themselves (Claude Code, ACP agents) are their makers' software: report their problems to them.
+
+## How Loom handles what's yours
+
+- **No telemetry.** Loom itself sends nothing anywhere, apart from checking GitHub for updates (which you can turn off): no analytics, no crash reports, no accounts. The agents talk to their own services, as they would in your terminal.
+- **Your sessions stay on your Mac**, in Loom's store and the agents' own files.
+- **Relay is end-to-end encrypted** with Noise. A relay server sees sealed bytes, your Mac's public key, and the addresses and timing of connections: nothing readable. Relay is off until you turn it on.

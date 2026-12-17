@@ -1,0 +1,63 @@
+name: Report a problem
+description: Something in Loom doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Help › Report a Problem… in Loom fills in the versions for you.
+        Please don't paste tokens, keys or private code.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what Loom did instead.
+      placeholder: "I started a Claude Code chat in my project, sent a message, and…"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a folder
+        2. New Agent… → Claude Code, Chat
+        3. …
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - Chat
+        - Terminal
+        - Editor or Review
+        - Search or Archive
+        - Settings
+        - Relay (iPhone, relay server)
+        - Install or updates
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and its version
+      placeholder: "Claude Code 2.1.322 (claude --version), or the ACP agent's name"
+  - type: input
+    id: loom-version
+    attributes:
+      label: Loom version
+      placeholder: "Loom › About Loom"
+    validations:
+      required: true
+  - type: input
+    id: macos-version
+    attributes:
+      label: macOS version
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Anything else
+      description: Screenshots, or the end of the log from Console.app (search for "loom"). Check it for anything private first.

@@ -10,6 +10,7 @@
 		03F5AA3F44277B035954E3FD /* Shuttle in Frameworks */ = {isa = PBXBuildFile; productRef = DDCC8F3FFBFD389C1861BCFF /* Shuttle */; };
 		04F2D914794210C3335618AB /* LoomPreview.icon in Resources */ = {isa = PBXBuildFile; fileRef = 316DDDB1619EA07D0F0F6CD2 /* LoomPreview.icon */; };
 		1E0B96E563590F9EB3DBE7A3 /* LoomDev.icon in Resources */ = {isa = PBXBuildFile; fileRef = 28DF6A85D3AF68A8A9FE57E5 /* LoomDev.icon */; };
+		3AC6F503620BD36D144D8D6D /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 56A48CDA11C819A3F92D2DE8 /* Sparkle */; };
 		5C000C0DACB750E7BBA689E8 /* LoomKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0BF8AE07AB992260647EB602 /* LoomKit */; };
 		696D04E0B08E9A0654FB7DFC /* Loom.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8D64C407232F3B69518D3AE8 /* Loom.icon */; };
 		6F3782899F44965A574A81E2 /* Phone in Frameworks */ = {isa = PBXBuildFile; productRef = 5C7C57097745D708D8AFD7F5 /* Phone */; };
@@ -58,6 +59,7 @@
 			files = (
 				03F5AA3F44277B035954E3FD /* Shuttle in Frameworks */,
 				5C000C0DACB750E7BBA689E8 /* LoomKit in Frameworks */,
+				3AC6F503620BD36D144D8D6D /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -145,6 +147,7 @@
 			packageProductDependencies = (
 				DDCC8F3FFBFD389C1861BCFF /* Shuttle */,
 				0BF8AE07AB992260647EB602 /* LoomKit */,
+				56A48CDA11C819A3F92D2DE8 /* Sparkle */,
 			);
 			productName = Loom;
 			productReference = CFB0FB42BDCFD78AC68A01BF /* Loom.app */;
@@ -200,6 +203,7 @@
 			mainGroup = B380268C9C7FBB9A4D2886D6;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				C845F37637D498AEFE8B46FC /* XCRemoteSwiftPackageReference "Sparkle" */,
 				7498584FE4BD95C788180146 /* XCLocalSwiftPackageReference "Packages/LoomKit" */,
 				64036E9A30E1FC725C1E31AD /* XCLocalSwiftPackageReference "Packages/Phone" */,
 				6AEC8002A77BE2E1C0AA289B /* XCLocalSwiftPackageReference "Packages/Shuttle" */,
@@ -323,6 +327,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Resources/Loom-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Loom;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -333,6 +338,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.heetpatel.loom;
 				PRODUCT_NAME = Loom;
 				SDKROOT = macosx;
+				SPARKLE_PUBLIC_KEY = "";
 			};
 			name = Release;
 		};
@@ -348,6 +354,7 @@
 				DEVELOPMENT_TEAM = XS64NY3897;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Resources/Loom-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Loom;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -358,6 +365,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.heetpatel.loom;
 				PRODUCT_NAME = Loom;
 				SDKROOT = macosx;
+				SPARKLE_PUBLIC_KEY = "";
 			};
 			name = Debug;
 		};
@@ -601,6 +609,17 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		C845F37637D498AEFE8B46FC /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.10.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		0BF8AE07AB992260647EB602 /* LoomKit */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -609,6 +628,11 @@
 		138E93B78A22EAB691D647CB /* Shuttle */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Shuttle;
+		};
+		56A48CDA11C819A3F92D2DE8 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C845F37637D498AEFE8B46FC /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
 		};
 		5C7C57097745D708D8AFD7F5 /* Phone */ = {
 			isa = XCSwiftPackageProductDependency;
