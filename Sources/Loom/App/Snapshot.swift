@@ -1,4 +1,6 @@
 import AppKit
+import LoomKit
+import SwiftUI
 import ScreenCaptureKit
 
 /// `Loom --snapshot out.png [--snapshot-after 3] [--snapshot-appearance light|dark] [--snapshot-frames N --snapshot-every ms]`: once the window has settled, writes it (glass, Metal and all)
@@ -16,14 +18,26 @@ enum Snapshot {
     static var popover: String? { argument("--snapshot-popover") }
     /// `--snapshot-welcome hello|bring|keys|agents|look|start`: with the welcome open on that step.
     static var welcome: String? { argument("--snapshot-welcome") }
-    /// `--snapshot-search`: with Search open; as the frames start its selector moves from All to Active (for motion).
     /// (`--snapshot-draft <text>`: see `runIfRequested`.)
+    /// `--snapshot-lab`: a window of LoomKit's selector and switches on throwaway state (nothing is saved), captured
+    /// instead of the main one.
+    static var lab: Bool { CommandLine.arguments.contains("--snapshot-lab") }
+    /// `--snapshot-drag x1,y1,x2,y2[,ms]`: as the frames start, presses at x1,y1 in the captured window (points from
+    /// its content's top left), holds a beat, drags to x2,y2 over ms (600), and lets go. Same point twice: a click.
+    /// `--snapshot-search`: with Search open; as the frames start its selector moves from All to Active (for motion).
     static var search: Bool { CommandLine.arguments.contains("--snapshot-search") }
 
     @MainActor static func runIfRequested() {
         guard let path else { return }
         let delay = Double(argument("--snapshot-after") ?? "") ?? 3
         if let look = argument("--snapshot-appearance") { NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua) }
+        if lab {
+            let w = NSWindow(contentRect: NSRect(x: 240, y: 240, width: 360, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+            w.identifier = NSUserInterfaceItemIdentifier("snapshot-lab")
+            w.contentView = FirstClick(rootView: Lab())
+            w.makeKeyAndOrderFront(nil)
+            labWindow = w
+        }
         Task { @MainActor in
             if search { Workspace.shared.open(Workspace.search) }
             // `--snapshot-draft <text>`: the open chat's reply box holds this (for its `/` and `@` lists).
@@ -57,6 +71,7 @@ enum Snapshot {
                 let frames = Int(argument("--snapshot-frames") ?? "") ?? 1
                 let every = Double(argument("--snapshot-every") ?? "") ?? 100
                 if search { Workspace.shared.searchArchived = false }
+                if let d = argument("--snapshot-drag")?.split(separator: ",").compactMap({ Double($0) }), d.count >= 4 { drag(d, in: window) }
                 for i in 1...max(1, frames) {
                     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                     let out = frames > 1 ? (path as NSString).deletingPathExtension + String(format: "-%03d.png", i) : path
@@ -82,8 +97,56 @@ enum Snapshot {
         }
     }
 
-    /// The window to capture: the main one, or Settings.
+    @MainActor private static var labWindow: NSWindow?
+
+    /// Real mouse events, sent to the window: down, a held beat, drags along the line, up.
+    @MainActor private static func drag(_ d: [Double], in w: NSWindow) {
+        let ms = d.count > 4 ? d[4] : 600
+        func send(_ type: NSEvent.EventType, _ x: Double, _ y: Double) {
+            let h = w.contentView?.bounds.height ?? 0
+            if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: h - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
+        }
+        Task { @MainActor in
+            send(.leftMouseDown, d[0], d[1])
+            try? await Task.sleep(for: .milliseconds(150))
+            if d[0] != d[2] || d[1] != d[3] {
+                let steps = max(1, Int(ms / 16))
+                for i in 1...steps {
+                    let t = Double(i) / Double(steps)
+                    send(.leftMouseDragged, d[0] + (d[2] - d[0]) * t, d[1] + (d[3] - d[1]) * t)
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            send(.leftMouseUp, d[2], d[3])
+        }
+    }
+
+    /// Takes the first click even while another app is in front, so a recording never needs to take focus.
+    private final class FirstClick<V: View>: NSHostingView<V> {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+
+    /// The selector and switches on state of their own, for recording their motion.
+    private struct Lab: View {
+        @State private var choice = "all"
+        @State private var a = false
+        @State private var b = true
+        var body: some View {
+            VStack(alignment: .leading, spacing: Space.s24) {
+                ChoiceTrack("Lab", options: [.init(id: "all", name: "All"), .init(id: "active", name: "Active"), .init(id: "archived", name: "Archived")],
+                            chosen: choice) { choice = $0 }
+                HStack(spacing: Space.s24) { LoomSwitch("A", isOn: $a); LoomSwitch("B", isOn: $b) }
+            }
+            .padding(Space.s24)
+            .frame(width: 360, height: 160, alignment: .topLeading)
+        }
+    }
+
+    /// The window to capture: the lab, the main one, or Settings.
     @MainActor private static var target: NSWindow? {
+        if lab { return labWindow }
         if relay { return NSApp.windows.first { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
         return NSApp.windows.first { $0.isVisible && (settings == nil ? $0.canBecomeMain : $0.identifier?.rawValue.contains("settings") == true) }
     }
