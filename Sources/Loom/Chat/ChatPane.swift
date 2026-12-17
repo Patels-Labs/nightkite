@@ -155,45 +155,6 @@ struct ChatPane: View {
     }
 }
 
-/// What the column shows: items, with a run of tool calls folded into one.
-struct Block: Identifiable, Equatable {
-    let id: UInt32  // the first item's
-    let kind: Kind
-
-    enum Kind: Equatable {
-        case user(String), text(String), meta(String)
-        case tools([ChatItem])
-        case edit(arg: String, diff: [String], added: UInt32, removed: UInt32, failed: Bool)
-        case ask(request: String, tool: String, title: String, arg: String)
-    }
-
-    static func from(_ items: [ChatItem]) -> [Block] {
-        var out: [Block] = []
-        for it in items {
-            switch it.kind {
-            case let .user(t): out.append(Block(id: it.id, kind: .user(t)))
-            case let .text(t): if !t.isEmpty { out.append(Block(id: it.id, kind: .text(t))) }
-            case let .meta(t): if !t.isEmpty { out.append(Block(id: it.id, kind: .meta(t))) }
-            case let .tool(_, arg, _, failed, diff, added, removed) where !diff.isEmpty:
-                out.append(Block(id: it.id, kind: .edit(arg: arg, diff: diff, added: added, removed: removed, failed: failed)))
-            case .tool:
-                if case let .tools(run) = out.last?.kind, let first = out.last?.id {
-                    out[out.count - 1] = Block(id: first, kind: .tools(run + [it]))
-                } else {
-                    out.append(Block(id: it.id, kind: .tools([it])))
-                }
-            case let .ask(request, tool, title, arg, allowed):
-                switch allowed {
-                case nil: out.append(Block(id: it.id, kind: .ask(request: request, tool: tool, title: title, arg: arg)))
-                case false?: out.append(Block(id: it.id, kind: .meta("Denied: \(arg.isEmpty ? tool : arg)")))
-                case true?: break  // the tool's own row says what happened
-                }
-            }
-        }
-        return out
-    }
-}
-
 /// A run of tool calls under one line that opens it. The one running now shows under it with a spinner.
 private struct ToolsFold: View {
     let tools: [ChatItem]
@@ -246,19 +207,7 @@ private struct ToolsFold: View {
 
         init?(_ item: ChatItem) {
             guard case let .tool(tool, arg, result, failed, _, _, _) = item.kind else { return nil }
-            (id, self.tool, self.arg, self.result, self.failed) = (item.id, Self.name(tool), arg, result, failed)
-        }
-
-        /// Short names, so they fit the column (the canvas's "Search", not "Grep").
-        static func name(_ tool: String) -> String {
-            switch tool {
-            case "Grep", "Glob": "Search"
-            case "WebFetch", "WebSearch": "Web"
-            case "Task", "Agent": "Agent"
-            case "TodoWrite": "Plan"
-            case "MultiEdit", "NotebookEdit": "Edit"
-            default: tool
-            }
+            (id, self.tool, self.arg, self.result, self.failed) = (item.id, Block.toolName(tool), arg, result, failed)
         }
 
         var body: some View {

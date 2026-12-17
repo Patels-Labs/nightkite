@@ -263,6 +263,8 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
     let mut hello = false;
     // A Relay device rather than the app: it may ask only some things (relay::allowed).
     let device = daemon.borrow().relay.live.contains_key(&conn);
+    // When a device's typing was last refused, so it's told why at most every few seconds.
+    let mut refused_input: Option<std::time::Instant> = None;
     'conn: loop {
         let n = match rd.read(&mut chunk).await {
             Ok(0) | Err(_) => break,
@@ -336,6 +338,11 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                 KIND_INPUT if hello && (!device || daemon.borrow().relay.answer) => {
                     interrupt_check(&daemon, frame.channel, &frame.payload);
                     send(&daemon, frame.channel, Cmd::Input(frame.payload));
+                }
+                // A device typing while control is off: say why, rather than dropping it silently (not for every key).
+                KIND_INPUT if hello && refused_input.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(3)) => {
+                    refused_input = Some(std::time::Instant::now());
+                    let _ = out.try_send(reply(None, DaemonMsg::Error { message: "typing from devices is turned off on the Mac (Settings › Relay › Let devices control agents)".into() }));
                 }
                 _ => {}
             }
@@ -732,7 +739,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             Ok(DaemonMsg::SessionChanged { session: changed })
         }
-        ClientMsg::RelaySet { .. } | ClientMsg::RelayPair | ClientMsg::RelayConfirm { .. } | ClientMsg::RelayForget { .. } => relay::handle(msg, daemon),
+        ClientMsg::RelaySet { .. } | ClientMsg::RelayPair { .. } | ClientMsg::RelayConfirm { .. } | ClientMsg::RelayForget { .. } => relay::handle(msg, daemon),
         ClientMsg::DeleteSession { id } => {
             delete_session(daemon, &id);
             Ok(DaemonMsg::Done)

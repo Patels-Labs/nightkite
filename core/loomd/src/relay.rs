@@ -231,7 +231,7 @@ pub fn handle(msg: ClientMsg, daemon: &Shared) -> Result<DaemonMsg, String> {
             }
             Ok(DaemonMsg::Done)
         }
-        ClientMsg::RelayPair => {
+        ClientMsg::RelayPair { name } => {
             let mut d = daemon.borrow_mut();
             if !d.relay.connect || (d.relay.bound.is_none() && d.relay.server.is_none()) {
                 return Err("turn on “Allow devices to connect” first".into());
@@ -244,6 +244,9 @@ pub fn handle(msg: ClientMsg, daemon: &Shared) -> Result<DaemonMsg, String> {
             if let Some(bound) = d.relay.bound {
                 let hosts = if bound.ip().is_unspecified() { hosts() } else { vec![bound.ip().to_string()] };
                 url += &format!("&port={}&hosts={}", bound.port(), hosts.join(","));
+            }
+            if let Some(name) = name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+                url += &format!("&name={}", escape(&name.chars().take(60).collect::<String>()));
             }
             if let Some(server) = &d.relay.server {
                 url += &format!("&relay={server}"); // the token, host and port use no character a link would escape (check_token)
@@ -644,6 +647,11 @@ fn leave(daemon: &Shared) {
     }
 }
 
+/// Percent-escapes all but letters, digits and `-._~`, for a value in the pairing link.
+fn escape(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
 /// This Mac's IPv4 addresses, for the pairing code: the home network's and Tailscale's (100.x) among them.
 fn hosts() -> Vec<String> {
     let mut out = Vec::new();
@@ -687,7 +695,7 @@ mod tests {
             ClientMsg::Open { program: Some("/bin/sh".into()), args: vec![], cwd: None, cols: 80, rows: 24 },
             ClientMsg::SetAgentPath { agent: loom_proto::Agent::Claude, path: Some("/tmp/x".into()) },
             ClientMsg::Resize { id: 1, cols: 10, rows: 10 },
-            ClientMsg::RelayPair,
+            ClientMsg::RelayPair { name: None },
             ClientMsg::AddFolder { path: "/".into() },
             ClientMsg::DeleteSession { id: "s".into() },
             ClientMsg::RelayForget { key: "k".into() },

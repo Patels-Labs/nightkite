@@ -15,6 +15,7 @@ cargo test --locked --workspace -q
 cargo build --locked -p loomd -q
 python3 scripts/acknowledgements.py --check   # Settings → Acknowledgements lists what loomd really ships
 swift test --package-path Packages/Shuttle -q 2>&1 | grep -E "error|failed|passed after" | tail -3
+swift test --package-path Packages/Phone -q 2>&1 | grep -E "error|failed|passed after" | tail -3   # the iPhone app's model, against a real loomd
 
 [[ project.yml -nt Loom.xcodeproj/project.pbxproj ]] && xcodegen -q
 xcodebuild -project Loom.xcodeproj -scheme Loom -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' \
@@ -22,6 +23,10 @@ xcodebuild -project Loom.xcodeproj -scheme Loom -configuration Release -derivedD
 APP=build/Loom.app
 rm -rf "$APP"
 cp -R build/DerivedData/Build/Products/Release/Loom.app "$APP"
+# The iPhone app, built for a device (it links the Rust core, built for the phone first). Running it on a phone is
+# Xcode's job: pick the LoomPhone scheme and your iPhone.
+xcodebuild -project Loom.xcodeproj -scheme LoomPhone -configuration Release -derivedDataPath build/PhoneData -destination 'generic/platform=iOS' \
+  CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
 
 # A stable identity keeps permission grants across rebuilds; release needs Developer ID for notarization.
 KIND="Apple Development"; [[ "$MODE" == release ]] && KIND="Developer ID Application"

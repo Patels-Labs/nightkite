@@ -210,7 +210,8 @@ public enum ClientMsg: Sendable, Equatable {
     /// Relay's switches and relay server (`token@host:port`, "" for none); nil leaves one as it is.
     case relaySet(connect: Bool? = nil, answer: Bool? = nil, server: String? = nil)
     /// A one-time pairing code: replies `relayOffer`.
-    case relayPair
+    /// `name`: this Mac's name, put in the code for the device to show.
+    case relayPair(name: String? = nil)
     /// Answers the pairing whose digits you compared.
     case relayConfirm(digits: String, accept: Bool)
     case relayForget(key: String)
@@ -252,7 +253,7 @@ public enum ClientMsg: Sendable, Equatable {
         case let .setView(session, chat): ["type": "setView", "session": session, "chat": chat]
         case let .relaySet(connect, answer, server):
             ["type": "relaySet", "connect": connect as Any? ?? null, "answer": answer as Any? ?? null, "server": server as Any? ?? null]
-        case .relayPair: ["type": "relayPair"]
+        case let .relayPair(name): ["type": "relayPair", "name": name as Any? ?? null]
         case let .relayConfirm(digits, accept): ["type": "relayConfirm", "digits": digits, "accept": accept]
         case let .relayForget(key): ["type": "relayForget", "key": key]
         }

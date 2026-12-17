@@ -186,7 +186,11 @@ pub enum ClientMsg {
         server: Option<String>,
     },
     /// A one-time pairing code for a new device: replies `RelayOffer`. A newer code replaces an unused one.
-    RelayPair,
+    /// `name`: this Mac's name as people know it ("MacBook Pro"), put in the code so the device can show it.
+    RelayPair {
+        #[serde(default)]
+        name: Option<String>,
+    },
     /// Accept or refuse the device that's pairing (`RelayPairing`), named by the digits you compared.
     RelayConfirm { digits: String, accept: bool },
     /// Forget a paired device: it's disconnected and can't connect again. `key` as in `RelayDevice`.
