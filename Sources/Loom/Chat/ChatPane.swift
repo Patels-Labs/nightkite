@@ -60,6 +60,14 @@ struct ChatPane: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.never)
+        // The conversation fades out under the tabs and breadcrumb rather than running behind their words.
+        .mask {
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 76)
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 20)
+                Color.black
+            }
+        }
         // Every change re-lays out under one spring, the scroll view's own placement included, so growth (a new
         // step, a streamed line) eases in instead of jumping.
         .animation(Motion.smooth.animation, value: items)
