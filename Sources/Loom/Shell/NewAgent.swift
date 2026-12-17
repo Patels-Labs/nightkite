@@ -69,13 +69,9 @@ private struct NewAgentForm: View {
                 row("Agent") { agentMenu }
                 if agent == .claude {
                     row("Open as") {
-                        Picker("Open as", selection: $chat) {
-                            Text("Chat").tag(true)
-                            Text("Terminal").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .controlSize(.small)
-                        .fixedSize()
+                        ChoiceTrack("Open as", options: [.init(id: "chat", name: "Chat"), .init(id: "terminal", name: "Terminal")],
+                                    chosen: chat ? "chat" : "terminal") { chat = $0 == "chat" }
+                            .fixedSize()
                     }
                 }
                 row("Folder") {

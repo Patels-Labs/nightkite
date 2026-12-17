@@ -166,7 +166,7 @@ struct ModelPopover: View {
         VStack(alignment: .leading, spacing: Space.s12) {
             if !info.models.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Model").loomText(.headline).padding(.horizontal, Space.s12)
+                    Text("Model").loomText(.headline).padding(.horizontal, Space.s12).padding(.top, Space.s4)
                     ChoiceCard {
                         ForEach(info.models) { m in
                             ChoiceRow(symbol: nil, title: m.name, detail: m.detail, chosen: m.id == info.model) { choose(m.id, nil) }
@@ -201,8 +201,8 @@ struct ModelPopover: View {
                 }
             }
         }
-        .padding(Space.s16)
-        .frame(width: 360)
+        .padding(Space.s8)  // concentric: the popover's corner, less 8, is the cards' 12
+        .frame(width: 344)
     }
 }
 
@@ -214,7 +214,7 @@ struct ModePopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Permission mode").loomText(.headline).padding(.horizontal, Space.s12)
+            Text("Permission mode").loomText(.headline).padding(.horizontal, Space.s12).padding(.top, Space.s4)
             ChoiceCard {
                 ForEach(modes) { m in
                     ChoiceRow(symbol: ChatPane.modeSymbol(m.id), title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
@@ -227,8 +227,8 @@ struct ModePopover: View {
             .padding(.horizontal, Space.s12)
             .padding(.top, 6)
         }
-        .padding(Space.s16)
-        .frame(width: 360)
+        .padding(Space.s8)  // concentric: the popover's corner, less 8, is the cards' 12
+        .frame(width: 344)
     }
 }
 
@@ -281,8 +281,8 @@ struct ContextPopover: View {
             }
             .padding(.horizontal, Space.s12)
         }
-        .padding(Space.s16)
-        .frame(width: 320)
+        .padding(Space.s8)
+        .frame(width: 304)
     }
 
     private var bars: [ChatContext.Part] { context.parts.isEmpty ? [.init(name: "Used", tokens: context.used)] : Array(context.parts.prefix(6)) }

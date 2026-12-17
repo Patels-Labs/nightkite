@@ -96,18 +96,13 @@ struct SettingsView: View {
         case (.agents, _): AgentsPage()
         case (.relay, _): RelayPage(daemon: daemon)
         case (.shortcuts, _): ShortcutsPage().disabled(page != .shortcuts)  // a hidden page stops listening
-        case (.about, nil): AboutPage(daemon: daemon) { s in withAnimation(.easeOut(duration: 0.18)) { sub = s } }.transition(Self.back)
+        case (.about, nil): AboutPage(daemon: daemon) { s in withAnimation(.easeOut(duration: 0.18)) { sub = s } }.transition(Self.push)
         }
     }
 
-    /// `page.switch`, sideways: the page you open comes in from the trailing side, 8 pt, over 180 ms; going back,
-    /// the other way. The old one leaves at once (60 ms).
+    /// `page.switch`: the old page leaves at once (60 ms); the new one fades in over 180 ms, rising 8 pt.
     static var push: AnyTransition {
-        .asymmetric(insertion: .opacity.combined(with: .offset(x: Motion.reduced ? 0 : 8)).animation(.easeOut(duration: 0.18).delay(0.06)),
-                    removal: .opacity.animation(.easeOut(duration: 0.06)))
-    }
-    static var back: AnyTransition {
-        .asymmetric(insertion: .opacity.combined(with: .offset(x: Motion.reduced ? 0 : -8)).animation(.easeOut(duration: 0.18).delay(0.06)),
+        .asymmetric(insertion: .opacity.combined(with: .offset(y: Motion.reduced ? 0 : 8)).animation(.easeOut(duration: 0.18).delay(0.06)),
                     removal: .opacity.animation(.easeOut(duration: 0.06)))
     }
 }
@@ -567,11 +562,12 @@ private struct AcknowledgementsPage: View {
         let rest = Self.crates.filter { !$0.direct }
         VStack(alignment: .leading, spacing: 6) {
             Text("What they use · \(rest.count)").loomText(.headline).padding(.horizontal, Space.s12)
-            Flow(spacing: 6) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
                 ForEach(rest, id: \.name) { c in
                     Button(c.name) { if let u = URL(string: c.url) { NSWorkspace.shared.open(u) } }
                         .buttonStyle(QuietCapsuleButtonStyle.small)
                         .font(.system(size: 12))
+                        .lineLimit(1)
                         .help("\(c.name) \(c.version) · \(c.license)")
                         .accessibilityLabel("\(c.name), \(c.license)")
                         .accessibilityHint("Opens its page in your browser")
@@ -725,44 +721,4 @@ struct SettingsPicker: View {
     }
 
     private var name: String { let c = picked ?? chosen; return options.first { $0.id == c }?.name ?? c }
-}
-
-/// Views in rows that wrap, left to right, `spacing` apart.
-struct Flow: Layout {
-    var spacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = rows(proposal.width ?? .infinity, subviews)
-        let h = rows.map { r in r.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0 }
-        return CGSize(width: proposal.width ?? rows.map { width($0, subviews) }.max() ?? 0, height: h.reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1)))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for r in rows(bounds.width, subviews) {
-            var x = bounds.minX
-            let h = r.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0
-            for i in r {
-                let s = subviews[i].sizeThatFits(.unspecified)
-                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
-                x += s.width + spacing
-            }
-            y += h + spacing
-        }
-    }
-
-    private func width(_ row: [Int], _ subviews: Subviews) -> CGFloat {
-        row.map { subviews[$0].sizeThatFits(.unspecified).width }.reduce(0, +) + spacing * CGFloat(max(0, row.count - 1))
-    }
-
-    private func rows(_ max: CGFloat, _ subviews: Subviews) -> [[Int]] {
-        var rows: [[Int]] = [[]], x: CGFloat = 0
-        for i in subviews.indices {
-            let w = subviews[i].sizeThatFits(.unspecified).width
-            if x > 0, x + w > max { rows.append([]); x = 0 }
-            rows[rows.count - 1].append(i)
-            x += w + spacing
-        }
-        return rows
-    }
 }

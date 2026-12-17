@@ -214,12 +214,10 @@ private struct Breadcrumb: View {
                 }
                 Spacer(minLength: Space.s8)
                 if FileView.kind(path) == .markdown {
-                    Picker("Markdown view", selection: Binding(get: { workspace.markdownModes[id] ?? .split }, set: { workspace.markdownModes[id] = $0 })) {
-                        ForEach(Workspace.MarkdownMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ChoiceTrack("Markdown view", options: Workspace.MarkdownMode.allCases.map { .init(id: $0.rawValue, name: $0.rawValue) },
+                                chosen: (workspace.markdownModes[id] ?? .split).rawValue) { m in
+                        workspace.markdownModes[id] = Workspace.MarkdownMode(rawValue: m)
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
                     .fixedSize()
                 }
             } else if workspace.selected == Workspace.archive {
