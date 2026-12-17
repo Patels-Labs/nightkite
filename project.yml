@@ -13,6 +13,9 @@ packages:
     path: Packages/LoomKit   # git submodule: Patels-Labs/LoomKit
   Phone:
     path: Packages/Phone     # the iPhone app's model and screens
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1     # as Glint and Cubby
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -39,6 +42,7 @@ targets:
     dependencies:
       - package: Shuttle
       - package: LoomKit
+      - package: Sparkle
     preBuildScripts:
       # Each icon as a picture, for the icon picker and the Dock: drawn once from the .icon, so switching never
       # waits on the catalog. ictool comes with Xcode's Icon Composer.
@@ -72,6 +76,10 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.heetpatel.loom
         PRODUCT_NAME: Loom
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Resources/Loom-Info.plist   # Sparkle's keys; Xcode merges in the generated ones
+        # Updates: the EdDSA public key from Sparkle's generate_keys (its private half stays in the login keychain).
+        # Empty, Loom never checks for updates and hides Check for Updates…, as a dev build should.
+        SPARKLE_PUBLIC_KEY: ""
         INFOPLIST_KEY_CFBundleDisplayName: Loom
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_NSHumanReadableCopyright: ""

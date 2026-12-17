@@ -1,0 +1,19 @@
+name: Suggest something
+description: An idea for Loom.
+labels: [idea]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you're trying to do
+      description: The job, not the feature. "When three agents are running I lose track of which one asked me something" beats "add a badge".
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+  - type: textarea
+    id: now
+    attributes:
+      label: How you handle it today

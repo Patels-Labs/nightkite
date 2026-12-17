@@ -8,6 +8,21 @@ struct LoomApp: App {
     @State private var shortcuts = Shortcuts.shared
     init() { SelfTest.runIfRequested() }
 
+    /// Opens a new GitHub issue on the bug form, with Loom's and macOS's versions filled in. Nothing is sent from here:
+    /// the person reads and submits it in their browser.
+    static func reportProblem() {
+        let info = Bundle.main.infoDictionary
+        let loom = "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        var url = URLComponents(string: "https://github.com/Patels-Labs/loom/issues/new")!
+        url.queryItems = [
+            .init(name: "template", value: "bug_report.yml"),
+            .init(name: "loom-version", value: loom),
+            .init(name: "macos-version", value: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"),
+        ]
+        if let u = url.url { NSWorkspace.shared.open(u) }
+    }
+
     var body: some Scene {
         // One window. Closing it quits; sessions live on in loomd.
         Window("Loom", id: "main") {
@@ -38,8 +53,12 @@ struct LoomApp: App {
         .defaultSize(width: 1360, height: 820)
         .commands {
             CommandGroup(replacing: .appSettings) { SettingsCommand() }
+            CommandGroup(after: .appInfo) {
+                if Updates.isConfigured { Button("Check for Updates…") { Updates.checkNow() } }
+            }
             CommandGroup(before: .help) {
                 Button("Welcome to Loom") { Welcome.shared.replay() }
+                Button("Report a Problem…") { Self.reportProblem() }
             }
             // From the menu, so ⌘N works wherever the keyboard is (a terminal, a chat, the editor).
             CommandGroup(replacing: .newItem) {
@@ -77,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Appearance.apply()
         AppIcon.apply()
         Notifier.shared.start()
+        if Snapshot.path == nil, Snapshot.settings == nil, !CommandLine.arguments.contains("--self-test") { Updates.start() }
         // Closing the main window quits, even with Settings open: sessions live on in loomd.
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
             let window = note.object as? NSWindow

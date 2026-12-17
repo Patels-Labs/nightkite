@@ -3,8 +3,11 @@
 # Same jobs as Glint/Cubby's dmg.yml:
 #   ./build.sh           test + build Rust and Release app, sign (Apple Development, else ad hoc), self-test both
 #   ./build.sh run       the same, then launch it
-#   ./build.sh release   Developer ID + hardened runtime, self-test, DMG, notarize, staple → build/Loom-<version>.dmg
+#   ./build.sh release   Developer ID + hardened runtime, self-test, DMG, notarize, staple → build/Loom-<version>.dmg,
+#                        then the Sparkle appcast and release notes (build/appcast.xml, build/notes.md)
+#   PUBLISH=1 ./build.sh release   …and creates the GitHub release v<version> with the DMG and appcast
 # Notarization uses the notarytool keychain profile "notary" (same as Glint); override with NOTARY_PROFILE.
+# The appcast is signed with Sparkle's EdDSA key from the login keychain (made once with Sparkle's generate_keys).
 set -euo pipefail
 cd "${0:A:h}"
 MODE="${1:-}"
@@ -37,7 +40,11 @@ if [[ "$MODE" == release ]]; then
 else
   SIGN=(codesign --force --sign "${IDENTITY:--}")
 fi
-# Inside out: helpers, then the app.
+# Inside out: helpers, then the app. Sparkle's XPC services are only for sandboxed apps, which Loom isn't.
+SPK="$APP/Contents/Frameworks/Sparkle.framework"
+rm -rf "$SPK/Versions/B/XPCServices" "$SPK/XPCServices"
+"${SIGN[@]}" "$SPK/Versions/B/Autoupdate" "$SPK/Versions/B/Updater.app"
+"${SIGN[@]}" "$SPK"
 "${SIGN[@]}" "$APP/Contents/Helpers/loomd"
 "${SIGN[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
@@ -79,4 +86,47 @@ if [[ "$MODE" == release ]]; then
   xcrun stapler staple "$APP"
   spctl --assess --type open --context context:primary-signature -v "$DMG"
   echo "Notarized $DMG"
+
+  # Sparkle: an appcast with just this release, signed over the final (stapled) DMG, as Glint and Cubby do.
+  BUILD=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Contents/Info.plist")
+  MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$APP/Contents/Info.plist")
+  KEY=$(/usr/libexec/PlistBuddy -c 'Print SUPublicEDKey' "$APP/Contents/Info.plist" 2>/dev/null || true)
+  if [[ -z "$KEY" ]]; then
+    [[ "${PUBLISH:-}" == 1 ]] && { echo "PUBLISH=1 needs SPARKLE_PUBLIC_KEY in project.yml (there's no appcast without it)" >&2; exit 1; }
+    echo "No SPARKLE_PUBLIC_KEY in project.yml: skipping the appcast (this build won't check for updates)." >&2
+    exit 0
+  fi
+  SIGN_UPDATE=build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
+  SIG=$("$SIGN_UPDATE" "$DMG")   # the private key comes from the login keychain
+  REPO=Patels-Labs/loom
+  TAG="v$VERSION"
+  URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")"
+  NOTES_MD="release-notes/$VERSION.md"
+  if [[ -f "$NOTES_MD" ]]; then cp "$NOTES_MD" build/notes.md
+  else gh api "repos/$REPO/releases/generate-notes" -f tag_name="$TAG" -q .body > build/notes.md; fi
+  NOTES=$(release-notes/render.sh build/notes.md)
+  cat > build/appcast.xml <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Loom</title>
+    <item>
+      <title>Loom $VERSION</title>
+      <pubDate>$(LC_ALL=C date -u "+%a, %d %b %Y %H:%M:%S +0000")</pubDate>
+      <sparkle:version>$BUILD</sparkle:version>
+      <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>$MIN_OS</sparkle:minimumSystemVersion>
+      <description><![CDATA[$NOTES]]></description>
+      <sparkle:fullReleaseNotesLink>https://github.com/$REPO/releases</sparkle:fullReleaseNotesLink>
+      <enclosure url="$URL" $SIG type="application/octet-stream"/>
+    </item>
+  </channel>
+</rss>
+XML
+  echo "Wrote build/appcast.xml and build/notes.md for $TAG"
+  if [[ "${PUBLISH:-}" == 1 ]]; then
+    gh release create "$TAG" "$DMG" build/appcast.xml --repo "$REPO" --title "Loom $VERSION" --notes-file build/notes.md
+  else
+    echo "To publish: PUBLISH=1 ./build.sh release   (or: gh release create $TAG $DMG build/appcast.xml --notes-file build/notes.md)"
+  fi
 fi

@@ -1,2 +1,62 @@
-# loom
-An agent development environment for macOS: run Claude Code and Codex side by side in your folders.
+# Loom
+
+**A Mac app for working with coding agents.** Open a project folder and run Claude Code, or any agent that speaks ACP, side by side in it, as a chat or in its terminal. Review what they changed, answer what they ask, and pick it up again from your phone.
+
+<!-- A screenshot goes here at launch. -->
+
+## What it does
+
+- **Agents in your folders.** Start Claude Code, or an ACP agent (Antigravity, Gemini CLI, GitHub Copilot, OpenCode, or one you add), in any folder. Each session is a chat or its real terminal, and you can switch between the two at any time. The agents branch and commit as they would in your terminal: Loom shows the branch and never moves you onto another.
+- **A chat that keeps up.** Models and effort, permission modes (Shift-Tab), `/` commands, `@` files, image and file attachments, the context window, thinking, plans, and edits with their diffs. Messages queue while the agent works.
+- **Nothing gets missed.** A tab says when an agent needs you, ⌘J goes to the next one, and asks are answered where they are. The overview shows every session in the folder at once.
+- **Review in one place.** Every change in the folder, with which agent made it. Leave notes for the agent, or ask it to commit.
+- **An editor in the middle.** Code with syntax highlighting, Markdown with a preview, and Jupyter notebooks, kept in step with the agents' edits.
+- **Your history stays.** Search every past session. Sessions are archived after a time you choose, and only deleted when you say so.
+- **Usage at a glance.** Claude's rate limits and resets, in the sidebar.
+- **Relay.** Pair your iPhone with a QR code to watch and answer your agents away from your desk: directly on the same network or Tailscale, or through a relay server you host. It's end-to-end encrypted. (The iPhone app isn't released yet.)
+
+## Requirements
+
+- macOS 26 on Apple silicon.
+- An agent: [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`), or an [ACP](https://agentclientprotocol.com) agent. Loom finds agents on your `PATH` and tells you how to install one that's missing. Codex works in its terminal view.
+
+## Install
+
+Download the latest `Loom-<version>.dmg` from [Releases](https://github.com/Patels-Labs/loom/releases), open it, and drag Loom to Applications. It's signed and notarized, and it updates itself (Loom › Check for Updates…).
+
+## Privacy
+
+Loom has no accounts and no telemetry. It sends nothing anywhere apart from checking GitHub for updates, which you can turn off. Your sessions stay on your Mac; the agents talk to their own services, as they do in your terminal. Relay is off until you turn it on, and it seals everything end to end. More in [SECURITY.md](SECURITY.md).
+
+## Problems and ideas
+
+Help › Report a Problem… opens a new issue with your versions filled in. Please report security problems privately: see [SECURITY.md](SECURITY.md).
+
+## Build it yourself
+
+You need Xcode 27, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and Rust (via [rustup](https://rustup.rs)).
+
+```bash
+git clone --recurse-submodules https://github.com/Patels-Labs/loom.git
+cd loom
+xcodegen                   # writes Loom.xcodeproj from project.yml
+./build.sh                 # tests the Rust core, builds Loom.app, runs its self-test → build/Loom.app
+```
+
+`./build.sh release` makes the signed, notarized DMG (it needs a Developer ID certificate and a notarytool profile). Open `Loom.xcodeproj` to work in Xcode: Debug builds use their own background service, so they never touch the Loom you use day to day.
+
+### What's where
+
+| Path | What it is |
+| --- | --- |
+| `Sources/Loom` | The Mac app (SwiftUI) |
+| `Sources/LoomPhone`, `Packages/Phone` | The iPhone app |
+| `Packages/LoomKit` | The design system: [its own package](https://github.com/Patels-Labs/LoomKit) |
+| `Packages/Shuttle` | The app's client for loomd's protocol |
+| `core/loomd` | The background service: sessions, terminals, chats, search, Relay (Rust) |
+| `core/loom-proto` | The protocol between app and service |
+| `core/loom-remote` | The phone's end of Relay |
+| `core/loom-relay` | The relay server: [its own repo](https://github.com/Patels-Labs/loom-relay) |
+| `docs/architecture.md` | How it all fits together |
+
+Sessions live in loomd, not the app: quit Loom and your agents keep running, then pick up where they were when you reopen it.
