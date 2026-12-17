@@ -86,8 +86,11 @@ public struct Block: Identifiable, Equatable, Sendable {
     /// How long a run took, first step's start to last step's end: "1m 12s". Nil when its times aren't known.
     public static func duration(_ run: [ChatItem.Tool]) -> String? {
         // Still running: the live line says how long it's been going.
-        guard let first = run.first, let last = run.last, first.at > 0, last.at > 0, last.result != nil else { return nil }
-        return took(Double(last.at + UInt64(last.took) - first.at) / 1000)
+        guard let first = run.first, let last = run.last, first.at > 0, last.result != nil else { return nil }
+        // The latest end, not the last step's: steps can run side by side.
+        let end = run.filter { $0.at > 0 }.map { Int64($0.at) + Int64($0.took) }.max() ?? 0
+        let start = Int64(first.at)
+        return end >= start ? took(Double(end - start) / 1000) : nil
     }
 
     /// Seconds as "8s" or "1m 12s".

@@ -43,6 +43,8 @@ pub struct Chat {
     asks: HashMap<String, (u32, Value)>,
     /// The user asked to stop this turn, so its end reads as theirs, not an error.
     pub stopping: bool,
+    /// Reading back a saved conversation: times come from its lines, not the clock.
+    replaying: bool,
 }
 
 impl Chat {
@@ -135,7 +137,7 @@ impl Chat {
                             }
                             let (diff, added, removed) = diff(&tool, input);
                             let note = if tool == "Bash" { cap(input["description"].as_str().unwrap_or("").lines().next().unwrap_or(""), MAX_LINE) } else { String::new() };
-                            let id = self.push(ChatKind::Tool { tool: tool.clone(), arg: arg(&tool, input), result: None, failed: false, diff, added, removed, note, output: vec![], at: when(v), took: 0 });
+                            let id = self.push(ChatKind::Tool { tool: tool.clone(), arg: arg(&tool, input), result: None, failed: false, diff, added, removed, note, output: vec![], at: self.when(v), took: 0 });
                             self.tools.insert(s(block, "id"), id);
                             state = Some((SessionState::Working, hooks::doing(&tool, Some(input))));
                         }
@@ -151,6 +153,7 @@ impl Chat {
                     }
                     let Some(&id) = self.tools.get(block["tool_use_id"].as_str().unwrap_or("")) else { continue };
                     let failed = block["is_error"].as_bool().unwrap_or(false);
+                    let end = self.when(v);
                     if let Some(ChatKind::Tool { tool, result, failed: f, output, at, took, .. }) = self.item(id) {
                         *result = Some(outcome(&block["content"]));
                         *f = failed;
@@ -161,8 +164,8 @@ impl Chat {
                                 *result = Some(cap(last.trim(), 120));
                             }
                         }
-                        if *at > 0 {
-                            *took = when(v).saturating_sub(*at).min(u32::MAX as u64) as u32;
+                        if *at > 0 && end > 0 {
+                            *took = end.saturating_sub(*at).min(u32::MAX as u64) as u32;
                         }
                     }
                 }
@@ -366,21 +369,31 @@ fn tail(content: &Value) -> Vec<String> {
     lines[lines.len().saturating_sub(MAX_OUTPUT_LINES)..].iter().map(|l| cap(l.trim_end(), MAX_LINE)).collect()
 }
 
-/// When a line happened: its own timestamp (a saved conversation's lines carry one), else now.
-fn when(v: &Value) -> u64 {
-    v["timestamp"].as_str().and_then(iso_ms).unwrap_or_else(now_ms)
+impl Chat {
+    /// When a line happened. Live, now. Read back from a saved conversation, the line's own timestamp, or 0 (not
+    /// known) when it has none that reads: never the clock, which would mix the file's times with today's.
+    fn when(&self, v: &Value) -> u64 {
+        if self.replaying { v["timestamp"].as_str().and_then(iso_ms).unwrap_or(0) } else { now_ms() }
+    }
 }
 
-/// `2026-12-17T08:47:47.123Z` as Unix milliseconds (UTC only, as Claude writes it).
+/// `2026-12-17T08:47:47.123Z` (or `+00:00`) as Unix milliseconds. UTC only, as Claude writes it.
 fn iso_ms(t: &str) -> Option<u64> {
-    let t = t.strip_suffix('Z')?;
+    let t = t.strip_suffix('Z').or_else(|| t.strip_suffix("+00:00"))?;
     let (date, time) = t.split_once('T')?;
     let mut d = date.splitn(3, '-').map(|x| x.parse::<i64>().ok());
     let (y, m, day) = (d.next()??, d.next()??, d.next()??);
     let (hms, frac) = time.split_once('.').unwrap_or((time, "0"));
     let mut h = hms.splitn(3, ':').map(|x| x.parse::<i64>().ok());
     let (hh, mm, ss) = (h.next()??, h.next()??, h.next()??);
-    let ms: i64 = format!("{:0<3}", &frac[..frac.len().min(3)]).parse().ok()?;
+    if !(1970..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&day) || !(0..24).contains(&hh) || !(0..60).contains(&mm) || !(0..61).contains(&ss) {
+        return None;
+    }
+    let digits: String = frac.chars().take(3).collect();
+    if !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let ms: i64 = format!("{digits:0<3}").parse().ok()?;
     // Days from the civil date (Howard Hinnant's algorithm).
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -438,8 +451,8 @@ impl Chat {
     /// ran in the terminal). Only its last part, if it's long.
     pub fn from_transcript(path: &Path) -> Chat {
         use std::io::{BufRead, Seek, SeekFrom};
-        let mut c = Chat::default();
-        let Ok(mut f) = std::fs::File::open(path) else { return c };
+        let Ok(mut f) = std::fs::File::open(path) else { return Chat::default() };
+        let mut c = Chat { replaying: true, ..Chat::default() };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
         // Long: start 16 MB from the end, after the line that cuts through (unless it starts exactly there).
         let mut skip_first = false;
@@ -473,6 +486,7 @@ impl Chat {
             }
         }
         c.drop_asks();
+        c.replaying = false; // what comes next is live
         if c.items.len() > HISTORY_ITEMS {
             c.items.drain(..c.items.len() - HISTORY_ITEMS);
         }
@@ -532,7 +546,7 @@ mod tests {
 
     #[test]
     fn a_command_keeps_what_it_was_for_its_output_and_how_long_it_took() {
-        let mut c = Chat::default();
+        let mut c = Chat { replaying: true, ..Chat::default() };
         let ev = |s: &str| serde_json::from_str::<Value>(s).unwrap();
         c.apply(&ev(r#"{"type":"assistant","timestamp":"2026-12-17T08:00:00.000Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo test","description":"Run the tests"}}]}}"#));
         let out: Vec<String> = (1..=20).map(|i| format!("line {i}")).collect();
@@ -544,6 +558,11 @@ mod tests {
         assert_eq!(output.last().map(String::as_str), Some("line 20"), "the end of it, blank lines left out");
         assert_eq!(*at, 1_797_494_400_000);
         assert_eq!(*took, 72_500);
+        // Live, the clock: a line's timestamp isn't trusted over it.
+        let mut live = Chat::default();
+        live.apply(&ev(r#"{"type":"assistant","timestamp":"2001-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}"#));
+        let ChatKind::Tool { at, .. } = &live.items[0].kind else { panic!() };
+        assert!(*at > 1_797_000_000_000);
         assert_eq!(result.as_deref(), Some("line 20"), "a command's result is its last line");
     }
 
@@ -569,7 +588,11 @@ mod tests {
         assert_eq!(iso_ms("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(iso_ms("2000-03-01T00:00:00.5Z"), Some(951_868_800_500));
         assert_eq!(iso_ms("2026-12-17T08:00:00.000Z"), Some(1_797_494_400_000));
+        assert_eq!(iso_ms("2026-12-17T08:00:00+00:00"), Some(1_797_494_400_000));
         assert_eq!(iso_ms("2026-12-17 08:00"), None);
+        assert_eq!(iso_ms("2026-12-17T08:00:00.éZ"), None, "no panic on a strange fraction");
+        assert_eq!(iso_ms("99999999999-01-01T00:00:00Z"), None, "nor on a huge year");
+        assert_eq!(iso_ms("2026-13-01T00:00:00Z"), None);
     }
 
     #[test]
