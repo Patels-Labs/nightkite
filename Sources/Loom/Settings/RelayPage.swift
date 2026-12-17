@@ -45,8 +45,8 @@ struct RelayPage: View {
                 }))
                 .toggleStyle(.switch).labelsHidden()
             }
-            SettingsRow(label: "Let devices answer prompts", detail: "And type into terminals, message agents and stop them") {
-                Toggle("Let devices answer prompts", isOn: Binding(get: { relay?.answer ?? false }, set: { send(.relaySet(answer: $0)) }))
+            SettingsRow(label: "Let devices control agents", detail: "Chat, answer prompts, type into terminals and start agents") {
+                Toggle("Let devices control agents", isOn: Binding(get: { relay?.answer ?? false }, set: { send(.relaySet(answer: $0)) }))
                     .toggleStyle(.switch).labelsHidden()
             }
             .disabled(!connect)

@@ -1,5 +1,5 @@
 //! Relay: other devices reach this Mac's agents over QUIC, sealed end to end with Noise (the wire is in
-//! `relay_wire.rs`). A paired device speaks the ordinary frame protocol, as the app does, through a socket pair into
+//! `loom_remote::wire`). A paired device speaks the ordinary frame protocol, as the app does, through a socket pair into
 //! `connection`, which limits what it may ask (`allowed`).
 //!
 //! Two switches, both off to begin with: `connect` (devices may connect and watch; with it off nothing listens) and
@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, Notify};
 
-use crate::relay_wire::{self as wire, hex, unhex};
+use loom_remote::wire::{self, hex, unhex};
 use crate::{connection, reply, Shared};
 
 const DEFAULT_PORT: u16 = 7347;
@@ -179,14 +179,21 @@ impl Relay {
     }
 }
 
-/// What a device may ask. Starting programs, settings, folders and Relay itself stay with the Mac.
+/// What a device may ask. Watching always; with `answer` ("Let devices control agents") also answering, messaging
+/// and stopping agents, starting and resuming them, ending them and switching their view, as you would on the Mac.
+/// Raw programs, resizing (it would reflow the Mac's terminal), folders, deleting, settings and Relay itself stay
+/// with the Mac.
 /// ponytail: no Search yet: one search at a time daemon-wide, so a device's would cancel the app's.
 pub fn allowed(msg: &ClientMsg, answer: bool) -> Result<(), String> {
     use ClientMsg::*;
     match msg {
+        // A bare shell from a device would run anything: agents only.
+        NewSession { agent: loom_proto::Agent::Shell, .. } => Err("devices can start agents, not shells".into()),
         Hello { .. } | Subscribe | Attach { .. } | Detach { .. } | Peek { .. } | Diff { .. } | WatchFiles { .. } | UnwatchFiles { .. } | ChatAttach { .. } | ChatDetach { .. } => Ok(()),
-        ChatAnswer { .. } | ChatSend { .. } | ChatInterrupt { .. } if answer => Ok(()),
-        ChatAnswer { .. } | ChatSend { .. } | ChatInterrupt { .. } => Err("answering from devices is turned off on the Mac".into()),
+        ChatAnswer { .. } | ChatSend { .. } | ChatInterrupt { .. } | NewSession { .. } | ResumeSession { .. } | EndSession { .. } | SetView { .. } if answer => Ok(()),
+        ChatAnswer { .. } | ChatSend { .. } | ChatInterrupt { .. } | NewSession { .. } | ResumeSession { .. } | EndSession { .. } | SetView { .. } => {
+            Err("controlling agents from devices is turned off on the Mac (Settings › Relay)".into())
+        }
         _ => Err("devices can't do that".into()),
     }
 }
@@ -672,11 +679,17 @@ mod tests {
         assert!(allowed(&ClientMsg::Attach { id: 1 }, false).is_ok());
         assert!(allowed(&ClientMsg::ChatAnswer { session: "s".into(), request: "r".into(), allow: true }, false).is_err());
         assert!(allowed(&ClientMsg::ChatAnswer { session: "s".into(), request: "r".into(), allow: true }, true).is_ok());
+        let start = ClientMsg::NewSession { folder: 1, agent: loom_proto::Agent::Claude, title: None, prompt: Some("hi".into()), chat: true, cols: 100, rows: 30 };
+        assert!(allowed(&start, false).is_err() && allowed(&start, true).is_ok(), "starting agents needs the second switch");
+        let shell = ClientMsg::NewSession { folder: 1, agent: loom_proto::Agent::Shell, title: None, prompt: None, chat: false, cols: 80, rows: 24 };
+        assert!(allowed(&shell, true).is_err(), "never a bare shell");
         for never in [
             ClientMsg::Open { program: Some("/bin/sh".into()), args: vec![], cwd: None, cols: 80, rows: 24 },
             ClientMsg::SetAgentPath { agent: loom_proto::Agent::Claude, path: Some("/tmp/x".into()) },
             ClientMsg::Resize { id: 1, cols: 10, rows: 10 },
             ClientMsg::RelayPair,
+            ClientMsg::AddFolder { path: "/".into() },
+            ClientMsg::DeleteSession { id: "s".into() },
             ClientMsg::RelayForget { key: "k".into() },
         ] {
             assert!(allowed(&never, true).is_err(), "{never:?}");

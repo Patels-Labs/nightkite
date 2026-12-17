@@ -1,4 +1,4 @@
-//! Relay's wire, shared by `loomd` and the test device (`tests/relay.rs` includes this file).
+//! Relay's wire, shared by `loomd` (the Mac) and the device (`link`).
 //!
 //! A device opens one QUIC stream and writes a mode byte: `P` to pair (Noise IKpsk1, the one-time secret from the
 //! pairing code as the PSK, checked on the device's first message, so a wrong code never gets an answer) or `C` to connect as a paired device (Noise IK). Then the two Noise handshake messages,

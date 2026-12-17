@@ -8,7 +8,6 @@ mod highlight;
 mod hooks;
 mod limits;
 mod relay;
-mod relay_wire;
 mod search;
 mod selftest;
 mod store;
@@ -323,6 +322,12 @@ async fn connection(stream: UnixStream, conn: u64, daemon: Shared) {
                     let answer = daemon.borrow().relay.answer;
                     if device && let Err(message) = relay::allowed(&msg, answer) {
                         let _ = out.send(reply(req, DaemonMsg::Error { message })).await;
+                        continue;
+                    }
+                    // Nor bring a shell back, for the same reason as starting one (`allowed`).
+                    let shell = matches!(&msg, ClientMsg::ResumeSession { id, .. } if daemon.borrow().store.session(id).is_some_and(|s| s.agent == Agent::Shell));
+                    if device && shell {
+                        let _ = out.send(reply(req, DaemonMsg::Error { message: "devices can start agents, not shells".into() })).await;
                         continue;
                     }
                     let answer = handle(msg, conn, &out, &daemon, &mut attached);
