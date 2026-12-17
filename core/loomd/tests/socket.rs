@@ -900,7 +900,7 @@ fn an_acp_agent_signs_in_chats_asks_and_resumes() {
     std::fs::write(&ok, "").unwrap();
     assert_eq!(c.request(6, ClientMsg::ChatSend { session: s.id.clone(), text: "try again".into() }), DaemonMsg::Done);
     c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Ask { .. })));
-    w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::NeedsYou && session.detail == "Wants to make test"));
+    w.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session } if session.state == SessionState::NeedsYou && session.detail == "Wants to run make test"));
     let request = items.values().find_map(|k| if let ChatKind::Ask { request, .. } = k { Some(request.clone()) } else { None }).unwrap();
     assert_eq!(c.request(7, ClientMsg::ChatAnswer { session: s.id.clone(), request, allow: true }), DaemonMsg::Done);
     c.chat_until(&s.id, &mut items, |i| i.values().any(|k| matches!(k, ChatKind::Meta { text } if text.starts_with("Worked for"))));

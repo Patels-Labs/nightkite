@@ -302,10 +302,18 @@ impl Chat {
             "WebFetch" => format!("Allow {name} to fetch this page?"),
             _ => call["title"].as_str().map(|t| format!("Allow {name}: {}?", cap(t, 200))).unwrap_or_else(|| format!("Allow {name} to go on?")),
         };
-        let key = format!("acp-{id}");
+        // Its id as given: a number, or (as Antigravity sends) a string.
+        let key = format!("acp-{}", id.as_str().map_or_else(|| id.to_string(), str::to_string));
         let item = self.push(ChatKind::Ask { request: key.clone(), tool: tool.clone(), title, arg: arg.clone(), allowed: None });
         self.asks.insert(key, (item, json!({ "id": id, "options": params["options"] })));
-        Some((SessionState::NeedsYou, format!("Wants to {}", if arg.is_empty() { tool.to_lowercase() } else { cap(&arg, 120) })))
+        let what = match (tool.as_str(), arg.is_empty()) {
+            (_, true) => format!("Wants to use {}", tool.to_lowercase()),
+            ("Bash", false) => format!("Wants to run {}", cap(&arg, 120)),
+            ("Edit", false) => format!("Wants to edit {}", cap(&arg, 120)),
+            ("Read", false) => format!("Wants to read {}", cap(&arg, 120)),
+            _ => format!("Wants to {}", cap(&arg, 120)),
+        };
+        Some((SessionState::NeedsYou, what))
     }
 
     fn acp_update(&mut self, u: &Value) {
@@ -399,6 +407,10 @@ impl Chat {
         if tool == "Bash" && note.is_empty() && let Some(t) = u["title"].as_str() {
             *note = cap(t, MAX_LINE);
         }
+        // A title that's only the command (as Antigravity gives) says nothing more than the command.
+        if note.trim() == arg.trim() {
+            note.clear();
+        }
         if let Some(content) = u["content"].as_array() {
             let mut text = String::new();
             for c in content {
@@ -470,4 +482,33 @@ fn tool_arg(u: &Value) -> String {
 
 fn message(e: &Value) -> String {
     cap(e["message"].as_str().unwrap_or("it gave no reason"), MAX_LINE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(s: &str) -> Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    /// Shapes as Antigravity 1.5.32 sent them in a real turn: string request ids, a command's title that's just the
+    /// command, a read with its location, output with its own headings.
+    #[test]
+    fn antigravity_s_shapes() {
+        let mut c = Chat { acp: Some(Acp::new("Antigravity", "agy acp", "/p", None)), ..Chat::default() };
+        c.acp_opening();
+        c.apply(&ev(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}"#));
+        assert!(c.outbox.drain(..).any(|l| l.contains("session/new")));
+        c.apply(&ev(r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}"#));
+        c.send("ls please");
+        c.apply(&ev(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"ls -la","kind":"execute","status":"pending","rawInput":{"CommandLine":"ls -la"}}}}"#));
+        let st = c.apply(&ev(r#"{"jsonrpc":"2.0","id":"1","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t1"},"options":[{"optionId":"a","name":"Allow","kind":"allow_once"}]}}"#));
+        assert_eq!(st, Some((SessionState::NeedsYou, "Wants to run ls -la".into())));
+        let reply = c.answer("acp-1", true).expect("its string id, as a key");
+        assert!(reply.contains(r#""id":"1""#), "its id goes back as it came: {reply}");
+        c.apply(&ev(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Command exited with code 0.\nCommand output:\ntotal 8\nnotes.txt"}}]}}}"#));
+        let tool = c.items.iter().find_map(|i| match &i.kind { ChatKind::Tool { tool, arg, note, result, .. } => Some((tool.clone(), arg.clone(), note.clone(), result.clone())), _ => None }).unwrap();
+        assert_eq!(tool, ("Bash".into(), "ls -la".into(), String::new(), Some("notes.txt".into())), "a title that's the command isn't repeated");
+    }
 }
