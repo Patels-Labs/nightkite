@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use loom_proto::{Agent, Folder, Limit, Session, SessionState};
+use loom_proto::{AcpAgent, Agent, Folder, Limit, Session, SessionState};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -26,6 +26,9 @@ struct Saved {
     limits: Vec<Limit>,
     #[serde(default)]
     limits_updated: u64,
+    /// ACP agents you added.
+    #[serde(default)]
+    acp_agents: Vec<AcpAgent>,
 }
 
 fn week() -> u32 {
@@ -34,7 +37,7 @@ fn week() -> u32 {
 
 impl Default for Saved {
     fn default() -> Saved {
-        Saved { folders: vec![], sessions: vec![], archive_after: week(), agent_paths: BTreeMap::new(), next_folder: 0, limits: vec![], limits_updated: 0 }
+        Saved { folders: vec![], sessions: vec![], archive_after: week(), agent_paths: BTreeMap::new(), next_folder: 0, limits: vec![], limits_updated: 0, acp_agents: vec![] }
     }
 }
 
@@ -50,6 +53,8 @@ pub struct Store {
     /// Claude's rate limits as last reported, and when.
     pub limits: Vec<Limit>,
     pub limits_updated: u64,
+    /// ACP agents you added.
+    pub acp_agents: Vec<AcpAgent>,
 }
 
 impl Store {
@@ -73,7 +78,7 @@ impl Store {
         };
         // A store from before `next_folder`: start past every id it has.
         let next_folder = saved.next_folder.max(saved.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1);
-        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect(), next_folder, limits: saved.limits, limits_updated: saved.limits_updated };
+        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect(), next_folder, limits: saved.limits, limits_updated: saved.limits_updated, acp_agents: saved.acp_agents };
         for s in &mut store.sessions {
             if s.terminal.is_some_and(|t| adopted.contains(&t)) {
                 continue;
@@ -88,7 +93,7 @@ impl Store {
 
     /// Writes atomically (temp file + rename), so a crash mid-write never loses the list.
     pub fn save(&self) {
-        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after, agent_paths: self.agent_paths.iter().map(|(a, p)| (serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), p.clone())).collect(), next_folder: self.next_folder, limits: self.limits.clone(), limits_updated: self.limits_updated };
+        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after, agent_paths: self.agent_paths.iter().map(|(a, p)| (serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), p.clone())).collect(), next_folder: self.next_folder, limits: self.limits.clone(), limits_updated: self.limits_updated, acp_agents: self.acp_agents.clone() };
         let tmp = self.path.with_extension("json.tmp");
         let ok = serde_json::to_vec_pretty(&saved).map_err(io::Error::other).and_then(|b| {
             let mut f = fs::File::create(&tmp)?;
@@ -166,17 +171,17 @@ impl Store {
         Ok(folder)
     }
 
-    pub fn new_session(&mut self, folder: u32, agent: Agent, title: Option<String>) -> Session {
-        let title = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
-            match agent {
-                Agent::Shell => "Shell",
-                Agent::Claude => "Claude Code",
-                Agent::Codex => "Codex",
-            }
-            .into()
+    /// A new session. `acp`: for an ACP agent, which one (id and name).
+    pub fn new_session(&mut self, folder: u32, agent: Agent, title: Option<String>, acp: Option<(String, String)>) -> Session {
+        let title = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| match (agent, &acp) {
+            (Agent::Shell, _) => "Shell".into(),
+            (Agent::Claude, _) => "Claude Code".into(),
+            (Agent::Codex, _) => "Codex".into(),
+            (Agent::Acp, Some((_, name))) => name.clone(),
+            (Agent::Acp, None) => "Agent".into(),
         });
         let now = now();
-        let s = Session { id: uuid(), folder, agent, title, state: SessionState::Starting, detail: String::new(), terminal: None, created: now, active: now, archived: false, chat: false };
+        let s = Session { id: uuid(), folder, agent, title, state: SessionState::Starting, detail: String::new(), terminal: None, created: now, active: now, archived: false, chat: false, acp: acp.map(|a| a.0), acp_session: None };
         self.sessions.push(s.clone());
         s
     }
@@ -245,7 +250,7 @@ mod tests {
         let mut s = Store::load(path.clone());
         let f = s.add_folder(dir.to_str().unwrap()).unwrap();
         assert_eq!(s.add_folder(dir.to_str().unwrap()).unwrap().id, f.id, "same path, same folder");
-        let id = s.new_session(f.id, Agent::Claude, None).id;
+        let id = s.new_session(f.id, Agent::Claude, None, None).id;
         s.update(&id, |x| { x.terminal = Some(3); x.state = SessionState::Working });
         let again = Store::load(path);
         assert_eq!(again.folders, vec![f]);

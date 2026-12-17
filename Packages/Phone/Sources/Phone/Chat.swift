@@ -131,6 +131,8 @@ public struct ChatView: View {
             }
         case let .meta(text):
             Text(text).font(P.foot).foregroundStyle(P.secondary)
+        case let .signIn(agent, _):
+            Text("\(agent) needs you to sign in on your Mac. Then send your message again.").font(P.foot).foregroundStyle(P.secondary)
         }
     }
 

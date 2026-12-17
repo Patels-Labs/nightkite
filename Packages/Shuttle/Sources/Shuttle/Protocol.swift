@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 15
+    public static let protocolVersion: UInt32 = 16
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -47,7 +47,37 @@ public enum Wire {
 
 // MARK: - Control messages (JSON, tagged by "type", camelCase like serde's output)
 
-public enum Agent: String, Codable, Sendable, CaseIterable { case shell, claude, codex }
+public enum Agent: String, Codable, Sendable, CaseIterable { case shell, claude, codex, acp }
+
+/// An ACP agent Loom can start (core/loom-proto `AcpAgent`): one it knows, or one you added.
+public struct AcpAgent: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public let id: String
+    public let name: String
+    /// The line that starts it in ACP mode.
+    public let command: String
+    /// You added it (and can remove it).
+    public let custom: Bool
+    /// Where its program is; nil when not found (or not looked for yet).
+    public let found: String?
+    /// How to install it, for one Loom knows.
+    public let install: String?
+
+    public init(id: String, name: String, command: String, custom: Bool = false, found: String? = nil, install: String? = nil) {
+        (self.id, self.name, self.command, self.custom, self.found, self.install) = (id, name, command, custom, found, install)
+    }
+
+    private enum K: String, CodingKey { case id, name, command, custom, found, install }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        command = try c.decode(String.self, forKey: .command)
+        custom = try c.decodeIfPresent(Bool.self, forKey: .custom) ?? false
+        found = try c.decodeIfPresent(String.self, forKey: .found)
+        install = try c.decodeIfPresent(String.self, forKey: .install)
+    }
+}
 
 public struct Folder: Codable, Sendable, Equatable, Identifiable {
     public let id: UInt32
@@ -102,8 +132,12 @@ public struct Session: Codable, Sendable, Equatable, Identifiable {
     public var archived: Bool
     /// Shown as chat rather than its terminal.
     public var chat: Bool
+    /// For an ACP agent: which (an `AcpAgent` id).
+    public var acp: String?
+    /// For an ACP agent: its own id for the conversation.
+    public var acpSession: String?
 
-    private enum K: String, CodingKey { case id, folder, agent, title, state, detail, terminal, created, active, archived, chat }
+    private enum K: String, CodingKey { case id, folder, agent, title, state, detail, terminal, created, active, archived, chat, acp, acpSession }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -118,6 +152,8 @@ public struct Session: Codable, Sendable, Equatable, Identifiable {
         active = try c.decode(UInt64.self, forKey: .active)
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
         chat = try c.decodeIfPresent(Bool.self, forKey: .chat) ?? false
+        acp = try c.decodeIfPresent(String.self, forKey: .acp)
+        acpSession = try c.decodeIfPresent(String.self, forKey: .acpSession)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -126,6 +162,7 @@ public struct Session: Codable, Sendable, Equatable, Identifiable {
         try c.encode(title, forKey: .title); try c.encode(state, forKey: .state); try c.encode(detail, forKey: .detail)
         try c.encodeIfPresent(terminal, forKey: .terminal); try c.encode(created, forKey: .created)
         try c.encode(active, forKey: .active); try c.encode(archived, forKey: .archived); try c.encode(chat, forKey: .chat)
+        try c.encodeIfPresent(acp, forKey: .acp); try c.encodeIfPresent(acpSession, forKey: .acpSession)
     }
 }
 
@@ -141,6 +178,8 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
         case tool(Tool)
         /// The agent's plan as it last wrote it; one per conversation.
         case plan([Todo])
+        /// It needs you to sign in: run `command` in a terminal, then send again.
+        case signIn(agent: String, command: String)
         /// It asks to use a tool; `allowed` once answered.
         case ask(request: String, tool: String, title: String, arg: String, allowed: Bool?)
         case meta(String)
@@ -186,7 +225,7 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
         self.kind = kind
     }
 
-    private enum K: String, CodingKey { case id, kind, text, tool, arg, result, failed, diff, added, removed, note, output, at, took, todos, request, title, allowed }
+    private enum K: String, CodingKey { case id, kind, text, tool, arg, result, failed, diff, added, removed, note, output, at, took, todos, request, title, allowed, agent, command }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -203,6 +242,8 @@ public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
                               note: try c.decodeIfPresent(String.self, forKey: .note) ?? "", output: try c.decodeIfPresent([String].self, forKey: .output) ?? [],
                               at: try c.decodeIfPresent(UInt64.self, forKey: .at) ?? 0, took: try c.decodeIfPresent(UInt32.self, forKey: .took) ?? 0))
         case "plan": kind = .plan(try c.decodeIfPresent([Todo].self, forKey: .todos) ?? [])
+        case "signIn":
+            kind = .signIn(agent: try c.decodeIfPresent(String.self, forKey: .agent) ?? "", command: try c.decodeIfPresent(String.self, forKey: .command) ?? "")
         case "ask":
             kind = .ask(request: try c.decode(String.self, forKey: .request), tool: try c.decode(String.self, forKey: .tool),
                         title: try c.decode(String.self, forKey: .title), arg: try c.decodeIfPresent(String.self, forKey: .arg) ?? "",
@@ -230,7 +271,14 @@ public enum ClientMsg: Sendable, Equatable {
     case subscribe
     case addFolder(path: String)
     case removeFolder(id: UInt32)
-    case newSession(folder: UInt32, agent: Agent, title: String? = nil, prompt: String? = nil, chat: Bool = false, cols: UInt16, rows: UInt16)
+    /// `acp`: for `.acp`, which agent (an `AcpAgent` id).
+    case newSession(folder: UInt32, agent: Agent, title: String? = nil, prompt: String? = nil, chat: Bool = false, acp: String? = nil, cols: UInt16, rows: UInt16)
+    /// Look for the ACP agents again. Replies, and sends to all, `agents`.
+    case findAgents
+    /// Add an ACP agent by name and the line that starts it in ACP mode. Replies `agents`.
+    case addAgent(name: String, command: String)
+    /// Remove an ACP agent you added. Replies `agents`.
+    case removeAgent(id: String)
     case resumeSession(id: String, cols: UInt16, rows: UInt16)
     case updateSession(id: String, title: String? = nil, archived: Bool? = nil)
     case endSession(id: String)
@@ -272,9 +320,12 @@ public enum ClientMsg: Sendable, Equatable {
         case let .moveFolder(id, path): ["type": "moveFolder", "id": id, "path": path]
         case let .addFolder(path): ["type": "addFolder", "path": path]
         case let .removeFolder(id): ["type": "removeFolder", "id": id]
-        case let .newSession(folder, agent, title, prompt, chat, cols, rows):
+        case let .newSession(folder, agent, title, prompt, chat, acp, cols, rows):
             ["type": "newSession", "folder": folder, "agent": agent.rawValue, "title": title as Any? ?? null, "prompt": prompt as Any? ?? null,
-             "chat": chat, "cols": cols, "rows": rows]
+             "chat": chat, "acp": acp as Any? ?? null, "cols": cols, "rows": rows]
+        case .findAgents: ["type": "findAgents"]
+        case let .addAgent(name, command): ["type": "addAgent", "name": name, "command": command]
+        case let .removeAgent(id): ["type": "removeAgent", "id": id]
         case let .resumeSession(id, cols, rows): ["type": "resumeSession", "id": id, "cols": cols, "rows": rows]
         case let .updateSession(id, title, archived):
             ["type": "updateSession", "id": id, "title": title as Any? ?? null, "archived": archived as Any? ?? null]
@@ -367,6 +418,8 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case peek(id: UInt32, lines: [String])
     case found(query: String, archived: Bool?, hits: [SearchHit])
     case prefs(archiveAfter: UInt32, agentPaths: [Agent: String])
+    /// The ACP agents Loom can start.
+    case agents([AcpAgent])
     /// Claude's rate limits as last reported; `updated` 0 with none: never yet.
     case limits([Limit], updated: UInt64)
     /// Relay's state. `port`: nil while devices can't connect.
@@ -380,7 +433,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case relayPairing(name: String, digits: String)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter, agentPaths, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, lines, query, hits, archived, archiveAfter, agentPaths, agents, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -409,6 +462,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
             let paths = try c.decodeIfPresent([String: String].self, forKey: .agentPaths) ?? [:]
             self = .prefs(archiveAfter: try c.decode(UInt32.self, forKey: .archiveAfter),
                           agentPaths: Dictionary(uniqueKeysWithValues: paths.compactMap { k, v in Agent(rawValue: k).map { ($0, v) } }))
+        case "agents": self = .agents(try c.decode([AcpAgent].self, forKey: .agents))
         case "found":
             self = .found(query: try c.decode(String.self, forKey: .query), archived: try c.decodeIfPresent(Bool.self, forKey: .archived),
                           hits: try c.decode([SearchHit].self, forKey: .hits))

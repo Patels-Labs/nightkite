@@ -214,6 +214,7 @@ extension Agent {
         case .shell: "Terminal"
         case .claude: "Claude Code"
         case .codex: "Codex"
+        case .acp: "Agent"
         }
     }
 
@@ -222,15 +223,24 @@ extension Agent {
         case .shell: "terminal"
         case .claude: "sparkle"
         case .codex: "chevron.left.forwardslash.chevron.right"
+        case .acp: "circle.hexagongrid"
         }
     }
 }
 
 extension Session {
     /// "Claude Code · Running tests" — the agent, then what it's doing.
-    var summary: String {
+    @MainActor var summary: String {
         let doing = detail.isEmpty ? state.label : detail
-        return "\(agent.name) · \(doing)"
+        return "\(agentName) · \(doing)"
+    }
+}
+
+extension Session {
+    /// As people call its agent: an ACP agent by its own name.
+    @MainActor var agentName: String {
+        guard agent == .acp else { return agent.name }
+        return Daemon.shared.agents.first { $0.id == acp }?.name ?? agent.name
     }
 }
 

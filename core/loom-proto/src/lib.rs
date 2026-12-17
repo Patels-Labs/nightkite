@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 15; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 16; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -114,6 +114,12 @@ pub enum ClientMsg {
 
     /// Run this agent from `path` instead of finding it on the PATH; None: the PATH again. Sends `Prefs` to all.
     SetAgentPath { agent: Agent, path: Option<String> },
+    /// Looks for the ACP agents again (one may have been installed). Replies, and sends to all, `Agents`.
+    FindAgents,
+    /// Adds an ACP agent by name and the command line that starts it in ACP mode. From the Mac only.
+    AddAgent { name: String, command: String },
+    /// Removes an ACP agent you added. From the Mac only.
+    RemoveAgent { id: String },
     /// The folder moved: open it at `path`, keeping its id and sessions. Sends `FolderChanged` to all.
     MoveFolder { id: u32, path: String },
     /// Archive sessions that aren't running after this many days without activity; 0: never. Sends `Prefs` to all.
@@ -134,9 +140,12 @@ pub enum ClientMsg {
         /// The first thing to tell the agent. Also names the session when there's no title.
         #[serde(default)]
         prompt: Option<String>,
-        /// Talk to it in chat rather than its terminal (Claude only, in a folder Claude already trusts).
+        /// Talk to it in chat rather than its terminal (Claude in a folder Claude already trusts; ACP agents always).
         #[serde(default)]
         chat: bool,
+        /// For `Agent::Acp`: which one (an `AcpAgent` id).
+        #[serde(default)]
+        acp: Option<String>,
         cols: u16,
         rows: u16,
     },
@@ -233,6 +242,8 @@ pub enum DaemonMsg {
         archived: Option<bool>,
         hits: Vec<SearchHit>,
     },
+    /// The ACP agents Loom can start, those it knows and those you added: sent on `Subscribe` and when it changes.
+    Agents { agents: Vec<AcpAgent> },
     /// The daemon's settings: sent on `Subscribe` (not necessarily after its `State`), and to every subscriber when
     /// one changes.
     Prefs {
@@ -350,6 +361,8 @@ pub enum ChatKind {
     },
     /// The agent's plan (its to-do list) as it last wrote it. One per conversation, updated in place.
     Plan { todos: Vec<Todo> },
+    /// The agent needs you to sign in before it can work: run `command` in a terminal, then send again.
+    SignIn { agent: String, command: String },
     /// The agent asks to use a tool. `allowed` once answered.
     Ask {
         request: String,
@@ -410,6 +423,26 @@ pub enum Agent {
     Shell,
     Claude,
     Codex,
+    /// An agent that speaks the Agent Client Protocol (Antigravity, Gemini CLI, …): which one is the session's `acp`.
+    Acp,
+}
+
+/// An ACP agent Loom can start: one it knows, or one you added. `command` is the line that starts it in ACP mode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpAgent {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    /// You added it (and can remove it).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub custom: bool,
+    /// Where its program is on the PATH, once looked for; None when it isn't there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<String>,
+    /// How to install it, for one Loom knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -457,6 +490,12 @@ pub struct Session {
     /// Shown as chat (its process speaks JSON) rather than a terminal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chat: bool,
+    /// For an ACP agent: which (an `AcpAgent` id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp: Option<String>,
+    /// For an ACP agent: its own id for the conversation, to load it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_session: Option<String>,
 }
 
 // ---- screens ------------------------------------------------------------------------------------
