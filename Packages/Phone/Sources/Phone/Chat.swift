@@ -481,7 +481,7 @@ private struct PhoneThinking: View {
         VStack(alignment: .leading, spacing: 4) {
             Button { withAnimation(P.smooth) { open.toggle() } } label: {
                 HStack(spacing: 4) {
-                    Text(took > 0 ? "Thought for \(Block.took(Double(took) / 1000))" : "Thought")
+                    Text(took >= 1000 ? "Thought for \(Block.took(Double(took) / 1000))" : took > 0 ? "Thought for a moment" : "Thought")
                     if !text.isEmpty { Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0)) }
                 }
                 .font(P.sub).foregroundStyle(P.secondary).frame(minHeight: P.target).contentShape(Rectangle())

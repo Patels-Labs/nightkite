@@ -154,117 +154,250 @@ struct PickList: View {
     }
 }
 
-/// Model and effort: a glass popover (it holds a segmented control). What's offered comes from the agent.
+/// A chip in the composer's bar that opens a popover (mode, model): body text, 13 pt glyphs, 28 pt tall, a 6% fill
+/// on hover and while its popover is open, 0.97 when pressed.
+struct ComposerChip<Label: View>: View {
+    let help: String
+    let open: Bool
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                label()
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .loomText(.body)
+            .padding(.horizontal, Space.s8)
+            .frame(height: Height.h28)
+            .background(Color.primary.opacity(open ? 0.08 : 0), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(ChipPress())
+        .animation(Motion.snap.animation, value: open)
+        .help(help)
+    }
+
+    private struct ChipPress: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.hoverFill(in: Capsule(), pressed: configuration.isPressed)
+        }
+    }
+}
+
+/// A choice in a popover's card: name and what it means, a check in ink on the chosen one. 42 pt, 12 pt sides,
+/// a 6% fill on hover inset in the card.
+struct ChoiceRow: View {
+    let symbol: String?
+    let title: String
+    let detail: String
+    let chosen: Bool
+    let pick: () -> Void
+
+    var body: some View {
+        Button(action: pick) {
+            HStack(spacing: 10) {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(chosen ? AnyShapeStyle(Ink.ink.color) : AnyShapeStyle(.secondary)).frame(width: 16)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).loomText(.body)
+                    if !detail.isEmpty { Text(detail).loomText(.footnote).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
+                }
+                .padding(.vertical, 6)
+                Spacer(minLength: Space.s8)
+                Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.ink.color).opacity(chosen ? 1 : 0)
+            }
+            .padding(.horizontal, Space.s8)
+            .frame(minHeight: 42)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RowPress())
+        .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private struct RowPress: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.hoverFill(radius: Radius.sm, pressed: configuration.isPressed)
+        }
+    }
+}
+
+/// A card of choices: `surface.card` (5%, radius 12), rows sharing it, 4 pt inside so their hover fills sit in it.
+struct ChoiceCard<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        VStack(spacing: 0) { content() }
+            .padding(Space.s4)
+            .cardSurface()
+    }
+}
+
+/// Effort as a track with the chosen level in an ink capsule that glides to it (`motion.glide`), like the tabs.
+struct EffortPicker: View {
+    let efforts: [ChatChoice]
+    let chosen: String
+    let pick: (String) -> Void
+    @Namespace private var ns
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(efforts) { e in
+                let on = e.id == chosen
+                Text(e.name)
+                    .font(.system(size: 12, weight: on ? .semibold : .regular))
+                    .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: Height.h24)
+                    .background { if on { Capsule().fill(Ink.ink.color).matchedGeometryEffect(id: "effort", in: ns) } }
+                    .contentShape(Capsule())
+                    .onTapGesture { withAnimation(Motion.glide.animation) { pick(e.id) } }
+                    .accessibilityElement()
+                    .accessibilityLabel(e.name)
+                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .padding(2)
+        .background(Color.primary.opacity(0.08), in: Capsule())
+        .animation(Motion.glide.animation, value: chosen)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Effort")
+    }
+}
+
+/// Model and effort, in the popover style the app already uses (Relay): 16 pt in, groups as cards, headlines
+/// above, a footnote under. What's offered comes from the agent.
 struct ModelPopover: View {
     let info: ChatInfo
     let fast: Bool
     let choose: (_ model: String?, _ effort: String?) -> Void
     let openTerminal: () -> Void
-    @State private var hover: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: Space.s12) {
             if !info.models.isEmpty {
-                Text("Model").loomText(.headline).frame(height: Height.h24).padding(.horizontal, Space.s12)
-                ForEach(info.models) { m in
-                    Button { choose(m.id, nil) } label: {
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(m.name)
-                                if !m.detail.isEmpty { Text(m.detail).loomText(.footnote).lineLimit(1) }
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "checkmark").font(.system(size: 13)).foregroundStyle(Ink.ink.color).opacity(m.id == info.model ? 1 : 0)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Model").loomText(.headline).padding(.horizontal, Space.s12)
+                    ChoiceCard {
+                        ForEach(info.models) { m in
+                            ChoiceRow(symbol: nil, title: m.name, detail: m.detail, chosen: m.id == info.model) { choose(m.id, nil) }
                         }
-                        .padding(.horizontal, Space.s12)
-                        .frame(minHeight: 42)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(HoverButtonStyle(radius: Radius.sm))
-                    .accessibilityAddTraits(m.id == info.model ? .isSelected : [])
                 }
             }
             if !info.efforts.isEmpty {
-                Text("Effort").loomText(.headline).frame(height: Height.h24).padding(.horizontal, Space.s12).padding(.top, Space.s8)
-                Picker("Effort", selection: Binding(get: { info.effort }, set: { choose(nil, $0) })) {
-                    ForEach(info.efforts) { Text($0.name).tag($0.id) }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Effort").loomText(.headline).padding(.horizontal, Space.s12)
+                    EffortPicker(efforts: info.efforts, chosen: info.effort) { choose(nil, $0) }
+                    Text("Higher effort thinks longer and uses more of your plan’s limits.")
+                        .loomText(.footnote).fixedSize(horizontal: false, vertical: true).padding(.horizontal, Space.s12)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(.horizontal, Space.s12)
-                .padding(.top, Space.s4)
-                Text("Higher effort thinks longer and uses more of your plan’s limits.").loomText(.footnote)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Space.s12).padding(.top, 6).padding(.bottom, Space.s4)
             }
             if fast {
-                HStack(spacing: 10) {
-                    Image(systemName: "bolt").font(.system(size: 13)).foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Fast mode")
-                        Text("Runs in Claude Code’s own terminal").loomText(.footnote)
+                ChoiceCard {
+                    HStack(spacing: 10) {
+                        Image(systemName: "bolt").font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 16)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Fast mode").loomText(.body)
+                            Text("In the terminal view").loomText(.footnote).lineLimit(1)
+                        }
+                        .layoutPriority(1)
+                        Spacer(minLength: Space.s8)
+                        Button("Open Terminal", action: openTerminal)
+                            .buttonStyle(QuietCapsuleButtonStyle.small)
+                            .fixedSize()
                     }
-                    Spacer(minLength: 0)
-                    Button(action: openTerminal) { Label("Open in Terminal", systemImage: "terminal").font(.system(size: 12)) }
-                        .buttonStyle(QuietCapsuleButtonStyle.small)
+                    .padding(.horizontal, Space.s8)
+                    .frame(minHeight: 42)
                 }
-                .padding(.horizontal, Space.s12)
-                .frame(minHeight: 42)
-                .padding(.top, Space.s4)
             }
         }
-        .padding(6)
+        .padding(Space.s16)
         .frame(width: 340)
     }
 }
 
-/// What's using the context window, from the agent itself; Compact Now when it takes /compact.
+/// The permission mode, the same way: a card of modes saying what each will and won't do, and the shortcut.
+struct ModePopover: View {
+    let modes: [ChatChoice]
+    let chosen: String
+    let pick: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Permission mode").loomText(.headline).padding(.horizontal, Space.s12)
+            ChoiceCard {
+                ForEach(modes) { m in
+                    ChoiceRow(symbol: ChatPane.modeSymbol(m.id), title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
+                }
+            }
+            HStack(spacing: Space.s4) {
+                Keycap("⇧").scaleEffect(0.85)
+                Keycap("⇥").scaleEffect(0.85)
+                Text("cycles modes from the reply box").loomText(.footnote)
+            }
+            .padding(.horizontal, Space.s8)
+            .padding(.top, 6)
+        }
+        .padding(Space.s16)
+        .frame(width: 360)
+    }
+}
+
+/// What's using the context window, from the agent itself, in the same popover style; Compact Now when it takes
+/// /compact.
 struct ContextPopover: View {
     let context: ChatContext
     let compact: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
+        VStack(alignment: .leading, spacing: Space.s12) {
+            HStack(alignment: .firstTextBaseline) {
                 Text("Context").loomText(.headline)
                 Spacer()
                 Text("\(Block.tokens(context.used)) of \(Block.tokens(context.max)) · \(Int((context.fraction * 100).rounded()))%")
-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                    .font(LoomFont.mono.font).foregroundStyle(.secondary)
             }
-            .frame(height: Height.h24)
             .padding(.horizontal, Space.s12)
-            GeometryReader { g in
-                HStack(spacing: 1) {
-                    ForEach(Array(bars.enumerated()), id: \.offset) { i, p in
-                        Rectangle().fill(Self.shade(i)).frame(width: max(2, g.size.width * Double(p.tokens) / Double(max(context.max, 1))))
+            ChoiceCard {
+                VStack(spacing: 0) {
+                    GeometryReader { g in
+                        HStack(spacing: 1) {
+                            ForEach(Array(bars.enumerated()), id: \.offset) { i, p in
+                                Rectangle().fill(Self.shade(i)).frame(width: max(2, g.size.width * Double(p.tokens) / Double(max(context.max, 1))))
+                            }
+                            Spacer(minLength: 0)
+                        }
                     }
-                    Spacer(minLength: 0)
+                    .frame(height: 6)
+                    .background(Color.primary.opacity(0.06))
+                    .clipShape(Capsule())
+                    .padding(.horizontal, Space.s8)
+                    .padding(.vertical, Space.s12)
+                    ForEach(Array(context.parts.prefix(6).enumerated()), id: \.offset) { i, p in
+                        HStack(spacing: Space.s8) {
+                            Circle().fill(Self.shade(i)).frame(width: 8, height: 8)
+                            Text(p.name).loomText(.body)
+                            Spacer()
+                            Text(Block.tokens(p.tokens)).font(LoomFont.mono.font).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, Space.s8)
+                        .frame(height: 28)
+                    }
                 }
             }
-            .frame(height: 8)
-            .background(Color.primary.opacity(0.05))
-            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+            HStack(alignment: .top, spacing: Space.s12) {
+                Text("The agent compacts on its own before the window fills.").loomText(.footnote).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if let compact { Button("Compact Now", action: compact).buttonStyle(QuietCapsuleButtonStyle.small).fixedSize() }
+            }
             .padding(.horizontal, Space.s12)
-            .padding(.vertical, Space.s8)
-            ForEach(Array(context.parts.prefix(6).enumerated()), id: \.offset) { i, p in
-                HStack(spacing: Space.s8) {
-                    Circle().fill(Self.shade(i)).frame(width: 8, height: 8)
-                    Text(p.name)
-                    Spacer()
-                    Text(Block.tokens(p.tokens)).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                }
-                .frame(height: Height.h24)
-                .padding(.horizontal, Space.s12)
-            }
-            Text("The agent compacts on its own before the window fills. Compact now to start the next task lighter.")
-                .loomText(.footnote).fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, Space.s12).padding(.top, Space.s8).padding(.bottom, 6)
-            if let compact {
-                HStack { Spacer(); Button("Compact Now", action: compact).buttonStyle(QuietCapsuleButtonStyle()) }.padding(.horizontal, 6).padding(.bottom, Space.s4)
-            }
         }
-        .padding(6)
-        .frame(width: 300)
+        .padding(Space.s16)
+        .frame(width: 320)
     }
 
     private var bars: [ChatContext.Part] { context.parts.isEmpty ? [.init(name: "Used", tokens: context.used)] : Array(context.parts.prefix(6)) }

@@ -34,6 +34,7 @@ struct ChatPane: View {
     /// A list closed with esc stays closed until the draft changes.
     @State private var dismissed: String?
     @State private var modelOpen = false
+    @State private var modeOpen = false
     @State private var contextOpen = false
     @State private var dropping = false
     @State private var pasteMonitor: Any?
@@ -145,6 +146,11 @@ struct ChatPane: View {
             return true
         }
         // Already loaded (back on its tab), nothing changes to place it: once the composer has its room, go to the end.
+        .task {
+            guard let p = Snapshot.popover else { return }
+            try? await Task.sleep(for: .seconds(2.5))
+            switch p { case "model": modelOpen = true; case "mode": modeOpen = true; default: contextOpen = true }
+        }
         .task(id: session.id) {
             drainQueue()  // queued while you were on another tab, and the agent has since finished
             try? await Task.sleep(for: .milliseconds(60))
@@ -268,7 +274,7 @@ struct ChatPane: View {
                             AttachmentChip(attachment: a, folder: folder?.path) { withAnimation(Motion.quick.animation) { attachments.removeAll { $0.id == a.id } } }
                         }
                     }
-                    .padding(.top, 6).padding(.bottom, 2).padding(.trailing, Space.s8)
+                    .padding(.top, 2).padding(.trailing, Space.s8)  // room for the image ×, which sits outside its corner
                 }
                 .animation(Motion.smooth.animation, value: attachments)
             }
@@ -295,20 +301,12 @@ struct ChatPane: View {
                 if let failure { Text(failure).font(LoomFont.footnote.font).foregroundStyle(.red).lineLimit(1) }
                 Spacer(minLength: 0)
                 if !info.models.isEmpty || !info.efforts.isEmpty {
-                    Button { modelOpen.toggle() } label: {
+                    ComposerChip(help: "Model and effort", open: modelOpen, action: { modelOpen.toggle() }) {
                         HStack(spacing: Space.s4) {
-                            Text(modelName)
-                            if let e = info.efforts.first(where: { $0.id == info.effort }) { Text(e.name).foregroundStyle(.secondary) }
-                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                            Text(modelName).contentTransition(.opacity)
+                            if let e = info.efforts.first(where: { $0.id == info.effort }) { Text(e.name).foregroundStyle(.secondary).contentTransition(.opacity) }
                         }
-                        .font(.system(size: 12))
-                        .padding(.horizontal, Space.s8)
-                        .frame(height: Height.h24)
-                        .contentShape(Capsule())
-                        .contentTransition(.opacity)
                     }
-                    .buttonStyle(HoverButtonStyle(radius: Radius.md))
-                    .help("Model and effort")
                     .popover(isPresented: $modelOpen, arrowEdge: .top) {
                         ModelPopover(info: info, fast: session.agent == .claude, choose: { m, e in
                             set(model: m, effort: e)
@@ -319,6 +317,7 @@ struct ChatPane: View {
                         })
                     }
                     .animation(Motion.glide.animation, value: modelName)
+                    .animation(Motion.glide.animation, value: info.effort)
                 }
                 if let context = info.context {
                     Button { contextOpen.toggle() } label: { ContextRing(fraction: context.fraction).frame(width: Height.h28, height: Height.h28).contentShape(Circle()) }
@@ -377,28 +376,20 @@ struct ChatPane: View {
     private var modelName: String { info.models.first { $0.id == info.model }?.name ?? (info.model.isEmpty ? "Default" : info.model) }
 
     private var modeMenu: some View {
-        let current = info.modes.first { $0.id == info.mode }
-        return Menu {
-            ForEach(info.modes) { m in
-                Button { set(mode: m.id) } label: {
-                    if m.id == info.mode { Label(m.name, systemImage: "checkmark") } else { Text(m.name) }
-                    if !m.detail.isEmpty { Text(m.detail) }
-                }
-            }
-            Divider()
-            Text("⇧⇥ cycles modes")
-        } label: {
-            HStack(spacing: Space.s4) {
-                Image(systemName: Self.modeSymbol(info.mode)).font(.system(size: 12)).foregroundStyle(.secondary)
-                Text(current?.name ?? "Mode").font(.system(size: 12)).contentTransition(.opacity)
+        ComposerChip(help: "Permission mode  ⇧⇥", open: modeOpen, action: { modeOpen.toggle() }) {
+            HStack(spacing: 6) {
+                Image(systemName: Self.modeSymbol(info.mode)).font(.system(size: 13)).foregroundStyle(.secondary).contentTransition(.symbolEffect(.replace))
+                Text(info.modes.first { $0.id == info.mode }?.name ?? "Mode").contentTransition(.opacity)
             }
         }
-        .menuStyle(.button)
-        .buttonStyle(HoverButtonStyle(radius: Radius.md))
-        .menuIndicator(.visible)
-        .fixedSize()
-        .help("Permission mode  ⇧⇥")
+        .popover(isPresented: $modeOpen, arrowEdge: .top) {
+            ModePopover(modes: info.modes, chosen: info.mode) { m in
+                set(mode: m)
+                Task { try? await Task.sleep(for: .milliseconds(180)); modeOpen = false }
+            }
+        }
         .animation(Motion.quick.animation, value: info.mode)
+        .accessibilityLabel("Permission mode, \(info.modes.first { $0.id == info.mode }?.name ?? "")")
     }
 
     static func modeSymbol(_ id: String) -> String {
