@@ -179,29 +179,109 @@ final class TerminalView: NSView {
     // MARK: Input
 
     override func keyDown(with event: NSEvent) {
-        guard let id, let bytes = Self.bytes(for: event) else { return super.keyDown(with: event) }
+        guard let id, let bytes = Self.bytes(for: event, modes: grid.modes) else { return super.keyDown(with: event) }
         Daemon.shared.input(bytes, to: id)
     }
 
     @objc func paste(_ sender: Any?) {
-        guard let id, let text = NSPasteboard.general.string(forType: .string) else { return }
-        Daemon.shared.input(Data(text.replacingOccurrences(of: "\n", with: "\r").utf8), to: id)
+        guard let id, let copied = NSPasteboard.general.string(forType: .string) else { return }
+        var text = copied.replacingOccurrences(of: "\n", with: "\r")
+        // A program that asked for bracketed paste (shells, editors) gets it marked, so it isn't run line by line.
+        // Escapes go first: pasted text holding the end marker could otherwise end the paste and run the rest.
+        if grid.modes.contains(.bracketedPaste) { text = "\u{1b}[200~" + text.replacingOccurrences(of: "\u{1b}", with: "") + "\u{1b}[201~" }
+        let bytes = Data(text.utf8)
+        Daemon.shared.input(bytes, to: id)
     }
 
-    /// What a key sends to the program. Cursor keys use normal mode (application mode needs DECCKM from the daemon).
-    static func bytes(for event: NSEvent) -> Data? {
+    // MARK: Scrolling
+
+    /// Lines of wheel travel not yet sent (trackpads move a fraction of a line at a time).
+    private var wheel: CGFloat = 0
+
+    /// In a shell, the wheel moves through the history. In a full-screen program (the alternate screen) there is no
+    /// history: it's reported as wheel events if the program wants the mouse, else sent as arrow keys, as
+    /// Terminal.app does, so `less` and `vim` scroll.
+    override func scrollWheel(with event: NSEvent) {
+        guard let id, let renderer else { return super.scrollWheel(with: event) }
+        let lineHeight = CGFloat(renderer.cellSize.y) / max(1, metal.contentsScale)
+        let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY / lineHeight : event.scrollingDeltaY
+        if delta * wheel < 0 { wheel = 0 }  // turned around: drop what was left over from the other way
+        wheel += delta
+        let lines = Int(wheel.rounded(.towardZero))
+        guard lines != 0 else { return }
+        wheel -= CGFloat(lines)
+        if let bytes = Self.wheel(lines, at: cell(at: convert(event.locationInWindow, from: nil)), modes: grid.modes) {
+            Daemon.shared.input(bytes, to: id)
+        } else {
+            // ponytail: the scroll position is the terminal's, shared by everyone watching it (a second window, a
+            // paired phone), as alacritty keeps one; a per-viewer offset if that ever bothers anyone.
+            Daemon.shared.scroll(id, lines: Int32(lines))
+        }
+    }
+
+    /// What the wheel sends to the program, or nil when it should scroll the history instead. A program that wants the
+    /// mouse gets wheel events (SGR or X10); a full-screen program that doesn't gets arrow keys.
+    static func wheel(_ lines: Int, at: (col: Int, row: Int), modes: Shuttle.Grid.Modes) -> Data? {
+        guard lines != 0 else { return nil }
+        if modes.contains(.mouse) {
+            let button = lines > 0 ? 64 : 65
+            let one = modes.contains(.sgrMouse)
+                ? Data("\u{1b}[<\(button);\(at.col + 1);\(at.row + 1)M".utf8)
+                : Data([0x1b, 0x5b, 0x4d, UInt8(32 + button), UInt8(min(255, 33 + at.col)), UInt8(min(255, 33 + at.row))])
+            return Array(repeating: one, count: abs(lines)).reduce(Data(), +)
+        }
+        guard modes.contains(.altScreen) else { return nil }
+        let key = modes.contains(.appCursor) ? (lines > 0 ? "\u{1b}OA" : "\u{1b}OB") : (lines > 0 ? "\u{1b}[A" : "\u{1b}[B")
+        return Data(String(repeating: key, count: abs(lines)).utf8)
+    }
+
+    /// The grid cell under a point in the view (clamped to the grid).
+    private func cell(at point: NSPoint) -> (col: Int, row: Int) {
+        guard let renderer else { return (0, 0) }
+        let scale = max(1, metal.contentsScale)
+        let x = (point.x - Self.padding) * scale / CGFloat(renderer.cellSize.x)
+        let y = (bounds.height - point.y - Self.padding) * scale / CGFloat(renderer.cellSize.y)
+        return (max(0, min(grid.cols - 1, Int(x))), max(0, min(grid.rows - 1, Int(y))))
+    }
+
+    /// What a key sends to the program, xterm's way: cursor keys in application mode when the program asked (DECCKM),
+    /// and Shift, Option and Control as a modifier parameter (`ESC [1;5C` is Control-Right).
+    static func bytes(for event: NSEvent, modes: Shuttle.Grid.Modes = []) -> Data? {
         if event.modifierFlags.contains(.command) { return nil }
         let esc = "\u{1b}"
+        let flags = event.modifierFlags
+        let mod = 1 + (flags.contains(.shift) ? 1 : 0) + (flags.contains(.option) ? 2 : 0) + (flags.contains(.control) ? 4 : 0)
+        /// A cursor-style key: `ESC [1;m X` with modifiers, `ESC O X` in application mode, else `ESC [ X`.
+        func cursor(_ x: String) -> String { mod > 1 ? esc + "[1;\(mod)" + x : esc + (modes.contains(.appCursor) ? "O" : "[") + x }
+        /// A tilde key: `ESC [ n ~`, or `ESC [ n ; m ~` with modifiers.
+        func tilde(_ n: Int) -> String { mod > 1 ? esc + "[\(n);\(mod)~" : esc + "[\(n)~" }
+        /// F1–F4: `ESC O P`…, or `ESC [1;m P`… with modifiers.
+        func ss3(_ x: String) -> String { mod > 1 ? esc + "[1;\(mod)" + x : esc + "O" + x }
+        // Option-Left/Right jump a word the way macOS terminals send it, which shells bind by default.
+        if mod == 3, event.specialKey == .leftArrow { return Data((esc + "b").utf8) }
+        if mod == 3, event.specialKey == .rightArrow { return Data((esc + "f").utf8) }
         let special: String? = switch event.specialKey {
-        case .upArrow: esc + "[A"
-        case .downArrow: esc + "[B"
-        case .rightArrow: esc + "[C"
-        case .leftArrow: esc + "[D"
-        case .home: esc + "[H"
-        case .end: esc + "[F"
-        case .pageUp: esc + "[5~"
-        case .pageDown: esc + "[6~"
-        case .deleteForward: esc + "[3~"
+        case .upArrow: cursor("A")
+        case .downArrow: cursor("B")
+        case .rightArrow: cursor("C")
+        case .leftArrow: cursor("D")
+        case .home: cursor("H")
+        case .end: cursor("F")
+        case .pageUp: tilde(5)
+        case .pageDown: tilde(6)
+        case .deleteForward: tilde(3)
+        case .f1: ss3("P")
+        case .f2: ss3("Q")
+        case .f3: ss3("R")
+        case .f4: ss3("S")
+        case .f5: tilde(15)
+        case .f6: tilde(17)
+        case .f7: tilde(18)
+        case .f8: tilde(19)
+        case .f9: tilde(20)
+        case .f10: tilde(21)
+        case .f11: tilde(23)
+        case .f12: tilde(24)
         case .backTab: esc + "[Z"
         case .carriageReturn, .enter, .newline: "\r"
         default: nil

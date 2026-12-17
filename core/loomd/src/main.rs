@@ -401,6 +401,10 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             send(daemon, id, Cmd::Resize(cols, rows));
             Ok(DaemonMsg::Done)
         }
+        ClientMsg::Scroll { id, lines } => {
+            send(daemon, id, Cmd::Scroll(lines));
+            Ok(DaemonMsg::Done)
+        }
         ClientMsg::Close { id } => {
             send(daemon, id, Cmd::Close);
             Ok(DaemonMsg::Done)

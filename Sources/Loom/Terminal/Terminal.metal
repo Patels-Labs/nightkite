@@ -53,12 +53,26 @@ vertex Fragment glyph(uint v [[vertex_id]], uint i [[instance_id]],
     return f;
 }
 
+// Underlines and strikeouts: a bar `size.y` px thick, `offset.y` px down the cell, `size.x` cells wide.
+vertex Fragment decoration(uint v [[vertex_id]], uint i [[instance_id]],
+                           constant Instance *cells [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+    Instance c = cells[i];
+    float2 corner = float2(v & 1, v >> 1);
+    float2 top = u.origin + float2(c.cell) * u.cellSize + float2(0, c.offset.y);
+    Fragment f;
+    f.position = clip(top + corner * float2(u.cellSize.x * c.size.x, c.size.y), u.viewport);
+    f.color = float4(c.fg) / 255;
+    f.uv = 0;
+    return f;
+}
+
 fragment float4 fill(Fragment f [[stage_in]]) {
     return f.color;
 }
 
-fragment float4 text(Fragment f [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
+fragment float4 text(Fragment f [[stage_in]], texture2d<float> atlas [[texture(0)]], texture2d<float> colors [[texture(1)]]) {
     constexpr sampler pixel(coord::normalized, filter::nearest);
+    if (f.color.a == 0) return colors.sample(pixel, f.uv);  // a colour glyph (emoji): its own colours, premultiplied
     float coverage = atlas.sample(pixel, f.uv).r;
     return float4(f.color.rgb, 1) * coverage;  // premultiplied
 }

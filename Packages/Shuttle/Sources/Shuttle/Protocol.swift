@@ -2,7 +2,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 18
+    public static let protocolVersion: UInt32 = 19
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -353,6 +353,8 @@ public enum ClientMsg: Sendable, Equatable {
     case attach(id: UInt32)
     case detach(id: UInt32)
     case resize(id: UInt32, cols: UInt16, rows: UInt16)
+    /// Moves the view through the terminal's history: `lines` up (positive) or down. Typing returns it to the bottom.
+    case scroll(id: UInt32, lines: Int32)
     case close(id: UInt32)
     case peek(id: UInt32)
     case search(query: String, archived: Bool? = nil)
@@ -406,6 +408,7 @@ public enum ClientMsg: Sendable, Equatable {
         case let .attach(id): ["type": "attach", "id": id]
         case let .detach(id): ["type": "detach", "id": id]
         case let .resize(id, cols, rows): ["type": "resize", "id": id, "cols": cols, "rows": rows]
+        case let .scroll(id, lines): ["type": "scroll", "id": id, "lines": lines]
         case let .close(id): ["type": "close", "id": id]
         case let .peek(id): ["type": "peek", "id": id]
         case let .search(query, archived): ["type": "search", "query": query, "archived": archived as Any? ?? null]
@@ -648,6 +651,26 @@ public struct Grid: Sendable {
     public private(set) var cells: [Cell] = []
     public private(set) var cursor: (col: Int, row: Int) = (0, 0)
     public private(set) var cursorVisible = true
+    /// The terminal's modes, for sending the right bytes (`Modes`).
+    public private(set) var modes: Modes = []
+
+    /// What the program running in the terminal has asked for (the daemon's `loom_proto::modes`).
+    public struct Modes: OptionSet, Sendable {
+        public let rawValue: UInt8
+        public init(rawValue: UInt8) { self.rawValue = rawValue }
+        /// Arrow keys send `ESC O A`, not `ESC [ A` (DECCKM).
+        public static let appCursor = Modes(rawValue: 1)
+        /// Paste is wrapped in `ESC [200~` … `ESC [201~`.
+        public static let bracketedPaste = Modes(rawValue: 2)
+        /// The program wants mouse events, so the wheel is reported to it.
+        public static let mouse = Modes(rawValue: 4)
+        /// …in SGR encoding (1006).
+        public static let sgrMouse = Modes(rawValue: 8)
+        /// A full-screen program on the alternate screen: no history to scroll.
+        public static let altScreen = Modes(rawValue: 16)
+        /// The view is scrolled back into the history.
+        public static let scrolled = Modes(rawValue: 32)
+    }
 
     public init() {}
 
@@ -671,6 +694,7 @@ public struct Grid: Sendable {
             }
             cursor = (min(u16(4), cols - 1), min(u16(6), rows - 1))
             cursorVisible = raw[8] & 1 != 0
+            modes = Modes(rawValue: raw[8] >> 2)
             for n in 0..<count {
                 let at = Wire.screenHeader + n * lineLen
                 let row = u16(at)
