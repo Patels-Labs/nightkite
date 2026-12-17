@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 18; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 19; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -99,6 +99,8 @@ pub enum ClientMsg {
     Attach { id: u32 },
     Detach { id: u32 },
     Resize { id: u32, cols: u16, rows: u16 },
+    /// Move the view through the terminal's history: `lines` up (positive) or down. Typing returns it to the bottom.
+    Scroll { id: u32, lines: i32 },
     /// End the terminal's process.
     Close { id: u32 },
     /// A glance at a terminal: replies `Done`, then sends `Peek` with its last lines as text.
@@ -666,7 +668,25 @@ pub struct Screen {
     pub cursor: (u16, u16),
     pub cursor_visible: bool,
     pub full: bool,
+    /// The terminal's modes a client needs to send the right bytes ([`modes`]).
+    pub modes: u8,
     pub lines: Vec<(u16, Vec<Cell>)>,
+}
+
+/// Bits of [`Screen::modes`], carried in the header's flags byte above cursor-visible and full (so 6 at most).
+pub mod modes {
+    /// DECCKM: arrow keys send `ESC O A`, not `ESC [ A`.
+    pub const APP_CURSOR: u8 = 1;
+    /// Paste is wrapped in `ESC [200~` … `ESC [201~`.
+    pub const BRACKETED_PASTE: u8 = 2;
+    /// The program wants mouse events (1000, 1002 or 1003), so the wheel is reported, not scrolled.
+    pub const MOUSE: u8 = 4;
+    /// …encoded as SGR (1006), not X10.
+    pub const SGR_MOUSE: u8 = 8;
+    /// The alternate screen (a full-screen program): no scrollback, so the wheel goes to the program.
+    pub const ALT_SCREEN: u8 = 16;
+    /// The view is scrolled back into the history ([`ClientMsg::Scroll`]).
+    pub const SCROLLED: u8 = 32;
 }
 
 pub const SCREEN_HEADER: usize = 12;
@@ -677,7 +697,7 @@ impl Screen {
         for v in [self.cols, self.rows, self.cursor.0, self.cursor.1] {
             out.extend_from_slice(&v.to_le_bytes());
         }
-        out.push(self.cursor_visible as u8 | (self.full as u8) << 1);
+        out.push(self.cursor_visible as u8 | (self.full as u8) << 1 | (self.modes & 0x3f) << 2);
         out.push(0);
         out.extend_from_slice(&(self.lines.len() as u16).to_le_bytes());
         for (index, cells) in &self.lines {
@@ -700,7 +720,7 @@ impl Screen {
             let cells = line[2..].as_chunks::<CELL_BYTES>().0.iter().map(|b| Cell::read(b)).collect();
             lines.push((u16::from_le_bytes([line[0], line[1]]), cells));
         }
-        Some(Screen { cols, rows, cursor: (u16_at(4)?, u16_at(6)?), cursor_visible: flags & 1 != 0, full: flags & 2 != 0, lines })
+        Some(Screen { cols, rows, cursor: (u16_at(4)?, u16_at(6)?), cursor_visible: flags & 1 != 0, full: flags & 2 != 0, modes: flags >> 2, lines })
     }
 }
 
@@ -733,7 +753,7 @@ mod tests {
     #[test]
     fn screen_round_trip() {
         let cell = Cell { ch: 'é' as u32, fg: [1, 2, 3], bg: [4, 0, 0], flags: flags::FG_RGB | flags::BG_INDEXED | flags::BOLD };
-        let s = Screen { cols: 2, rows: 3, cursor: (1, 2), cursor_visible: true, full: false, lines: vec![(2, vec![cell, Cell::default()])] };
+        let s = Screen { cols: 2, rows: 3, cursor: (1, 2), cursor_visible: true, full: false, modes: modes::APP_CURSOR | modes::SCROLLED, lines: vec![(2, vec![cell, Cell::default()])] };
         assert_eq!(Screen::decode(&s.encode()), Some(s));
     }
 

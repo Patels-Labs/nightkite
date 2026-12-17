@@ -258,6 +258,7 @@ final class Daemon {
 
     func input(_ bytes: Data, to id: UInt32) { conn?.input(bytes, to: id) }
     func resize(_ id: UInt32, cols: UInt16, rows: UInt16) { conn?.send(.resize(id: id, cols: cols, rows: rows)) }
+    func scroll(_ id: UInt32, lines: Int32) { conn?.send(.scroll(id: id, lines: lines)) }
 
     private func connection() async -> DaemonConnection? {
         if let conn { return conn }

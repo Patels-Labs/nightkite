@@ -32,6 +32,7 @@ final class Renderer {
     private let queue: MTLCommandQueue
     private let backgrounds: MTLRenderPipelineState
     private let glyphs: MTLRenderPipelineState
+    private let decorations: MTLRenderPipelineState
     private(set) var scale: CGFloat = 0
     private(set) var cellSize = SIMD2<Float>(1, 1)
     private var baseline: Float = 0
@@ -54,11 +55,12 @@ final class Renderer {
             c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
             return try? device.makeRenderPipelineState(descriptor: d)
         }
-        guard let bg = pipeline("background", "fill"), let fg = pipeline("glyph", "text") else { return nil }
+        guard let bg = pipeline("background", "fill"), let fg = pipeline("glyph", "text"), let deco = pipeline("decoration", "fill") else { return nil }
         self.device = device
         self.queue = queue
         backgrounds = bg
         glyphs = fg
+        decorations = deco
         palette = Palette(appearance)
         setScale(scale)
     }
@@ -110,8 +112,8 @@ final class Renderer {
         let bg = SIMD4<Double>(palette.background) / 255
         pass.colorAttachments[0].clearColor = MTLClearColor(red: bg.x, green: bg.y, blue: bg.z, alpha: 1)
         guard let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
-        var instances = instances(for: grid)
-        if atlas.full { atlas.reset(); instances = self.instances(for: grid) }
+        var (instances, lines) = instances(for: grid)
+        if atlas.full { atlas.reset(); (instances, lines) = self.instances(for: grid) }
         // ponytail: a fresh buffer per frame (~300 KB at 200×60); move to a ring of 3 if it shows in a profile.
         if !instances.isEmpty, let buffer = device.makeBuffer(bytes: instances, length: instances.count * MemoryLayout<Instance>.stride) {
             var u = Uniforms(viewport: SIMD2(Float(target.width), Float(target.height)),
@@ -123,14 +125,25 @@ final class Renderer {
             enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
             enc.setRenderPipelineState(glyphs)
             enc.setFragmentTexture(atlas.texture, index: 0)
+            enc.setFragmentTexture(atlas.hasColor ? atlas.colorTexture : atlas.blank, index: 1)
             enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
+            if !lines.isEmpty, let deco = device.makeBuffer(bytes: lines, length: lines.count * MemoryLayout<Instance>.stride) {
+                enc.setVertexBuffer(deco, offset: 0, index: 0)
+                enc.setRenderPipelineState(decorations)
+                enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: lines.count)
+            }
         }
         enc.endEncoding()
     }
 
-    private func instances(for grid: Grid) -> [Instance] {
+    /// Each cell's background and glyph, and the underlines and strikeouts drawn over them.
+    private func instances(for grid: Grid) -> ([Instance], [Instance]) {
         typealias F = Cell.Flag
         var out = [Instance]()
+        var lines = [Instance]()
+        let thick = UInt16(max(1, scale.rounded()))
+        let under = Int16(min(Float(Int16.max), baseline + Float(thick) * 1.5))   // just under the baseline
+        let strike = Int16(baseline - cellSize.y * 0.3)                          // through the middle of lowercase
         out.reserveCapacity(grid.cells.count)
         for row in 0..<grid.rows {
             for col in 0..<grid.cols {
@@ -142,25 +155,48 @@ final class Renderer {
                 if c.flags & F.hidden != 0 { fg = bg }
                 if grid.cursorVisible && grid.cursor == (col, row) { (fg, bg) = (palette.background, palette.cursor) }
                 var inst = Instance(cell: SIMD2(UInt16(col), UInt16(row)), fg: fg, bg: bg)
-                if c.ch > 32, c.flags & F.wideSpacer == 0 {
+                if c.ch > 32, c.flags & (F.wideSpacer | F.hidden) == 0 {
                     let style = (c.flags & F.bold != 0 ? 1 : 0) | (c.flags & F.italic != 0 ? 2 : 0)
                     let g = atlas.glyph(c.ch, style: style)
                     inst.atlas = g.atlas; inst.size = g.size; inst.offset = g.offset
+                    if g.color { inst.fg.w = 0 }  // the shader draws it from the colour atlas
                 }
                 out.append(inst)
+                if c.flags & (F.underline | F.strikeout) != 0, c.flags & F.wideSpacer == 0 {
+                    let wide: UInt16 = c.flags & F.wide != 0 ? 2 : 1
+                    var bar = Instance(cell: SIMD2(UInt16(col), UInt16(row)), fg: fg, bg: bg)
+                    bar.size = SIMD2(wide, thick)
+                    if c.flags & F.underline != 0 { bar.offset = SIMD2(0, under); lines.append(bar) }
+                    if c.flags & F.strikeout != 0 { bar.offset = SIMD2(0, strike); lines.append(bar) }
+                }
             }
         }
-        return out
+        return (out, lines)
     }
 }
 
-/// Glyph bitmaps rasterised once by CoreText into one R8 texture, packed in shelves.
+/// Glyph bitmaps rasterised once by CoreText, packed in shelves: coverage in an R8 texture, and colour glyphs (emoji)
+/// in a BGRA one at the same place.
 @MainActor
 final class GlyphAtlas {
     static let side = 2048
-    struct Glyph { var atlas: SIMD2<UInt16> = .zero, size: SIMD2<UInt16> = .zero, offset: SIMD2<Int16> = .zero }
+    struct Glyph { var atlas: SIMD2<UInt16> = .zero, size: SIMD2<UInt16> = .zero, offset: SIMD2<Int16> = .zero, color = false }
 
     let texture: MTLTexture
+    private let device: MTLDevice
+    /// Made on the first colour glyph (16 MB): most terminals never show one.
+    private(set) lazy var colorTexture: MTLTexture = {
+        let c = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Self.side, height: Self.side, mipmapped: false)
+        c.usage = .shaderRead
+        return device.makeTexture(descriptor: c)!
+    }()
+    /// Bound when nothing has needed the colour texture yet.
+    private(set) lazy var blank: MTLTexture = {
+        let c = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false)
+        c.usage = .shaderRead
+        return device.makeTexture(descriptor: c)!
+    }()
+    private(set) var hasColor = false
     /// Regular, bold, italic, bold italic: index = style bits.
     let fonts: [CTFont]
     let advance: CGFloat
@@ -177,6 +213,7 @@ final class GlyphAtlas {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: Self.side, height: Self.side, mipmapped: false)
         d.usage = .shaderRead
         texture = device.makeTexture(descriptor: d)!
+        self.device = device
         let regular = NSFont.monospacedSystemFont(ofSize: size, weight: .regular) as CTFont
         let bold = NSFont.monospacedSystemFont(ofSize: size, weight: .bold) as CTFont
         let italic = { (f: CTFont) in CTFontCreateCopyWithSymbolicTraits(f, size, nil, .traitItalic, .traitItalic) ?? f }
@@ -218,6 +255,23 @@ final class GlyphAtlas {
 
         if x + w > Self.side { x = 0; y += shelf; shelf = 0 }
         if y + h > Self.side { full = true; return Glyph() }  // the renderer resets between frames and redraws
+        let color = CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
+        if color {
+            hasColor = true
+            var rgba = [UInt8](repeating: 0, count: w * h * 4)
+            rgba.withUnsafeMutableBytes { buf in
+                // BGRA, premultiplied: what the colour texture holds and the shader returns as is.
+                let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+                var origin = CGPoint(x: -r.minX, y: -r.minY)
+                CTFontDrawGlyphs(font, glyphs, &origin, 1, ctx)
+                colorTexture.replace(region: MTLRegionMake2D(x, y, w, h), mipmapLevel: 0, withBytes: buf.baseAddress!, bytesPerRow: w * 4)
+            }
+            let g = Glyph(atlas: SIMD2(UInt16(x), UInt16(y)), size: SIMD2(UInt16(w), UInt16(h)), offset: SIMD2(Int16(r.minX), Int16(-r.maxY)), color: true)
+            x += w
+            shelf = max(shelf, h)
+            return g
+        }
         var pixels = [UInt8](repeating: 0, count: w * h)
         pixels.withUnsafeMutableBytes { buf in
             let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,

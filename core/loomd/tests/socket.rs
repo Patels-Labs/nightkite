@@ -61,6 +61,7 @@ struct Client {
     buf: Vec<u8>,
     /// What each terminal looks like, rebuilt from screen frames.
     grids: HashMap<u32, (u16, u16, Vec<String>)>,
+    modes: HashMap<u32, u8>,
     /// Control messages seen while waiting for a particular reply.
     events: Vec<DaemonMsg>,
     /// The daemon closed this connection.
@@ -113,7 +114,7 @@ impl Client {
     /// A client on any stream that speaks the frame protocol: the app's socket, or a device's link.
     fn over(s: UnixStream) -> Client {
         s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
-        let mut c = Client { s, buf: Vec::new(), grids: HashMap::new(), events: Vec::new(), eof: false };
+        let mut c = Client { s, buf: Vec::new(), grids: HashMap::new(), modes: HashMap::new(), events: Vec::new(), eof: false };
         c.send(&ClientMsg::Hello { version: PROTOCOL_VERSION });
         assert!(matches!(c.wait_msg(|m| matches!(m, DaemonMsg::Hello { .. })), DaemonMsg::Hello { version: PROTOCOL_VERSION, .. }));
         c
@@ -139,6 +140,7 @@ impl Client {
                 self.buf.drain(..used);
                 if frame.kind == KIND_SCREEN {
                     let screen = Screen::decode(&frame.payload).expect("valid screen");
+                    self.modes.insert(frame.channel, screen.modes);
                     let g = self.grids.entry(frame.channel).or_insert((0, 0, vec![]));
                     if (g.0, g.1) != (screen.cols, screen.rows) {
                         *g = (screen.cols, screen.rows, vec![String::new(); screen.rows as usize]);
@@ -230,6 +232,37 @@ fn peek_gives_the_screen_as_text() {
     let DaemonMsg::Peek { lines, .. } = c.wait_msg(|m| matches!(m, DaemonMsg::Peek { .. })) else { unreachable!() };
     assert!(lines.iter().any(|l| l == "peek-42"), "{lines:?}");
     assert!(lines.last().is_some_and(|l| !l.is_empty()));
+}
+
+#[test]
+fn the_view_scrolls_back_through_history_and_typing_returns_it() {
+    let d = Daemon::start();
+    let mut c = d.client();
+    let id = c.open_sh();
+    c.type_text(id, "i=1; while [ $i -le 60 ]; do printf 'row-%02d\\n' $i; i=$((i+1)); done\n");
+    c.wait_text(id, "row-60", 10);
+    assert!(!c.grids[&id].2.iter().any(|l| l.contains("row-10")), "row 10 has scrolled off a 24-row screen");
+    c.send(&ClientMsg::Scroll { id, lines: 40 });
+    c.wait_text(id, "row-10", 5);
+    assert_ne!(c.modes[&id] & loom_proto::modes::SCROLLED, 0, "the screen says it's scrolled back");
+    c.type_text(id, "printf 'back-%s\\n' home\n");
+    c.wait_text(id, "back-home", 5);
+    assert_eq!(c.modes[&id] & loom_proto::modes::SCROLLED, 0, "typing returned it to the bottom");
+}
+
+#[test]
+fn the_screen_carries_the_programs_modes() {
+    let d = Daemon::start();
+    let mut c = d.client();
+    let id = c.open_sh();
+    // Application cursor keys and bracketed paste, as vim and zsh turn them on.
+    c.type_text(id, "printf '\\033[?1h\\033[?2004h'; printf 'modes-%s\\n' on\n");
+    c.wait_text(id, "modes-on", 5);
+    let until = Instant::now() + Duration::from_secs(5);
+    while c.modes.get(&id).copied().unwrap_or(0) & loom_proto::modes::APP_CURSOR == 0 && c.next(until).is_some() {}
+    let m = c.modes[&id];
+    assert_ne!(m & loom_proto::modes::APP_CURSOR, 0, "DECCKM reaches the client");
+    assert_ne!(m & loom_proto::modes::BRACKETED_PASTE, 0, "bracketed paste reaches the client");
 }
 
 #[test]

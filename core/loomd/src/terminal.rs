@@ -8,7 +8,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener, OnResize, WindowSize};
-use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell as TermCell, Flags};
 use alacritty_terminal::term::test::TermSize;
@@ -26,6 +26,8 @@ pub type Out = mpsc::Sender<Vec<u8>>;
 pub enum Cmd {
     Input(Vec<u8>),
     Resize(u16, u16),
+    /// Move the view through the history (`ClientMsg::Scroll`).
+    Scroll(i32),
     Attach(u64, Out),
     Detach(u64),
     /// Send `Peek` to this connection.
@@ -199,7 +201,20 @@ impl Terminal {
                     if let Event::PtyWrite(text) = event { to_pty.extend_from_slice(text.as_bytes()); }
                 }
                 cmd = cmds.recv() => { match cmd {
-                    Some(Cmd::Input(bytes)) => to_pty.extend_from_slice(&bytes),
+                    Some(Cmd::Input(bytes)) => {
+                        // Typing returns a scrolled-back view to the bottom, as every terminal does.
+                        if self.term.grid().display_offset() != 0 {
+                            self.term.scroll_display(Scroll::Bottom);
+                            subs.iter_mut().for_each(|s| s.full = true);
+                            dirty = true;
+                        }
+                        to_pty.extend_from_slice(&bytes)
+                    }
+                    Some(Cmd::Scroll(lines)) => {
+                        self.term.scroll_display(Scroll::Delta(lines));
+                        subs.iter_mut().for_each(|s| s.full = true);
+                        dirty = true;
+                    }
                     Some(Cmd::Resize(cols, rows)) => {
                         let (cols, rows) = loom_proto::clamp_size(cols, rows);
                         self.term.resize(TermSize::new(cols as usize, rows as usize));
@@ -372,17 +387,29 @@ pub fn screen<T>(term: &Term<T>, full: bool, lines: &BTreeSet<u16>) -> Screen {
     let lines = wanted
         .into_iter()
         .map(|l| {
-            let row = &grid[Line(l as i32)];
+            // Row `l` of the view: scrolled back `display_offset` lines into the history.
+            let row = &grid[Line(l as i32 - grid.display_offset() as i32)];
             (l, (0..cols).map(|c| pack(&row[Column(c)])).collect())
         })
         .collect();
     let cursor = grid.cursor.point;
+    let back = grid.display_offset();
+    let mode = *term.mode();
+    let on = |m: TermMode, bit: u8| if mode.intersects(m) { bit } else { 0 };
+    let modes = on(TermMode::APP_CURSOR, loom_proto::modes::APP_CURSOR)
+        | on(TermMode::BRACKETED_PASTE, loom_proto::modes::BRACKETED_PASTE)
+        | on(TermMode::MOUSE_MODE, loom_proto::modes::MOUSE)
+        | on(TermMode::SGR_MOUSE, loom_proto::modes::SGR_MOUSE)
+        | on(TermMode::ALT_SCREEN, loom_proto::modes::ALT_SCREEN)
+        | if back > 0 { loom_proto::modes::SCROLLED } else { 0 };
     Screen {
         cols: cols as u16,
         rows: rows as u16,
         cursor: (cursor.column.0 as u16, cursor.line.0.max(0) as u16),
-        cursor_visible: term.mode().contains(TermMode::SHOW_CURSOR),
+        // Scrolled back, the cursor is below the view.
+        cursor_visible: back == 0 && mode.contains(TermMode::SHOW_CURSOR),
         full,
+        modes,
         lines,
     }
 }

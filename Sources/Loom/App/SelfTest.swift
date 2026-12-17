@@ -13,6 +13,9 @@ enum SelfTest {
             "icon": ["Loom", "LoomDev", "LoomPreview"].contains(info["CFBundleIconName"] as? String ?? ""),
             "helper": FileManager.default.isExecutableFile(atPath: Bundle.main.bundleURL.appending(path: "Contents/Helpers/loomd").path),
             "render": MainActor.assumeIsolated { renders() },
+            "underline": MainActor.assumeIsolated { underlines() },
+            "emoji": MainActor.assumeIsolated { emoji() },
+            "keys": MainActor.assumeIsolated { keys() },
             "importers": Importers.selfTest(),
             "openingSound": Bundle.main.url(forResource: "Opening", withExtension: "m4a") != nil,
             "keymap": Keymap.allCases.allSatisfy { k in Set(Keymap.Command.allCases.map { k.keys($0).caps }).count == Keymap.Command.allCases.count }
@@ -45,6 +48,64 @@ enum SelfTest {
         let jupyter = "{\n \"cells\": [\n  {\n   \"cell_type\": \"markdown\",\n   \"metadata\": {},\n   \"source\": [\n    \"# Export latency\\n\",\n    \"Median ms\"\n   ]\n  },\n  {\n   \"cell_type\": \"code\",\n   \"execution_count\": 1,\n   \"metadata\": {\n    \"B\": 0.1,\n    \"a\": 1.0,\n    \"b\": 1e-07,\n    \"tags\": [],\n    \"é\": \"café \\u0001\"\n   },\n   \"outputs\": [\n    {\n     \"name\": \"stdout\",\n     \"output_type\": \"stream\",\n     \"text\": [\n      \"100 412\\n\"\n     ]\n    }\n   ],\n   \"source\": [\n    \"import pandas as pd\\n\",\n    \"df = pd.read_csv(\\\"bench/exports.csv\\\")  # a/b : c\"\n   ]\n  }\n ],\n \"metadata\": {\n  \"kernelspec\": {\n   \"display_name\": \"Python 3\",\n   \"language\": \"python\",\n   \"name\": \"python3\"\n  }\n },\n \"nbformat\": 4,\n \"nbformat_minor\": 5\n}\n"
         guard let obj = try? JSONSerialization.jsonObject(with: Data(jupyter.utf8)) else { return false }
         return NotebookView.serialize(obj) == jupyter && NotebookView.lines("a\nb\n") == ["a\n", "b\n"] && NotebookView.lines("a\nb") == ["a\n", "b"]
+    }
+
+    /// Terminal keys as xterm sends them: normal and application cursor mode (DECCKM), modifiers, function keys.
+    @MainActor private static func keys() -> Bool {
+        func key(_ code: Int, _ keyCode: UInt16, _ flags: NSEvent.ModifierFlags = [], _ modes: Grid.Modes = []) -> String? {
+            let ch = String(Character(Unicode.Scalar(UInt32(code))!))
+            guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                                           characters: ch, charactersIgnoringModifiers: ch, isARepeat: false, keyCode: keyCode),
+                  let d = TerminalView.bytes(for: e, modes: modes) else { return nil }
+            return String(decoding: d, as: UTF8.self)
+        }
+        let up = NSUpArrowFunctionKey
+        return key(up, 126) == "\u{1b}[A"
+            && key(up, 126, [], .appCursor) == "\u{1b}OA"
+            && key(NSRightArrowFunctionKey, 124, .control) == "\u{1b}[1;5C"
+            && key(NSRightArrowFunctionKey, 124, .control, .appCursor) == "\u{1b}[1;5C"   // modifiers win over app mode
+            && key(NSF5FunctionKey, 96) == "\u{1b}[15~"
+            && key(NSF1FunctionKey, 122) == "\u{1b}OP"
+            && key(NSBackTabCharacter, 48, .shift) == "\u{1b}[Z"
+            && key(NSLeftArrowFunctionKey, 123, .option) == "\u{1b}b"
+            && key(NSF12FunctionKey, 111, .shift) == "\u{1b}[24;2~"
+            // The wheel: history in a shell, arrows in a full-screen program, wheel events to one that wants the mouse.
+            && TerminalView.wheel(3, at: (0, 0), modes: []) == nil
+            && TerminalView.wheel(2, at: (0, 0), modes: .altScreen) == Data("\u{1b}[A\u{1b}[A".utf8)
+            && TerminalView.wheel(-1, at: (0, 0), modes: [.altScreen, .appCursor]) == Data("\u{1b}OB".utf8)
+            && TerminalView.wheel(1, at: (4, 2), modes: [.mouse, .sgrMouse]) == Data("\u{1b}[<64;5;3M".utf8)
+            && TerminalView.wheel(-1, at: (4, 2), modes: .mouse) == Data([0x1b, 0x5b, 0x4d, 97, 37, 35])
+    }
+
+    /// An underlined red "W": the underline puts red below the baseline, where the glyph itself never reaches.
+    @MainActor private static func underlines() -> Bool {
+        guard let r = Renderer(scale: 2, appearance: NSAppearance(named: .darkAqua)!) else { return false }
+        // 1×1, cursor hidden: "W", fg indexed 1 (red), flags fgIndexed | underline.
+        var p = Data([1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0])
+        p += Data([0x57, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0x41, 0])
+        var grid = Grid()
+        guard grid.apply(p) else { return false }
+        let (w, h) = (Int(r.cellSize.x), Int(r.cellSize.y))
+        let px = r.snapshot(grid, width: w, height: h, padding: 0)
+        let red = r.palette.slots[1]
+        func at(_ x: Int, _ y: Int) -> SIMD4<UInt8> { let i = (y * w + x) * 4; return SIMD4(px[i + 2], px[i + 1], px[i], 255) }
+        return (h * 3 / 4..<h).contains { y in at(w / 2, y) == red }
+    }
+
+    /// "😀" in its own colours: a warm yellow pixel, which no foreground colour here would draw.
+    @MainActor private static func emoji() -> Bool {
+        guard let r = Renderer(scale: 2, appearance: NSAppearance(named: .darkAqua)!) else { return false }
+        // 2×1, cursor hidden: U+1F600, wide, then its spacer.
+        var p = Data([2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0])
+        p += Data([0x00, 0xF6, 0x01, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x08]) + Data([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x10])
+        var grid = Grid()
+        guard grid.apply(p) else { return false }
+        let (w, h) = (Int(r.cellSize.x) * 2, Int(r.cellSize.y))
+        let px = r.snapshot(grid, width: w, height: h, padding: 0)
+        return stride(from: 0, to: px.count, by: 4).contains { i in
+            let (b, g, red) = (Int(px[i]), Int(px[i + 1]), Int(px[i + 2]))
+            return red > 180 && g > 120 && b < 90
+        }
     }
 
     /// Draws "W" in red at (0,0) with the cursor at (1,0), offscreen, and checks the pixels.
