@@ -82,11 +82,7 @@ public struct ChatView: View {
         }
         .background(P.ground)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 8) {
-                if let plan = Block.plan(remote.chats[session.id] ?? [], working: session.state == .working) { PlanCard(todos: plan).transition(.move(edge: .bottom).combined(with: .opacity)) }
-                composer
-            }
-            .animation(P.smooth, value: Block.plan(remote.chats[session.id] ?? [], working: session.state == .working))
+            composer.animation(P.smooth, value: Block.plan(remote.chats[session.id] ?? [], working: session.state == .working))
         }
         // Already loaded, nothing changes to place it: once the composer has its room, go to the end.
         .task(id: session.id) {
@@ -110,9 +106,9 @@ public struct ChatView: View {
             // Press and hold: when you sent it, then Copy, Edit (back into the reply box) and Send Again.
             Text(text)
                 .font(P.body)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .background(P.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: P.radiusInner, style: .continuous))
                 .contextMenu {
                     if let when = Block.when(sent) { Text(when) }
                     Button("Copy", systemImage: "doc.on.doc") {
@@ -163,6 +159,10 @@ public struct ChatView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 4) {
+            // The plan at the top of the same glass (glass under 12 pt apart is one glass).
+            if let plan = Block.plan(remote.chats[session.id] ?? [], working: session.state == .working) {
+                PlanList(todos: plan).padding(.bottom, 4).transition(.opacity)
+            }
             TextField(session.state == .ended ? "Message \(remote.name(of: session)) to pick up where it left off" : "Reply to \(remote.name(of: session))", text: $draft, axis: .vertical)
                 .font(P.body)
                 .textFieldStyle(.plain)
@@ -259,7 +259,8 @@ private struct Steps: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(tools.enumerated()), id: \.offset) { i, t in row(t, shown: shown.contains(i)) { withAnimation(P.smooth) { if shown.remove(i) == nil { shown.insert(i) } } } }
                 }
-                .padding(.leading, 12)
+                .padding(.horizontal, 12)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: P.radiusInner, style: .continuous))
                 .transition(.opacity)
             } else if running, let current = tools.last, current.result == nil {
                 live(current).id(tools.count).transition(.opacity)
@@ -287,13 +288,13 @@ private struct Steps: View {
         let opens = t.tool == "Bash" && !t.arg.isEmpty
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Text(Block.toolName(t.tool)).font(P.foot.weight(.semibold)).frame(width: 52, alignment: .leading).lineLimit(1)
+                Text(Block.toolName(t.tool)).font(P.sub.weight(.semibold)).frame(width: 52, alignment: .leading).lineLimit(1)
                 Group {
-                    if t.tool == "Bash", !t.note.isEmpty { Text(t.note).font(P.foot) } else { Text(ChatView.inFolder(t.arg, folder)).font(P.monoSmall) }
+                    if t.tool == "Bash", !t.note.isEmpty { Text(t.note).font(P.sub) } else { Text(ChatView.inFolder(t.arg, folder)).font(P.mono) }
                 }
                 .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-                Text(t.result ?? "").font(P.monoSmall).foregroundStyle(t.failed ? P.removed : P.secondary).lineLimit(1)
+                Text(t.result ?? "").font(P.mono).foregroundStyle(t.failed ? P.removed : P.secondary).lineLimit(1)
                 if opens {
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(P.secondary).rotationEffect(.degrees(shown ? 90 : 0))
                 }
@@ -313,18 +314,16 @@ private struct Steps: View {
                 .font(P.monoSmall)
                 .lineLimit(1)
                 .textSelection(.enabled)
-                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(P.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.bottom, 8)
+                .padding(EdgeInsets(top: -4, leading: 60, bottom: 12, trailing: 0))
                 .transition(.opacity)
             }
         }
     }
 }
 
-/// The agent's plan, pinned above the composer while it has steps left.
-private struct PlanCard: View {
+/// The agent's plan, at the top of the composer's glass while it has steps left.
+private struct PlanList: View {
     let todos: [ChatItem.Todo]
 
     var body: some View {
@@ -348,11 +347,7 @@ private struct PlanCard: View {
                 .accessibilityValue(t.state == .completed ? "done" : t.state == .inProgress ? "in progress" : "to do")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .padding(.horizontal, 12)
     }
 }
 
@@ -406,6 +401,6 @@ private struct EditCard: View {
             }
         }
         .clipped()
-        .card(P.radiusTile)
+        .card(P.radiusInner)
     }
 }
