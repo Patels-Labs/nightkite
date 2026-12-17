@@ -216,5 +216,6 @@ private final class Mutex: @unchecked Sendable {
     let plan = { (s: ChatItem.Todo.State) in ChatItem(id: 9, kind: .plan([.init(text: "a", state: .completed), .init(text: "b", state: s)])) }
     #expect(Block.plan([plan(.inProgress)])?.count == 2)
     #expect(Block.plan([plan(.completed)]) == nil, "a finished plan isn't pinned")
+    #expect(Block.plan([plan(.completed)], working: true)?.count == 2, "until the turn that finished it ends")
     #expect(Block.from([plan(.inProgress)]).isEmpty, "and it isn't in the conversation")
 }

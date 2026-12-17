@@ -12,6 +12,9 @@ struct ChatPane: View {
 
     @State private var failure: String?
     @State private var openTools: Set<UInt32> = []
+    @State private var scroll = ScrollPosition()
+    /// Whether you're reading at the end, so growth should bring the end into view.
+    @State private var following = true
     @FocusState private var composing: Bool
 
     private var items: [ChatItem] { daemon.chats[session.id] ?? [] }
@@ -26,14 +29,18 @@ struct ChatPane: View {
         let blocks = Block.from(items)
         let firstAsk = blocks.first { if case .ask = $0.kind { true } else { false } }?.id
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Space.s16) {
+            VStack(alignment: .leading, spacing: Space.s16) {  // not lazy: its height animates, so growth eases in (chats keep at most 400 items)
                 // Only once it has loaded: an existing chat would flash this while its items arrive.
                 if blocks.isEmpty && daemon.chats[session.id] != nil {
                     Text("Claude is ready in \(folder?.name ?? "this folder"). What should it do?")
                         .loomText(.footnote)
                         .frame(maxWidth: .infinity)
                 }
-                ForEach(blocks) { block(for: $0, last: $0.id == blocks.last?.id, primaryAsk: $0.id == firstAsk) }
+                ForEach(blocks) {
+                    block(for: $0, last: $0.id == blocks.last?.id, primaryAsk: $0.id == firstAsk)
+                        // New things rise into place; the conversation above makes room smoothly rather than jumping.
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: Space.s8)), removal: .opacity))
+                }
             }
             .frame(maxWidth: 680)
             .padding(.horizontal, Space.s24)
@@ -42,21 +49,39 @@ struct ChatPane: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.never)
-        // Starts at the end, and stays there as the conversation grows, unless you've scrolled up to read.
-        .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        // Every change re-lays out under one spring, the scroll view's own placement included, so growth (a new
+        // step, a streamed line) eases in instead of jumping.
+        .animation(Motion.smooth.animation, value: items)
+        // Starts at the end, and glides to keep up as the conversation grows (a snap reads as a jump), unless
+        // you've scrolled up to read.
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .alignment)  // a short chat sits down by the composer
+        .scrollPosition($scroll)
+        .onScrollGeometryChange(for: Bool.self) { g in g.contentOffset.y >= Self.end(g) - 48 } action: { _, atEnd in
+            following = atEnd
+        }
+        // An offset, not the bottom edge: a position held to the edge snaps there on every change.
+        .onScrollGeometryChange(for: CGFloat.self, of: Self.end) { old, end in
+            guard following, end > old else { return }
+            withAnimation(Motion.smooth.animation) { scroll.scrollTo(y: end) }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: Space.s8) {
-                if let plan = Block.plan(items) { PlanCard(todos: plan).transition(.move(edge: .bottom).combined(with: .opacity)) }
+                if let plan = Block.plan(items, working: session.state == .working) { PlanCard(todos: plan).transition(.move(edge: .bottom).combined(with: .opacity)) }
                 composer
             }
-            .animation(Motion.smooth.animation, value: Block.plan(items))
+            .animation(Motion.smooth.animation, value: Block.plan(items, working: session.state == .working))
         }
         .onAppear {
             daemon.follow(session.id)
             composing = true
         }
         .onDisappear { daemon.unfollow(session.id) }
+    }
+
+    /// The offset that shows the end. (The container already leaves out the insets, the composer's among them.)
+    private static func end(_ g: ScrollGeometry) -> CGFloat {
+        max(-g.contentInsets.top, g.contentSize.height - g.containerSize.height - g.contentInsets.top)
     }
 
     // ponytail: every delta rebuilds the blocks and re-parses visible Markdown; cache per item if long chats lag.
@@ -77,6 +102,7 @@ struct ChatPane: View {
             Text(Self.markdown(text))
                 .loomText(.body)
                 .lineSpacing(4)
+                .contentTransition(.identity)  // streamed words appear as they come; only the room for them eases
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityLabel("Claude: \(text)")
@@ -176,7 +202,7 @@ private struct ToolsFold: View {
         VStack(alignment: .leading, spacing: Space.s4) {
             Button(action: toggle) {
                 HStack(spacing: Space.s4) {
-                    Text(title).lineLimit(1)
+                    Text(title).lineLimit(1).contentTransition(.opacity)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
                         .rotationEffect(.degrees(open ? 90 : 0))
@@ -200,6 +226,8 @@ private struct ToolsFold: View {
                 .transition(.opacity)
             } else if running, let current = tools.last, current.result == nil {
                 Live(tool: current)
+                    .id(tools.count)  // a new step cross-fades in over the last
+                    .transition(.opacity)
             }
         }
         .clipped()

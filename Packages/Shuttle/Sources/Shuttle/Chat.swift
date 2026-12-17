@@ -39,10 +39,11 @@ public struct Block: Identifiable, Equatable, Sendable {
         return out
     }
 
-    /// The plan to pin above the composer: the agent's latest, while it has steps left.
-    public static func plan(_ items: [ChatItem]) -> [ChatItem.Todo]? {
+    /// The plan to pin above the composer: the agent's latest, while it has steps left, or until the turn that
+    /// finished it ends (so it doesn't leave just as the last words come in).
+    public static func plan(_ items: [ChatItem], working: Bool = false) -> [ChatItem.Todo]? {
         for it in items.reversed() {
-            if case let .plan(todos) = it.kind { return todos.contains { $0.state != .completed } ? todos : nil }
+            if case let .plan(todos) = it.kind { return working || todos.contains { $0.state != .completed } ? todos : nil }
         }
         return nil
     }
