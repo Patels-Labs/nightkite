@@ -12,6 +12,10 @@ public struct ChatView: View {
     @State private var shut: Set<UInt32> = []
     @State private var scroll = ScrollPosition()
     @State private var following = true
+    @State private var scrolling = false
+    @State private var placed = false
+    /// When this turn started: when you sent, or when it was found working.
+    @State private var since: Date?
     @FocusState private var composing: Bool
 
     public init(remote: Remote, session: Session) {
@@ -36,11 +40,17 @@ public struct ChatView: View {
                     block(b, last: b.id == blocks.last?.id)
                         .transition(.opacity.combined(with: .offset(y: 8)))
                 }
-                if session.state == .working, !runningShown(blocks) {
+                // From the moment you send until it's done: it's thinking, and for how long.
+                if let since, !runningShown(blocks) {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small).frame(width: 20, height: 20)
-                        Text("\(session.agent.name) is working").font(P.sub).foregroundStyle(P.secondary)
+                        Text("Thinking")
+                        TimelineView(.periodic(from: .now, by: 1)) { ctx in Text(Block.took(ctx.date.timeIntervalSince(since))).monospacedDigit() }
                     }
+                    .font(P.sub)
+                    .foregroundStyle(P.secondary)
+                    .accessibilityElement(children: .combine)
+                    .transition(.opacity)
                 }
             }
             .padding(.horizontal, 16)
@@ -54,10 +64,21 @@ public struct ChatView: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .alignment)
         .scrollPosition($scroll)
-        .onScrollGeometryChange(for: Bool.self) { g in g.contentOffset.y >= Self.end(g) - 48 } action: { _, atEnd in following = atEnd }
+        // Only your own scrolling stops it following: layout settling (the composer, a chat loading) leaves it at the end.
+        .onScrollPhaseChange { _, phase, ctx in
+            if phase == .interacting || phase == .decelerating { scrolling = true }
+            if phase == .idle, scrolling {
+                scrolling = false
+                following = ctx.geometry.contentOffset.y >= Self.end(ctx.geometry) - 48
+            }
+        }
         .onScrollGeometryChange(for: CGFloat.self, of: Self.end) { old, end in
-            guard following, end > old else { return }
-            withAnimation(P.smooth) { scroll.scrollTo(y: end) }
+            guard following, end != old else { return }
+            if placed { withAnimation(P.smooth) { scroll.scrollTo(y: end) } } else { scroll.scrollTo(y: end) }
+            placed = !items.isEmpty
+        }
+        .onChange(of: session.state, initial: true) { _, now in
+            if now == .working || now == .starting { since = since ?? .now } else { since = nil }
         }
         .background(P.ground)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -164,9 +185,12 @@ public struct ChatView: View {
         guard !text.isEmpty, canSend else { return }
         draft = ""
         failure = nil
+        following = true
+        since = .now
         Task {
             if let m = await remote.send(text, to: session.id) {
                 failure = m
+                since = nil
                 draft = draft.isEmpty ? text : text + "\n" + draft  // give it back
             }
         }

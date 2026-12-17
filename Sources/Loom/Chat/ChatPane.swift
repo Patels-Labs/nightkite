@@ -15,6 +15,12 @@ struct ChatPane: View {
     @State private var scroll = ScrollPosition()
     /// Whether you're reading at the end, so growth should bring the end into view.
     @State private var following = true
+    /// You're scrolling (not the layout), so where it stops says whether to keep following.
+    @State private var scrolling = false
+    /// It has been placed at the end once: later moves glide, the first doesn't.
+    @State private var placed = false
+    /// When this turn started: when you sent, or when it was found working.
+    @State private var since: Date?
     @FocusState private var composing: Bool
 
     private var items: [ChatItem] { daemon.chats[session.id] ?? [] }
@@ -41,6 +47,11 @@ struct ChatPane: View {
                         // New things rise into place; the conversation above makes room smoothly rather than jumping.
                         .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: Space.s8)), removal: .opacity))
                 }
+                // From the moment you send until it's done: it's thinking, and for how long. (A running step says
+                // what it's doing itself.)
+                if let since, !Self.stepRunning(blocks) {
+                    Thinking(since: since).transition(.opacity)
+                }
             }
             .frame(maxWidth: 680)
             .padding(.horizontal, Space.s24)
@@ -57,13 +68,23 @@ struct ChatPane: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .alignment)  // a short chat sits down by the composer
         .scrollPosition($scroll)
-        .onScrollGeometryChange(for: Bool.self) { g in g.contentOffset.y >= Self.end(g) - 48 } action: { _, atEnd in
-            following = atEnd
+        // Only your own scrolling stops it following: layout settling (the composer taking its room, a chat
+        // loading) leaves it at the end.
+        .onScrollPhaseChange { _, phase, ctx in
+            if phase == .interacting || phase == .decelerating { scrolling = true }
+            if phase == .idle, scrolling {
+                scrolling = false
+                following = ctx.geometry.contentOffset.y >= Self.end(ctx.geometry) - 48
+            }
         }
         // An offset, not the bottom edge: a position held to the edge snaps there on every change.
         .onScrollGeometryChange(for: CGFloat.self, of: Self.end) { old, end in
-            guard following, end > old else { return }
-            withAnimation(Motion.smooth.animation) { scroll.scrollTo(y: end) }
+            guard following, end != old else { return }
+            if placed { withAnimation(Motion.smooth.animation) { scroll.scrollTo(y: end) } } else { scroll.scrollTo(y: end) }
+            placed = !items.isEmpty
+        }
+        .onChange(of: session.state, initial: true) { _, now in
+            if now == .working || now == .starting { since = since ?? .now } else { since = nil }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: Space.s8) {
@@ -77,6 +98,11 @@ struct ChatPane: View {
             composing = true
         }
         .onDisappear { daemon.unfollow(session.id) }
+    }
+
+    /// Whether the last thing is a step still running (it shows what it's doing itself).
+    static func stepRunning(_ blocks: [Block]) -> Bool {
+        if case let .tools(t)? = blocks.last?.kind { t.last?.result == nil } else { false }
     }
 
     /// The offset that shows the end. (The container already leaves out the insets, the composer's among them.)
@@ -165,9 +191,12 @@ struct ChatPane: View {
         guard !text.isEmpty, canSend else { return }
         draft = ""
         failure = nil
+        following = true  // you sent it: show it, and what comes back
+        since = .now
         Task {
             if case let .error(message) = await daemon.request(.chatSend(session: session.id, text: text)) {
                 failure = message
+                since = nil
                 draft = draft.isEmpty ? text : text + "\n" + draft  // give it back, ahead of anything typed since
             }
         }
@@ -313,6 +342,26 @@ private struct ToolsFold: View {
         }
 
         static func bad(_ line: String) -> Bool { line.contains("FAIL") || line.contains("error") || line.contains("panicked") }
+    }
+}
+
+/// Between your message and its first step or words, and between steps: it's thinking, and for how long.
+private struct Thinking: View {
+    let since: Date
+
+    var body: some View {
+        HStack(spacing: Space.s8) {
+            ProgressView().controlSize(.small).frame(width: 16, height: 16).accessibilityHidden(true)
+            Text("Thinking")
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                Text(Block.took(ctx.date.timeIntervalSince(since))).monospacedDigit()
+            }
+            .foregroundStyle(.secondary)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .frame(height: Height.h24)
+        .accessibilityElement(children: .combine)
     }
 }
 
