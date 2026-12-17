@@ -219,3 +219,13 @@ private final class Mutex: @unchecked Sendable {
     #expect(Block.plan([plan(.completed)], working: true)?.count == 2, "until the turn that finished it ends")
     #expect(Block.from([plan(.inProgress)]).isEmpty, "and it isn't in the conversation")
 }
+
+@Test func whenAMessageWasSentReadsAsPeopleSayIt() {
+    let now = Date(timeIntervalSince1970: 1_797_500_000)
+    let ago = { (s: Double) in UInt64((now.timeIntervalSince1970 - s) * 1000) }
+    #expect(Block.when(0, now: now) == nil, "not known")
+    #expect(Block.when(ago(20), now: now) == "Just now")
+    #expect(Block.when(ago(54 * 60), now: now) == "54 minutes ago")
+    #expect(Block.when(ago(60), now: now) == "1 minute ago")
+    #expect(Block.when(ago(26 * 3600), now: now)?.hasPrefix("Yesterday at") == true)
+}

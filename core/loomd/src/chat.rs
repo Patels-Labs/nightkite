@@ -57,7 +57,7 @@ pub struct Chat {
 impl Chat {
     fn push(&mut self, kind: ChatKind) -> u32 {
         self.next += 1;
-        self.items.push(ChatItem { id: self.next, kind });
+        self.items.push(ChatItem { id: self.next, sent: 0, kind });
         self.changed.insert(self.next);
         self.next
     }
@@ -70,9 +70,17 @@ impl Chat {
     }
 
     pub fn user(&mut self, text: &str) {
+        self.user_at(text, now_ms());
+    }
+
+    /// Your message, sent at `at` (Unix ms; 0 when not known).
+    fn user_at(&mut self, text: &str, at: u64) {
         self.streaming = None;
         self.stopping = false; // a stop that never landed (the turn had already ended) isn't this turn's
-        self.push(ChatKind::User { text: cap(text, MAX_TEXT) });
+        let id = self.push(ChatKind::User { text: cap(text, MAX_TEXT) });
+        if let Some(last) = self.items.last_mut().filter(|i| i.id == id) {
+            last.sent = at;
+        }
     }
 
     pub fn note(&mut self, text: String) {
@@ -514,7 +522,7 @@ impl Chat {
                         _ => vec![],
                     };
                     for t in typed.into_iter().filter(|t| !t.trim().is_empty() && !t.trim_start().starts_with('<')) {
-                        c.user(t);
+                        c.user_at(t, v["timestamp"].as_str().and_then(iso_ms).unwrap_or(0));
                     }
                     c.apply(&v);
                 }
@@ -620,6 +628,20 @@ mod tests {
                 ChatKind::Text { text: "Found.".into() },
             ]
         );
+    }
+
+    #[test]
+    fn your_messages_say_when_they_were_sent() {
+        let mut c = Chat::default();
+        c.user("now");
+        assert!(c.items[0].sent > 1_797_000_000_000, "live: the clock");
+        let path = std::env::temp_dir().join(format!("loom-sent-{}.jsonl", std::process::id()));
+        std::fs::write(&path, r#"{"type":"user","timestamp":"2026-12-17T08:00:00.000Z","message":{"content":"then"}}"#).unwrap();
+        let c = Chat::from_transcript(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(c.items[0].sent, 1_797_494_400_000, "read back: its line's time");
+        let wire = serde_json::to_value(&c.items[0]).unwrap();
+        assert_eq!(wire["sent"], 1_797_494_400_000u64, "beside its kind, not clashing with a tool's at");
     }
 
     #[test]

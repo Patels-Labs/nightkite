@@ -6,7 +6,9 @@ public struct Block: Identifiable, Equatable, Sendable {
     public let kind: Kind
 
     public enum Kind: Equatable, Sendable {
-        case user(String), text(String), meta(String)
+        /// Your message, and when you sent it (Unix ms; 0 when not known).
+        case user(String, sent: UInt64)
+        case text(String), meta(String)
         case tools([ChatItem.Tool])
         case edit(arg: String, diff: [String], added: UInt32, removed: UInt32, failed: Bool)
         case ask(request: String, tool: String, title: String, arg: String)
@@ -18,7 +20,7 @@ public struct Block: Identifiable, Equatable, Sendable {
         var out: [Block] = []
         for it in items {
             switch it.kind {
-            case let .user(t): out.append(Block(id: it.id, kind: .user(t)))
+            case let .user(t): out.append(Block(id: it.id, kind: .user(t, sent: it.sent)))
             case let .text(t): if !t.isEmpty { out.append(Block(id: it.id, kind: .text(t))) }
             case let .meta(t): if !t.isEmpty { out.append(Block(id: it.id, kind: .meta(t))) }
             case let .tool(t) where !t.diff.isEmpty:
@@ -95,6 +97,20 @@ public struct Block: Identifiable, Equatable, Sendable {
         let end = run.filter { $0.at > 0 }.map { Int64($0.at) + Int64($0.took) }.max() ?? 0
         let start = Int64(first.at)
         return end >= start ? took(Double(end - start) / 1000) : nil
+    }
+
+    /// When you sent a message, as people say it: "Just now", "54 minutes ago", "Yesterday at 16:20", "12 Dec at 9:05".
+    public static func when(_ sent: UInt64, now: Date = .now) -> String? {
+        guard sent > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(sent) / 1000)
+        let secs = now.timeIntervalSince(date)
+        if secs < 60 { return "Just now" }
+        if secs < 3600 { let m = Int(secs / 60); return m == 1 ? "1 minute ago" : "\(m) minutes ago" }
+        let cal = Calendar.current
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if cal.isDate(date, inSameDayAs: now) { let h = Int(secs / 3600); return h == 1 ? "1 hour ago" : "\(h) hours ago" }
+        if let y = cal.date(byAdding: .day, value: -1, to: now), cal.isDate(date, inSameDayAs: y) { return "Yesterday at \(time)" }
+        return "\(date.formatted(.dateTime.day().month(.abbreviated))) at \(time)"
     }
 
     /// Seconds as "8s" or "1m 12s".

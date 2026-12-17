@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 16; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 17; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -319,6 +319,10 @@ fn is_zero_u64(n: &u64) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct ChatItem {
     pub id: u32,
+    /// When it was sent, in Unix milliseconds: for your messages (0 when not known). Not `at`: a tool's `at` sits
+    /// beside it on the wire.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub sent: u64,
     #[serde(flatten)]
     pub kind: ChatKind,
 }

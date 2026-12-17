@@ -88,6 +88,13 @@ public struct ChatView: View {
             }
             .animation(P.smooth, value: Block.plan(remote.chats[session.id] ?? [], working: session.state == .working))
         }
+        // Already loaded, nothing changes to place it: once the composer has its room, go to the end.
+        .task(id: session.id) {
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !scrolling else { return }
+            following = true
+            scroll.scrollTo(edge: .bottom)
+        }
         .onAppear { remote.follow(session.id) }
         .onDisappear { remote.unfollow(session.id) }
     }
@@ -99,16 +106,28 @@ public struct ChatView: View {
 
     @ViewBuilder private func block(_ b: Block, last: Bool) -> some View {
         switch b.kind {
-        case let .user(text):
+        case let .user(text, sent):
+            // Press and hold: when you sent it, then Copy, Edit (back into the reply box) and Send Again.
             Text(text)
                 .font(P.body)
-                .textSelection(.enabled)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(P.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .contextMenu {
+                    if let when = Block.when(sent) { Text(when) }
+                    Button("Copy", systemImage: "doc.on.doc") {
+                        #if os(iOS)
+                        UIPasteboard.general.string = text
+                        #else
+                        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+                        #endif
+                    }
+                    Button("Edit", systemImage: "pencil") { draft = draft.isEmpty ? text : draft + "\n" + text; composing = true }
+                    Button("Send Again", systemImage: "arrow.clockwise") { send(again: text) }.disabled(!canSend)
+                }
                 .frame(maxWidth: 300, alignment: .trailing)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .accessibilityLabel("You: \(text)")
+                .accessibilityLabel("You\(Block.when(sent).map { ", \($0)" } ?? ""): \(text)")
         case let .text(text):
             Text(Self.markdown(text))
                 .font(P.body)
@@ -149,13 +168,13 @@ public struct ChatView: View {
                 .textFieldStyle(.plain)
                 .lineLimit(1...5)
                 .focused($composing)
-                .onSubmit(send)
+                .onSubmit { send() }
                 .padding(.trailing, 10)
             HStack(spacing: 8) {
                 if let failure { Text(failure).font(P.foot).foregroundStyle(P.removed).lineLimit(2) }
                 Spacer(minLength: 0)
                 if canSend {
-                    Button(action: send) {
+                    Button { send() } label: {
                         Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
                             .frame(width: P.target, height: P.target)
                             .background(P.ink, in: Circle())
@@ -182,10 +201,11 @@ public struct ChatView: View {
         .padding(.bottom, 8)
     }
 
-    private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Sends what's in the reply box, or `again` (a message sent before) without touching the box.
+    private func send(again: String? = nil) {
+        let text = (again ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, canSend else { return }
-        draft = ""
+        if again == nil { draft = "" }
         failure = nil
         following = true
         since = .now
@@ -193,7 +213,7 @@ public struct ChatView: View {
             if let m = await remote.send(text, to: session.id) {
                 failure = m
                 since = nil
-                draft = draft.isEmpty ? text : text + "\n" + draft  // give it back
+                if again == nil { draft = draft.isEmpty ? text : text + "\n" + draft }  // give it back
             }
         }
     }
