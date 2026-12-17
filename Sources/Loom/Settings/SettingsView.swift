@@ -319,6 +319,7 @@ private struct AddAgentSheet: View {
     @State private var name = ""
     @State private var command = ""
     @State private var failure: String?
+    @State private var adding = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s12) {
@@ -331,7 +332,7 @@ private struct AddAgentSheet: View {
                 Spacer()
                 Button("Cancel", action: done).buttonStyle(QuietCapsuleButtonStyle()).keyboardShortcut(.cancelAction)
                 Button("Add", action: add).buttonStyle(ProminentButtonStyle()).keyboardShortcut(.defaultAction)
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || command.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(adding || name.trimmingCharacters(in: .whitespaces).isEmpty || command.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .textFieldStyle(.roundedBorder)
@@ -341,7 +342,9 @@ private struct AddAgentSheet: View {
     }
 
     private func add() {
+        adding = true
         Task {
+            defer { adding = false }
             switch await Daemon.shared.request(.addAgent(name: name, command: command)) {
             case .agents: done()
             case let .error(message): failure = message

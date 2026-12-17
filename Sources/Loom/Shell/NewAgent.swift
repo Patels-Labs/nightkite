@@ -30,8 +30,15 @@ private struct NewAgentForm: View {
     @AppStorage("newAgent.pick") private var pick = "claude"
     @AppStorage("newAgent.chat") private var chat = true
 
+    /// The pick, or Claude Code while an ACP agent it names isn't there (removed, or not installed). The saved
+    /// pick is left alone: the agent list may simply not have arrived yet.
+    private var usable: String {
+        guard pick.hasPrefix("acp:") else { return pick }
+        return daemon.agents.first { "acp:\($0.id)" == pick }?.found != nil ? pick : "claude"
+    }
+
     private var agent: Agent {
-        switch pick {
+        switch usable {
         case "codex": .codex
         case "shell": .shell
         case _ where pick.hasPrefix("acp:"): .acp
@@ -39,7 +46,7 @@ private struct NewAgentForm: View {
         }
     }
 
-    private var acp: AcpAgent? { daemon.agents.first { "acp:\($0.id)" == pick } }
+    private var acp: AcpAgent? { daemon.agents.first { "acp:\($0.id)" == usable } }
     private var agentName: String { acp?.name ?? agent.name }
     @State private var prompt = ""
     @State private var folder: UInt32?
@@ -137,13 +144,11 @@ private struct NewAgentForm: View {
         .controlSize(.small)
         .fixedSize()
         .accessibilityLabel("Agent, \(agentName)")
-        // An agent that's gone (removed, or not installed any more) falls back to Claude Code.
-        .onAppear { if agent == .acp, acp?.found == nil { pick = "claude" } }
     }
 
     private func item(_ key: String, _ name: String, note: String, off: Bool = false) -> some View {
         Button { pick = key } label: {
-            if pick == key { Label("\(name) · \(note)", systemImage: "checkmark") } else { Text("\(name) · \(note)") }
+            if usable == key { Label("\(name) · \(note)", systemImage: "checkmark") } else { Text("\(name) · \(note)") }
         }
         .disabled(off)
     }

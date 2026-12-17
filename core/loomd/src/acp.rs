@@ -212,9 +212,12 @@ impl Chat {
                 a.queued.clear();
                 a.session = None;
                 self.streaming = None;
+                // Typed into a shell for you: each argument quoted, and none at all if one has a control character.
                 let command = match &a.login {
-                    Some(args) => [a.command.as_str()].into_iter().chain(args.iter().map(String::as_str)).collect::<Vec<_>>().join(" "),
-                    None => String::new(),
+                    Some(args) if !args.iter().any(|x| x.chars().any(char::is_control)) => {
+                        [a.command.clone()].into_iter().chain(args.iter().map(|x| shell_quote(x))).collect::<Vec<_>>().join(" ")
+                    }
+                    _ => String::new(),
                 };
                 self.push(ChatKind::SignIn { agent: name.clone(), command });
                 Some((SessionState::NeedsYou, format!("Sign in to {name}")))
@@ -480,6 +483,15 @@ fn tool_arg(u: &Value) -> String {
     cap(found.or_else(|| u["title"].as_str().map(str::to_string)).unwrap_or_default().lines().next().unwrap_or(""), MAX_LINE)
 }
 
+/// A word as the shell reads it back unchanged: bare when it's plain, else in single quotes.
+fn shell_quote(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c)) {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', r"'\''"))
+    }
+}
+
 fn message(e: &Value) -> String {
     cap(e["message"].as_str().unwrap_or("it gave no reason"), MAX_LINE)
 }
@@ -510,5 +522,12 @@ mod tests {
         c.apply(&ev(r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Command exited with code 0.\nCommand output:\ntotal 8\nnotes.txt"}}]}}}"#));
         let tool = c.items.iter().find_map(|i| match &i.kind { ChatKind::Tool { tool, arg, note, result, .. } => Some((tool.clone(), arg.clone(), note.clone(), result.clone())), _ => None }).unwrap();
         assert_eq!(tool, ("Bash".into(), "ls -la".into(), String::new(), Some("notes.txt".into())), "a title that's the command isn't repeated");
+    }
+
+    #[test]
+    fn a_sign_in_command_is_quoted_for_the_shell() {
+        assert_eq!(shell_quote("--login"), "--login");
+        assert_eq!(shell_quote("a b;rm -rf ~"), "'a b;rm -rf ~'");
+        assert_eq!(shell_quote("it's"), r"'it'\''s'");
     }
 }

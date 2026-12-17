@@ -64,8 +64,9 @@ struct Daemon {
     relay: relay::Relay,
     /// Where each ACP agent's program was found on the PATH (None: not there), once looked for.
     agents_found: HashMap<String, Option<String>>,
-    /// Looking for them now (one login shell at a time).
+    /// Looking for them now (one login shell at a time), and whether to look again after (the list changed).
     finding_agents: bool,
+    find_again: bool,
 }
 
 struct Proc {
@@ -89,6 +90,7 @@ impl Daemon {
         Daemon {
             agents_found: HashMap::new(),
             finding_agents: false,
+            find_again: false,
             watches: HashMap::new(),
             changed,
             socket: socket.to_path_buf(),
@@ -1316,21 +1318,26 @@ mod tests {
 /// Looks for the ACP agents' programs, then tells everyone what was found.
 fn find_agents(daemon: &Shared) {
     if std::mem::replace(&mut daemon.borrow_mut().finding_agents, true) {
+        daemon.borrow_mut().find_again = true;
         return;
     }
     let programs = agents::programs(&daemon.borrow().store.acp_agents);
     let d = daemon.clone();
     tokio::task::spawn_local(async move {
         let found = agents::locate(login_shell(), programs).await;
-        let agents = {
+        let (agents, again) = {
             let mut db = d.borrow_mut();
             db.finding_agents = false;
+            let again = std::mem::take(&mut db.find_again);
             // Looked, even where nothing was found: an empty map would look again on every Subscribe.
             db.agents_found.extend(found);
             db.agents_found.entry(String::new()).or_insert(None);
-            DaemonMsg::Agents { agents: agents::all(&db.store.acp_agents, &db.agents_found) }
+            (DaemonMsg::Agents { agents: agents::all(&db.store.acp_agents, &db.agents_found) }, again)
         };
         broadcast(&d, agents);
+        if again {
+            find_agents(&d);
+        }
     });
 }
 

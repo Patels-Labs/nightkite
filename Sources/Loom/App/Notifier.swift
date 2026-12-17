@@ -19,7 +19,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard s.state == .needsYou, old != .needsYou, !(NSApp.isActive && Workspace.shared.selected == s.id) else { return }
         let content = UNMutableNotificationContent()
         content.title = s.title
-        content.body = s.detail.isEmpty ? "\(s.agent.name) needs you" : s.detail
+        content.body = s.detail.isEmpty ? "\(s.agentName) needs you" : s.detail
         content.sound = .default
         content.userInfo = ["session": s.id]
         let center = UNUserNotificationCenter.current()
