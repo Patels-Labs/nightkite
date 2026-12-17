@@ -21,7 +21,10 @@ struct ChatPane: View {
     @State private var placed = false
     /// When this turn started: when you sent, or when it was found working.
     @State private var since: Date?
+    /// Sends so far: the send button glints on each.
+    @State private var sends = 0
     @FocusState private var composing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var items: [ChatItem] { daemon.chats[session.id] ?? [] }
     /// Who you're talking to: Claude, or an ACP agent by its name.
@@ -36,6 +39,7 @@ struct ChatPane: View {
     var body: some View {
         let blocks = Block.from(items)
         let firstAsk = blocks.first { if case .ask = $0.kind { true } else { false } }?.id
+        let lastYours = blocks.last { if case .user = $0.kind { true } else { false } }?.id
         ScrollView {
             VStack(alignment: .leading, spacing: Space.s16) {  // not lazy: its height animates, so growth eases in (chats keep at most 400 items)
                 // Only once it has loaded: an existing chat would flash this while its items arrive.
@@ -45,9 +49,9 @@ struct ChatPane: View {
                         .frame(maxWidth: .infinity)
                 }
                 ForEach(blocks) {
-                    block(for: $0, last: $0.id == blocks.last?.id, primaryAsk: $0.id == firstAsk)
+                    block(for: $0, last: $0.id == blocks.last?.id, primaryAsk: $0.id == firstAsk, yours: $0.id == lastYours)
                         // New things rise into place; the conversation above makes room smoothly rather than jumping.
-                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: Space.s8)), removal: .opacity))
+                        .transition(.asymmetric(insertion: reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Space.s8)), removal: .opacity))
                 }
                 // From the moment you send until it's done: it's thinking, and for how long. (A running step says
                 // what it's doing itself.)
@@ -97,11 +101,7 @@ struct ChatPane: View {
             if now == .working || now == .starting { since = since ?? .now } else { since = nil }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: Space.s8) {
-                if let plan = Block.plan(items, working: session.state == .working) { PlanCard(todos: plan).transition(.move(edge: .bottom).combined(with: .opacity)) }
-                composer
-            }
-            .animation(Motion.smooth.animation, value: Block.plan(items, working: session.state == .working))
+            composer.animation(Motion.smooth.animation, value: Block.plan(items, working: session.state == .working))
         }
         // Already loaded (back on its tab), nothing changes to place it: once the composer has its room, go to the end.
         .task(id: session.id) {
@@ -128,19 +128,17 @@ struct ChatPane: View {
     }
 
     // ponytail: every delta rebuilds the blocks and re-parses visible Markdown; cache per item if long chats lag.
-    @ViewBuilder private func block(for b: Block, last: Bool, primaryAsk: Bool) -> some View {
+    @ViewBuilder private func block(for b: Block, last: Bool, primaryAsk: Bool, yours: Bool) -> some View {
         switch b.kind {
         case let .user(text, sent):
-            YourMessage(text: text, sent: sent, canSend: canSend,
+            YourMessage(text: text, sent: sent, canSend: canSend, last: yours,
                         edit: { draft = draft.isEmpty ? text : draft + "\n" + text; composing = true },
                         again: { send(again: text) })
         case let .text(text):
-            Text(Self.markdown(text))
+            MarkdownView(text: text, breaks: true)  // agents break lines on purpose
                 .loomText(.body)
-                .lineSpacing(4)
                 .contentTransition(.identity)  // streamed words appear as they come; only the room for them eases
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(who): \(text)")
         case let .tools(tools):
             ToolsFold(tools: tools, folder: folder?.path, open: openTools.contains(b.id), running: last && session.state == .working) {
@@ -165,28 +163,34 @@ struct ChatPane: View {
     private var composer: some View {
         let text = Binding(get: { draft }, set: { draft = $0 })
         return VStack(alignment: .leading, spacing: Space.s8) {
+            if let plan = Block.plan(items, working: session.state == .working) {
+                PlanList(todos: plan).padding(.bottom, Space.s4).transition(.opacity)
+            }
             TextField(session.state == .ended ? "Message \(who) to pick up where it left off" : "Reply to \(who)", text: text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .focused($composing)
                 .onSubmit { send() }
             HStack(spacing: Space.s8) {
-                if let failure { Text(failure).loomText(.footnote).foregroundStyle(.red).lineLimit(1) }
+                if let failure { Text(failure).font(LoomFont.footnote.font).foregroundStyle(.red).lineLimit(1) }
                 Spacer(minLength: 0)
+                ZStack {  // one place for Send and Stop, so the glint outlives the swap to Stop
                 if !canSend {
                     Button { Task { await daemon.request(.chatInterrupt(session: session.id)) } } label: {
-                        Image(systemName: "stop.fill").font(.system(size: 10, weight: .bold))
+                        Image(systemName: "stop.fill").font(.system(size: 13))
                     }
                     .buttonStyle(SendButtonStyle())
                     .help(session.state == .needsYou ? "Stop instead of answering" : "Stop")
                     .accessibilityLabel("Stop")
                 } else {
-                    Button { send() } label: { Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)) }
+                    Button { send() } label: { Image(systemName: "arrow.up").font(.system(size: 13, weight: .medium)) }
                         .buttonStyle(SendButtonStyle())
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .help("Send ↩")
                         .accessibilityLabel("Send")
                 }
+                }
+                .glint(trigger: sends, in: Circle())  // it committed: the one light of §2
             }
             .frame(height: Height.h28)
         }
@@ -214,6 +218,7 @@ struct ChatPane: View {
         guard !text.isEmpty, canSend else { return }
         if again == nil { draft = "" }
         failure = nil
+        sends += 1
         following = true  // you sent it: show it, and what comes back
         since = .now
         Task {
@@ -255,9 +260,7 @@ private struct ToolsFold: View {
             Button(action: toggle) {
                 HStack(spacing: Space.s4) {
                     Text(title).lineLimit(1).contentTransition(.opacity)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Image(systemName: "chevron.right").font(.system(size: 13)).rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .foregroundStyle(.secondary)
                 .frame(height: Height.h24)
@@ -274,7 +277,8 @@ private struct ToolsFold: View {
                         }
                     }
                 }
-                .padding(.leading, Space.s12)
+                .padding(.horizontal, Space.s12)
+                .cardSurface()  // the steps share one card: no fill per row, no lines
                 .transition(.opacity)
             } else if running, let current = tools.last, current.result == nil {
                 Live(tool: current)
@@ -297,7 +301,6 @@ private struct ToolsFold: View {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
                         Text(Block.took(ctx.date.timeIntervalSince1970 - Double(tool.at) / 1000)).monospacedDigit()
                     }
-                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 }
             }
@@ -324,7 +327,7 @@ private struct ToolsFold: View {
         var body: some View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Space.s8) {
-                    Text(Block.toolName(tool.tool)).fontWeight(.semibold).frame(width: 44, alignment: .leading).lineLimit(1)
+                    Text(Block.toolName(tool.tool)).fontWeight(.semibold).frame(width: 52, alignment: .leading).lineLimit(1)
                     Group {
                         if tool.tool == "Bash", !tool.note.isEmpty { Text(tool.note) } else { Text(inFolder).font(.system(size: 12, design: .monospaced)) }
                     }
@@ -332,12 +335,11 @@ private struct ToolsFold: View {
                     Spacer(minLength: 0)
                     Text(tool.result ?? "").foregroundStyle(tool.failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).lineLimit(1)
                     if opens {
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(.secondary)
                             .rotationEffect(.degrees(shown ? 90 : 0))
                     }
                 }
-                .font(.system(size: 12))
-                .frame(height: Height.h24)
+                .frame(height: 34)  // a one-line row (§5)
                 .contentShape(Rectangle())
                 .onTapGesture { if opens { toggle() } }
                 .accessibilityElement(children: .combine)
@@ -354,11 +356,8 @@ private struct ToolsFold: View {
                     .lineSpacing(2)
                     .textSelection(.enabled)
                     .lineLimit(1)
-                    .padding(.horizontal, Space.s12)
-                    .padding(.vertical, Space.s8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Surface.tile, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-                    .padding(EdgeInsets(top: Space.s4, leading: 52, bottom: Space.s8, trailing: 0))
+                    .padding(EdgeInsets(top: -Space.s4, leading: 60, bottom: Space.s12, trailing: 0))
                     .transition(.opacity)
                 }
             }
@@ -381,21 +380,20 @@ private struct Thinking: View {
             }
             .foregroundStyle(.secondary)
         }
-        .font(.system(size: 12))
         .foregroundStyle(.secondary)
         .frame(height: Height.h24)
         .accessibilityElement(children: .combine)
     }
 }
 
-/// The agent's plan, pinned above the composer while it has steps left: done, the one it's on now, what's next.
-private struct PlanCard: View {
+/// The agent's plan, at the top of the composer's glass while it has steps left: done, the one it's on now, what's next.
+private struct PlanList: View {
     let todos: [ChatItem.Todo]
 
     var body: some View {
         let done = todos.count { $0.state == .completed }
         VStack(alignment: .leading, spacing: 0) {
-            Text("Plan · \(done) of \(todos.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+            Text("Plan · \(done) of \(todos.count)").loomText(.headline)
                 .frame(height: Height.h24)
             ForEach(Array(todos.enumerated()), id: \.offset) { _, t in
                 HStack(spacing: Space.s8) {
@@ -415,12 +413,7 @@ private struct PlanCard: View {
             }
         }
         .loomText(.body)
-        .padding(.horizontal, Space.s16)
-        .padding(.vertical, Space.s8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassSurface(radius: Radius.lgMax)
-        .frame(maxWidth: 680)
-        .padding(.horizontal, Space.s24)
     }
 }
 
@@ -478,6 +471,8 @@ private struct YourMessage: View {
     let text: String
     let sent: UInt64
     let canSend: Bool
+    /// Your latest message keeps its actions shown; the rest show them on hover.
+    let last: Bool
     let edit: () -> Void
     let again: () -> Void
     @State private var hovering = false
@@ -488,9 +483,9 @@ private struct YourMessage: View {
                 .loomText(.body)
                 .lineSpacing(4)
                 .textSelection(.enabled)
-                .padding(.horizontal, Space.s16)
+                .padding(.horizontal, Space.s12)
                 .padding(.vertical, Space.s8)
-                .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+                .cardSurface()
             HStack(spacing: 2) {
                 if let when = Block.when(sent) { Text(when).padding(.trailing, 6) }
                 action("doc.on.doc", "Copy") {
@@ -500,10 +495,10 @@ private struct YourMessage: View {
                 action("pencil", "Edit", edit)
                 action("arrow.clockwise", "Send Again", again).disabled(!canSend)
             }
-            .font(.system(size: 11))
+            .font(LoomFont.footnote.font)
             .foregroundStyle(.secondary)
             .frame(height: Height.h24)
-            .opacity(hovering ? 1 : 0)
+            .opacity(hovering || last ? 1 : 0)
             .animation(Motion.snap.animation, value: hovering)
         }
         .frame(maxWidth: 480, alignment: .trailing)
@@ -519,7 +514,7 @@ private struct YourMessage: View {
 
     private func action(_ symbol: String, _ label: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .medium)).frame(width: Height.h24, height: Height.h24)
+            Image(systemName: symbol).font(.system(size: 13)).frame(width: Height.h24, height: Height.h24)
         }
         .buttonStyle(HoverButtonStyle(radius: Radius.xs))
         .help(label == "Edit" ? "Edit: back into the reply box" : label)
@@ -549,7 +544,7 @@ private struct SignInCard: View {
             }
         }
         .loomText(.body)
-        .padding(EdgeInsets(top: Space.s12, leading: Space.s16, bottom: Space.s12, trailing: Space.s12))
+        .padding(Space.s12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .tileSurface()
         .accessibilityElement(children: .contain)
@@ -592,7 +587,7 @@ private struct AskCard: View {
             .disabled(answering)
         }
         .loomText(.body)
-        .padding(EdgeInsets(top: Space.s12, leading: Space.s16, bottom: Space.s12, trailing: Space.s12))
+        .padding(Space.s12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .tileSurface()
     }

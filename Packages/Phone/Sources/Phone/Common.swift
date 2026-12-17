@@ -69,9 +69,7 @@ struct AskCard: View {
                     .font(P.mono)
                     .lineLimit(6)
                     .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background(P.ground, in: RoundedRectangle(cornerRadius: P.radiusInner, style: .continuous))
+                    .frame(maxWidth: .infinity, alignment: .leading)  // no box in the card: one fill per level
             }
             HStack(spacing: 8) {
                 Button("Deny") { reply(false) }.buttonStyle(Capsule44())
@@ -81,7 +79,7 @@ struct AskCard: View {
             if let failure { Text(failure).font(P.foot).foregroundStyle(P.removed) }
         }
         .padding(16)
-        .card()
+        .card()  // the same group shape as its neighbours on Agents
         .accessibilityElement(children: .contain)
     }
 
