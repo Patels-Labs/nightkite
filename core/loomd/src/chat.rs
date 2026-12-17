@@ -450,7 +450,8 @@ impl Chat {
             m["displayName"].as_str().unwrap_or("").to_string(),
             m["supportedEffortLevels"].as_array().map(|e| e.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         )).collect();
-        let models: Vec<ChatChoice> = list.iter().filter(|m| m["value"] != "default").map(|m| ChatChoice {
+        // Older models ("overflow") stay out of the menu, as in Claude Code's own picker; still known by name above.
+        let models: Vec<ChatChoice> = list.iter().filter(|m| m["value"] != "default" && m["overflow"] != true).map(|m| ChatChoice {
             id: m["value"].as_str().unwrap_or("").into(),
             name: cap(m["displayName"].as_str().unwrap_or(""), 60),
             detail: cap(m["description"].as_str().unwrap_or(""), 120),
@@ -1066,8 +1067,8 @@ mod tests {
     fn claude_says_what_it_offers_thinks_out_loud_and_keeps_its_own_commands_quiet() {
         let ev = |s: &str| serde_json::from_str::<Value>(s).unwrap();
         let mut c = Chat::default();
-        c.apply(&ev(r#"{"type":"control_response","response":{"subtype":"success","request_id":"loom-init","response":{"current_permission_mode":"default","models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default"},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"Best for everyday","supportedEffortLevels":["low","xhigh","max"],"supportsAutoMode":true},{"value":"haiku","resolvedModel":"claude-haiku-5-5","displayName":"Haiku 5.5","supportedEffortLevels":["low"]}],"commands":[{"name":"compact","description":"Free up context. Then more. (user)","descriptionEnding":" (user)","argumentHint":"[instructions]"}]}}}"#));
-        assert_eq!(c.info.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["opus", "haiku"], "the default alias is left out");
+        c.apply(&ev(r#"{"type":"control_response","response":{"subtype":"success","request_id":"loom-init","response":{"current_permission_mode":"default","models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default"},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"Best for everyday","supportedEffortLevels":["low","xhigh","max"],"supportsAutoMode":true},{"value":"haiku","resolvedModel":"claude-haiku-5-5","displayName":"Haiku 5.5","supportedEffortLevels":["low"]},{"value":"claude-opus-4-8","resolvedModel":"claude-opus-4-8","displayName":"Opus 4.8","overflow":true}],"commands":[{"name":"compact","description":"Free up context. Then more. (user)","descriptionEnding":" (user)","argumentHint":"[instructions]"}]}}}"#));
+        assert_eq!(c.info.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["opus", "haiku"], "the default alias and older models are left out");
         assert_eq!(c.info.efforts.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Low", "Extra", "Max"]);
         assert_eq!(c.info.modes.len(), 4, "auto is offered when a model supports it");
         assert_eq!((c.info.mode.as_str(), c.info.commands[0].detail.as_str(), c.info.commands[0].hint.as_str()), ("default", "Free up context", "[instructions]"));
