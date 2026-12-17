@@ -10,6 +10,8 @@ public struct ChatView: View {
     @State private var failure: String?
     @State private var open: Set<UInt32> = []
     @State private var shut: Set<UInt32> = []
+    @State private var scroll = ScrollPosition()
+    @State private var following = true
     @FocusState private var composing: Bool
 
     public init(remote: Remote, session: Session) {
@@ -22,9 +24,10 @@ public struct ChatView: View {
     private var canSend: Bool { session.state == .idle || session.state == .ended }
 
     public var body: some View {
-        let blocks = Block.from(remote.chats[session.id] ?? [])
+        let items = remote.chats[session.id] ?? []
+        let blocks = Block.from(items)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {  // not lazy: its height animates, so growth eases in
                 if blocks.isEmpty && remote.chats[session.id] != nil {
                     Text("\(session.agent.name) is ready in \(folder?.name ?? "this folder"). What should it do?")
                         .font(P.foot).foregroundStyle(P.secondary).frame(maxWidth: .infinity)
@@ -42,22 +45,35 @@ public struct ChatView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
-            .animation(P.quick, value: blocks.map(\.id))
         }
         .scrollIndicators(.never)
         .scrollDismissesKeyboard(.interactively)
-        .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        // Every change re-lays out under one spring, the scroll view's own placement included, so growth eases in.
+        .animation(P.smooth, value: items)
+        // Starts at the end, and glides to keep up as it grows (a snap reads as a jump), unless you've scrolled up.
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .alignment)
+        .scrollPosition($scroll)
+        .onScrollGeometryChange(for: Bool.self) { g in g.contentOffset.y >= Self.end(g) - 48 } action: { _, atEnd in following = atEnd }
+        .onScrollGeometryChange(for: CGFloat.self, of: Self.end) { old, end in
+            guard following, end > old else { return }
+            withAnimation(P.smooth) { scroll.scrollTo(y: end) }
+        }
         .background(P.ground)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
-                if let plan = Block.plan(remote.chats[session.id] ?? []) { PlanCard(todos: plan).transition(.move(edge: .bottom).combined(with: .opacity)) }
+                if let plan = Block.plan(remote.chats[session.id] ?? [], working: session.state == .working) { PlanCard(todos: plan).transition(.move(edge: .bottom).combined(with: .opacity)) }
                 composer
             }
-            .animation(P.smooth, value: Block.plan(remote.chats[session.id] ?? []))
+            .animation(P.smooth, value: Block.plan(remote.chats[session.id] ?? [], working: session.state == .working))
         }
         .onAppear { remote.follow(session.id) }
         .onDisappear { remote.unfollow(session.id) }
+    }
+
+    /// The offset that shows the end. (The container already leaves out the insets, the composer's among them.)
+    private static func end(_ g: ScrollGeometry) -> CGFloat {
+        max(-g.contentInsets.top, g.contentSize.height - g.containerSize.height - g.contentInsets.top)
     }
 
     @ViewBuilder private func block(_ b: Block, last: Bool) -> some View {
@@ -76,6 +92,7 @@ public struct ChatView: View {
             Text(Self.markdown(text))
                 .font(P.body)
                 .lineSpacing(3)
+                .contentTransition(.identity)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case let .tools(tools):
@@ -181,7 +198,7 @@ private struct Steps: View {
         VStack(alignment: .leading, spacing: 4) {
             Button(action: toggle) {
                 HStack(spacing: 4) {
-                    Text(title).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(title).lineLimit(2).multilineTextAlignment(.leading).contentTransition(.opacity)
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .font(P.sub)
@@ -199,20 +216,25 @@ private struct Steps: View {
                 .padding(.leading, 12)
                 .transition(.opacity)
             } else if running, let current = tools.last, current.result == nil {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small).frame(width: 20, height: 20)
-                    Text(Block.doing(current)).font(P.sub).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    if current.at > 0 {
-                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                            Text(Block.took(ctx.date.timeIntervalSince1970 - Double(current.at) / 1000)).monospacedDigit()
-                        }
-                        .font(P.foot).foregroundStyle(P.secondary)
-                    }
-                }
-                .accessibilityElement(children: .combine)
+                live(current).id(tools.count).transition(.opacity)
             }
         }
+    }
+
+    /// The step running now: what it's doing, and for how long.
+    private func live(_ current: ChatItem.Tool) -> some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small).frame(width: 20, height: 20)
+            Text(Block.doing(current)).font(P.sub).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            if current.at > 0 {
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    Text(Block.took(ctx.date.timeIntervalSince1970 - Double(current.at) / 1000)).monospacedDigit()
+                }
+                .font(P.foot).foregroundStyle(P.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private func row(_ t: ChatItem.Tool, shown: Bool, toggle: @escaping () -> Void) -> some View {

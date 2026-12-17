@@ -1,7 +1,7 @@
 import AppKit
 import ScreenCaptureKit
 
-/// `Loom --snapshot out.png [--snapshot-after 3] [--snapshot-appearance light|dark]`: once the window has settled, writes it (glass, Metal and all)
+/// `Loom --snapshot out.png [--snapshot-after 3] [--snapshot-appearance light|dark] [--snapshot-frames N --snapshot-every ms]`: once the window has settled, writes it (glass, Metal and all)
 /// to a PNG and quits. Captures only this app's own windows, so it needs no Screen Recording permission.
 /// For checking the UI against the design from a script or a reviewer with no screen access.
 enum Snapshot {
@@ -28,9 +28,16 @@ enum Snapshot {
                 config.width = Int(sc.frame.width * window.backingScaleFactor)
                 config.height = Int(sc.frame.height * window.backingScaleFactor)
                 config.ignoreShadowsSingleWindow = true
-                let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: sc), configuration: config)
-                let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-                try png?.write(to: URL(fileURLWithPath: path))
+                let filter = SCContentFilter(desktopIndependentWindow: sc)
+                // `--snapshot-frames N [--snapshot-every ms]`: N frames, out-001.png…, for studying motion.
+                let frames = Int(argument("--snapshot-frames") ?? "") ?? 1
+                let every = Double(argument("--snapshot-every") ?? "") ?? 100
+                for i in 1...max(1, frames) {
+                    let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                    let out = frames > 1 ? (path as NSString).deletingPathExtension + String(format: "-%03d.png", i) : path
+                    try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+                    if i < frames { try await Task.sleep(for: .milliseconds(Int(every))) }
+                }
                 print("snapshot: \(path)")
                 exit(0)
             } catch {
