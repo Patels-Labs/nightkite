@@ -29,12 +29,10 @@ struct RelayPage: View {
     @ViewBuilder private func content(_ relay: Daemon.Relay?, _ connect: Bool) -> some View {
         SettingsGroup(title: "Access", foot: [problem, listening(relay)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")) {
             SettingsRow(label: "Allow devices to connect", detail: "See your agents, terminals and changes from your iPhone") {
-                Toggle("Allow devices to connect", isOn: Binding(get: { connect }, set: { send(.relaySet(connect: $0)) }))
-                .toggleStyle(.switch).labelsHidden()
+                LoomSwitch("Allow devices to connect", isOn: Binding(get: { connect }, set: { send(.relaySet(connect: $0)) }))
             }
             SettingsRow(label: "Let devices control agents", detail: "Chat, answer prompts, type into terminals and start agents") {
-                Toggle("Let devices control agents", isOn: Binding(get: { relay?.answer ?? false }, set: { send(.relaySet(answer: $0)) }))
-                    .toggleStyle(.switch).labelsHidden()
+                LoomSwitch("Let devices control agents", isOn: Binding(get: { relay?.answer ?? false }, set: { send(.relaySet(answer: $0)) }))
             }
             .disabled(!connect)
         }

@@ -40,6 +40,8 @@ struct ChatPane: View {
     @State private var contextOpen = false
     @State private var dropping = false
     @State private var pasteMonitor: Any?
+    /// The window this chat is in: its key monitors act only on its own keys.
+    @State private var host = HostWindow.Box()
     @FocusState private var composing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -83,10 +85,11 @@ struct ChatPane: View {
                     Thinking(since: since).transition(.opacity)
                 }
             }
-            .frame(maxWidth: 680)
-            .padding(.horizontal, Space.s24)
+            // 16 pt inside the composer's edges, so the words line up with what you type.
+            .frame(maxWidth: 680 - 2 * Space.s16)
+            .padding(.horizontal, Space.s24 + Space.s16)
             .padding(.top, 96)
-            .padding(.bottom, Space.s16)
+            .padding(.bottom, Space.s24 + Space.s8)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.never)
@@ -143,6 +146,7 @@ struct ChatPane: View {
             .animation(Motion.smooth.animation, value: Block.plan(items, working: session.state == .working))
         }
         .overlay(alignment: .bottom) { menu }
+        .background(HostWindow(box: host))
         .onDrop(of: [.fileURL, .image], isTargeted: $dropping) { providers in
             take(providers)
             return true
@@ -166,7 +170,7 @@ struct ChatPane: View {
             daemon.watch(session.folder)
             composing = true
             if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
-            pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in pasted(e) ? nil : e }
+            pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in pasted(e) || shiftTab(e) ? nil : e }
         }
         .onDisappear {
             daemon.unfollow(session.id)
@@ -288,7 +292,7 @@ struct ChatPane: View {
                 .onSubmit { submit() }
                 .onKeyPress(.upArrow) { move(-1) }
                 .onKeyPress(.downArrow) { move(1) }
-                .onKeyPress(keys: [.tab], phases: .down) { press in press.modifiers.contains(.shift) ? cycleMode() : complete() }
+                .onKeyPress(keys: [.tab], phases: .down) { press in press.modifiers.contains(.shift) ? .ignored : complete() }
                 .onKeyPress(.escape) { escape() }
                 .padding(.trailing, Space.s8)
             HStack(spacing: Space.s4) {
@@ -304,13 +308,15 @@ struct ChatPane: View {
                 if let failure { Text(failure).font(LoomFont.footnote.font).foregroundStyle(.red).lineLimit(1) }
                 Spacer(minLength: 0)
                 if !info.models.isEmpty || !info.efforts.isEmpty {
-                    ComposerChip(help: "Model and effort", accessibility: "Model, \(modelName)\(info.efforts.first { $0.id == info.effort }.map { ", effort \($0.name)" } ?? "")",
-                                 open: modelOpen, action: { closing?.cancel(); modelOpen.toggle() }) {
+                    MenuChip(help: "Model and effort", accessibility: "Model, \(modelName)\(info.efforts.first { $0.id == info.effort }.map { ", effort \($0.name)" } ?? "")",
+                             open: modelOpen, action: { closing?.cancel(); modelOpen.toggle() }) {
                         HStack(spacing: Space.s4) {
                             Text(modelName).contentTransition(.opacity)
                             if let e = info.efforts.first(where: { $0.id == info.effort }) { Text(e.name).foregroundStyle(.secondary).contentTransition(.opacity) }
                         }
                     }
+                    // Anchored at the chevron, which stays put: the chip grows leftwards as its words change.
+                    .overlay(alignment: .trailing) { Color.clear.frame(width: 22, height: Height.h28).allowsHitTesting(false)
                     .popover(isPresented: $modelOpen, arrowEdge: .top) {
                         ModelPopover(info: info, fast: session.agent == .claude, choose: { m, e in
                             set(model: m, effort: e)
@@ -319,7 +325,7 @@ struct ChatPane: View {
                             modelOpen = false
                             Task { if case let .error(m) = await daemon.request(.setView(session: session.id, chat: false)) { failure = m } }
                         })
-                    }
+                    } }
                     .animation(Motion.glide.animation, value: modelName)
                     .animation(Motion.glide.animation, value: info.effort)
                 }
@@ -380,19 +386,21 @@ struct ChatPane: View {
     private var modelName: String { info.models.first { $0.id == info.model }?.name ?? (info.model.isEmpty ? "Default" : info.model) }
 
     private var modeMenu: some View {
-        ComposerChip(help: "Permission mode  ⇧⇥", accessibility: "Permission mode, \(info.modes.first { $0.id == info.mode }?.name ?? "")",
-                     open: modeOpen, action: { closing?.cancel(); modeOpen.toggle() }) {
+        MenuChip(help: "Permission mode  ⇧⇥", accessibility: "Permission mode, \(info.modes.first { $0.id == info.mode }?.name ?? "")",
+                 open: modeOpen, action: { closing?.cancel(); modeOpen.toggle() }) {
             HStack(spacing: 6) {
                 Image(systemName: Self.modeSymbol(info.mode)).font(.system(size: 13)).foregroundStyle(.secondary).contentTransition(.symbolEffect(.replace))
                 Text(info.modes.first { $0.id == info.mode }?.name ?? "Mode").contentTransition(.opacity)
             }
         }
+        // Anchored at its glyph, which stays put: the chip grows rightwards as its words change.
+        .overlay(alignment: .leading) { Color.clear.frame(width: 30, height: Height.h28).allowsHitTesting(false)
         .popover(isPresented: $modeOpen, arrowEdge: .top) {
             ModePopover(modes: info.modes, chosen: info.mode) { m in
                 set(mode: m)
                 closeSoon { modeOpen = false }
             }
-        }
+        } }
         .animation(Motion.quick.animation, value: info.mode)
     }
 
@@ -606,9 +614,16 @@ struct ChatPane: View {
         }
     }
 
+    /// ⇧⇥ while typing: the next permission mode. (The window takes Shift-Tab for focus before the field sees it.)
+    private func shiftTab(_ e: NSEvent) -> Bool {
+        guard composing, let w = e.window, w === host.window, w.isKeyWindow, e.keyCode == 48,
+              e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .shift, !info.modes.isEmpty else { return false }
+        return cycleMode() == .handled
+    }
+
     /// ⌘V with an image (and no text) on the clipboard, while typing: it attaches.
     private func pasted(_ e: NSEvent) -> Bool {
-        guard composing, e.window?.isKeyWindow == true, e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, e.charactersIgnoringModifiers == "v" else { return false }
+        guard composing, let w = e.window, w === host.window, w.isKeyWindow, e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, e.charactersIgnoringModifiers == "v" else { return false }
         let pb = NSPasteboard.general
         guard pb.string(forType: .string) == nil else { return false }
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
@@ -1040,5 +1055,20 @@ enum Diff {
             let c = a.bestMatch(from: [.darkAqua, .vibrantDark]) != nil ? dark : light
             return NSColor(srgbRed: CGFloat(c.0) / 255, green: CGFloat(c.1) / 255, blue: CGFloat(c.2) / 255, alpha: c.3)
         })
+    }
+}
+
+/// Finds the window a view is in (kept in a box, so reading it doesn't redraw anything).
+struct HostWindow: NSViewRepresentable {
+    final class Box { weak var window: NSWindow? }
+    let box: Box
+    func makeNSView(context: Context) -> NSView { Probe(box: box) }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Probe: NSView {
+        let box: Box
+        init(box: Box) { self.box = box; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { fatalError() }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); box.window = window }
     }
 }

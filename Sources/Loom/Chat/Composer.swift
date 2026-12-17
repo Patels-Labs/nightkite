@@ -154,127 +154,6 @@ struct PickList: View {
     }
 }
 
-/// A chip in the composer's bar that opens a popover (mode, model): body text, 13 pt glyphs, 28 pt tall, a 6% fill
-/// on hover and while its popover is open, 0.97 when pressed.
-struct ComposerChip<Label: View>: View {
-    let help: String
-    /// What it is and what's chosen, for VoiceOver ("Model, Opus 5.5").
-    var accessibility = ""
-    let open: Bool
-    let action: () -> Void
-    @ViewBuilder let label: () -> Label
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                label()
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(open ? 180 : 0))
-                    .accessibilityHidden(true)
-            }
-            .loomText(.body)
-            .padding(.horizontal, Space.s8)
-            .frame(height: Height.h28)
-            .background(Color.primary.opacity(open ? 0.08 : 0), in: Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(ChipPress())
-        .animation(Motion.snap.animation, value: open)
-        .help(help)
-        .accessibilityLabel(accessibility.isEmpty ? help : accessibility)
-        .accessibilityValue(open ? "expanded" : "collapsed")
-    }
-
-    private struct ChipPress: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.hoverFill(in: Capsule(), pressed: configuration.isPressed)
-        }
-    }
-}
-
-/// A choice in a popover's card: name and what it means, a check in ink on the chosen one. 42 pt, 12 pt sides,
-/// a 6% fill on hover inset in the card.
-struct ChoiceRow: View {
-    let symbol: String?
-    let title: String
-    let detail: String
-    let chosen: Bool
-    let pick: () -> Void
-
-    var body: some View {
-        Button(action: pick) {
-            HStack(spacing: 10) {
-                if let symbol {
-                    Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(chosen ? AnyShapeStyle(Ink.ink.color) : AnyShapeStyle(.secondary)).frame(width: 16)
-                        .accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).loomText(.body)
-                    if !detail.isEmpty { Text(detail).loomText(.footnote).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
-                }
-                .padding(.vertical, 6)
-                Spacer(minLength: Space.s8)
-                Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.ink.color).opacity(chosen ? 1 : 0)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, Space.s8)
-            .frame(minHeight: 42)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(RowPress())
-        .accessibilityAddTraits(chosen ? [.isButton, .isSelected] : .isButton)
-    }
-
-    private struct RowPress: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.hoverFill(radius: Radius.sm, pressed: configuration.isPressed)
-        }
-    }
-}
-
-/// A card of choices: `surface.card` (5%, radius 12), rows sharing it, 4 pt inside so their hover fills sit in it.
-struct ChoiceCard<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-    var body: some View {
-        VStack(spacing: 0) { content() }
-            .padding(Space.s4)
-            .cardSurface()
-    }
-}
-
-/// Effort as a track with the chosen level in an ink capsule that glides to it (`motion.glide`), like the tabs.
-struct EffortPicker: View {
-    let efforts: [ChatChoice]
-    let chosen: String
-    let pick: (String) -> Void
-    @Namespace private var ns
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(efforts) { e in
-                let on = e.id == chosen
-                Button { withAnimation(Motion.glide.animation) { pick(e.id) } } label: {
-                    Text(e.name)
-                        .font(.system(size: 12, weight: on ? .semibold : .regular))
-                        .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: Height.h24)
-                        .background { if on { Capsule().fill(Ink.ink.color).matchedGeometryEffect(id: "effort", in: ns) } }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(Color.primary.opacity(0.08), in: Capsule())
-        .animation(Motion.glide.animation, value: chosen)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Effort")
-    }
-}
-
 /// Model and effort, in the popover style the app already uses (Relay): 16 pt in, groups as cards, headlines
 /// above, a footnote under. What's offered comes from the agent.
 struct ModelPopover: View {
@@ -298,7 +177,7 @@ struct ModelPopover: View {
             if !info.efforts.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Effort").loomText(.headline).padding(.horizontal, Space.s12)
-                    EffortPicker(efforts: info.efforts, chosen: info.effort) { choose(nil, $0) }
+                    ChoiceTrack("Effort", options: info.efforts.map { .init(id: $0.id, name: $0.name) }, chosen: info.effort) { choose(nil, $0) }
                     Text("Higher effort thinks longer and uses more of your plan’s limits.")
                         .loomText(.footnote).fixedSize(horizontal: false, vertical: true).padding(.horizontal, Space.s12)
                 }
@@ -323,7 +202,7 @@ struct ModelPopover: View {
             }
         }
         .padding(Space.s16)
-        .frame(width: 340)
+        .frame(width: 360)
     }
 }
 
@@ -341,12 +220,11 @@ struct ModePopover: View {
                     ChoiceRow(symbol: ChatPane.modeSymbol(m.id), title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
                 }
             }
-            HStack(spacing: Space.s4) {
-                Keycap("⇧").scaleEffect(0.85)
-                Keycap("⇥").scaleEffect(0.85)
-                Text("cycles modes from the reply box").loomText(.footnote)
+            HStack(spacing: Space.s8) {
+                KeycapRow(["⇧", "⇥"])
+                Text("Shift-Tab in the reply box moves to the next mode").loomText(.footnote).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, Space.s8)
+            .padding(.horizontal, Space.s12)
             .padding(.top, 6)
         }
         .padding(Space.s16)

@@ -59,8 +59,7 @@ private struct RelayPopover: View {
             HStack {
                 Text("Relay").loomText(.headline)
                 Spacer(minLength: 0)
-                Toggle("Relay", isOn: Binding(get: { connect }, set: { send(.relaySet(connect: $0)) }))
-                    .toggleStyle(.switch).labelsHidden()
+                LoomSwitch("Relay", isOn: Binding(get: { connect }, set: { send(.relaySet(connect: $0)) }))
             }
             if connect {
                 RelayPairing(daemon: daemon, problem: $problem)
