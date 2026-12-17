@@ -108,7 +108,7 @@ public struct ChatView: View {
                 .font(P.body)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: P.radiusInner, style: .continuous))
+                .card(P.radiusInner)
                 .contextMenu {
                     if let when = Block.when(sent) { Text(when) }
                     Button("Copy", systemImage: "doc.on.doc") {
@@ -260,7 +260,7 @@ private struct Steps: View {
                     ForEach(Array(tools.enumerated()), id: \.offset) { i, t in row(t, shown: shown.contains(i)) { withAnimation(P.smooth) { if shown.remove(i) == nil { shown.insert(i) } } } }
                 }
                 .padding(.horizontal, 12)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: P.radiusInner, style: .continuous))
+                .card(P.radiusInner)
                 .transition(.opacity)
             } else if running, let current = tools.last, current.result == nil {
                 live(current).id(tools.count).transition(.opacity)
@@ -296,7 +296,7 @@ private struct Steps: View {
                 Spacer(minLength: 0)
                 Text(t.result ?? "").font(P.mono).foregroundStyle(t.failed ? P.removed : P.secondary).lineLimit(1)
                 if opens {
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(P.secondary).rotationEffect(.degrees(shown ? 90 : 0))
+                    Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(P.secondary).rotationEffect(.degrees(shown ? 90 : 0))
                 }
             }
             .frame(minHeight: P.target)

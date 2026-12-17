@@ -5,6 +5,8 @@ import SwiftUI
 /// ponytail: no tables or nested lists yet; swift-markdown when a document needs them.
 struct MarkdownView: View {
     let text: String
+    /// Keep single line breaks inside a paragraph (chat replies), rather than joining the lines as Markdown does.
+    var breaks = false
 
     enum Block: Equatable {
         case heading(Int, String), paragraph(String), item(String, String), quote(String), code(String), rule
@@ -12,7 +14,7 @@ struct MarkdownView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s8) {
-            ForEach(Array(Self.blocks(text).enumerated()), id: \.offset) { i, b in
+            ForEach(Array(Self.blocks(text, breaks: breaks).enumerated()), id: \.offset) { i, b in
                 switch b {
                 case let .heading(level, t):
                     Text(Self.inline(t)).font(.system(size: level == 1 ? 20 : level == 2 ? 15 : 13, weight: .semibold))
@@ -44,10 +46,10 @@ struct MarkdownView: View {
         (try? AttributedString(markdown: t, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(t)
     }
 
-    static func blocks(_ text: String) -> [Block] {
+    static func blocks(_ text: String, breaks: Bool = false) -> [Block] {
         var out: [Block] = [], para: [String] = [], fence: [String]? = nil
         func flush() {
-            if !para.isEmpty { out.append(.paragraph(para.joined(separator: " "))); para = [] }
+            if !para.isEmpty { out.append(.paragraph(para.joined(separator: breaks ? "\n" : " "))); para = [] }
         }
         for raw in text.components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)

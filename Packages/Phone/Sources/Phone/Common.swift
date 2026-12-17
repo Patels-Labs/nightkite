@@ -78,8 +78,8 @@ struct AskCard: View {
             .disabled(answering)
             if let failure { Text(failure).font(P.foot).foregroundStyle(P.removed) }
         }
-        .padding(12)
-        .card(P.radiusInner)
+        .padding(16)
+        .card()  // the same group shape as its neighbours on Agents
         .accessibilityElement(children: .contain)
     }
 

@@ -135,7 +135,7 @@ struct ChatPane: View {
                         edit: { draft = draft.isEmpty ? text : draft + "\n" + text; composing = true },
                         again: { send(again: text) })
         case let .text(text):
-            MarkdownView(text: text)
+            MarkdownView(text: text, breaks: true)  // agents break lines on purpose
                 .loomText(.body)
                 .contentTransition(.identity)  // streamed words appear as they come; only the room for them eases
                 .accessibilityElement(children: .combine)
@@ -174,6 +174,7 @@ struct ChatPane: View {
             HStack(spacing: Space.s8) {
                 if let failure { Text(failure).font(LoomFont.footnote.font).foregroundStyle(.red).lineLimit(1) }
                 Spacer(minLength: 0)
+                ZStack {  // one place for Send and Stop, so the glint outlives the swap to Stop
                 if !canSend {
                     Button { Task { await daemon.request(.chatInterrupt(session: session.id)) } } label: {
                         Image(systemName: "stop.fill").font(.system(size: 13))
@@ -184,11 +185,12 @@ struct ChatPane: View {
                 } else {
                     Button { send() } label: { Image(systemName: "arrow.up").font(.system(size: 13, weight: .medium)) }
                         .buttonStyle(SendButtonStyle())
-                        .glint(trigger: sends, in: Circle())  // it committed: the one light of §2
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .help("Send ↩")
                         .accessibilityLabel("Send")
                 }
+                }
+                .glint(trigger: sends, in: Circle())  // it committed: the one light of §2
             }
             .frame(height: Height.h28)
         }
