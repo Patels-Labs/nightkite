@@ -390,7 +390,11 @@ struct ChatPane: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
                     .contentTransition(.symbolEffect(.replace))
-                Text(name).contentTransition(.opacity)
+                // The words go the way the glyph does (down and blurring out, the new ones up and blurring in, in the
+                // same spot) while the chip eases to their width; a plain cross-fade read as a cut.
+                ZStack(alignment: .leading) {
+                    ForEach([name], id: \.self) { Text($0).transition(.blurReplace(.downUp)) }
+                }
             }
         }
         // Anchored at its glyph, which stays put: the chip grows rightwards as its words change.
