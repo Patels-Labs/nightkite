@@ -82,7 +82,7 @@ targets:
         SPARKLE_PUBLIC_KEY: ""
         INFOPLIST_KEY_CFBundleDisplayName: Loom
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
-        INFOPLIST_KEY_NSHumanReadableCopyright: ""
+        INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 Heet Patel · Apache License 2.0"
         # Every icon ships, so Settings → General can switch between them.
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Loom LoomPreview LoomDev"
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
