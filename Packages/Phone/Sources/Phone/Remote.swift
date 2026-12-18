@@ -42,6 +42,8 @@ public final class Remote {
     @ObservationIgnored private var followed: [String: Int] = [:]
     @ObservationIgnored private var watched: [UInt32: Int] = [:]
     @ObservationIgnored private var watchedFolders: [UInt32: Int] = [:]
+    /// Diffs asked for and not yet come: the Mac answers `done`, then sends the `diffed` on its own.
+    @ObservationIgnored private var diffWaiters: [String: [CheckedContinuation<DaemonMsg, Never>]] = [:]
     @ObservationIgnored private var running = false
     /// Counts `start`s: a loop from before a `stop` sees a newer number and ends, so only one ever runs.
     @ObservationIgnored private var generation = 0
@@ -117,6 +119,8 @@ public final class Remote {
         conn = nil
         for p in pending.values { p.resume(returning: .error("Lost the connection to \(macName)")) }
         pending = [:]
+        for w in diffWaiters.values.joined() { w.resume(returning: .error("Lost the connection to \(macName)")) }
+        diffWaiters = [:]
         if running { link = .connecting }
         closed?.resume()
         closed = nil
@@ -164,7 +168,12 @@ public final class Remote {
 
     /// A changed file's diff: unified-diff lines from the first hunk on, or why there's nothing to show.
     public func diff(_ path: String, in folder: UInt32) async -> Result<(lines: [String], truncated: Bool), Refusal> {
-        switch await request(.diff(folder: folder, path: path)) {
+        var reply = await request(.diff(folder: folder, path: path))
+        if case .done = reply {
+            let key = "\(folder)/\(path)"
+            reply = await withCheckedContinuation { diffWaiters[key, default: []].append($0) }
+        }
+        switch reply {
         case let .diffed(_, _, lines, truncated): return .success((lines, truncated))
         case let .error(m): return .failure(Refusal(message: m))
         default: return .failure(Refusal(message: "\(macName) sent no diff"))
@@ -239,7 +248,7 @@ public final class Remote {
         guard let n = watchedFolders[folder] else { return }
         if n > 1 { watchedFolders[folder] = n - 1; return }
         watchedFolders[folder] = nil
-        files[folder] = nil
+        // What it last showed stays (going from a folder to a diff and back needn't flash empty); it's not kept current.
         conn?.send(.unwatchFiles(folder: folder))
     }
 
@@ -288,6 +297,8 @@ public final class Remote {
             if followed[session] != nil, chatInfo[session] != info { chatInfo[session] = info }
         case let .agents(a):
             agents = a
+        case let .diffed(folder, path, _, _):
+            for w in diffWaiters.removeValue(forKey: "\(folder)/\(path)") ?? [] { w.resume(returning: msg) }
         case let .limits(l, _):
             limits = Limit.ordered(l)
         case let .files(folder, branch, entries, truncated):

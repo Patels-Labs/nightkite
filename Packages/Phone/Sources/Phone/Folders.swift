@@ -202,6 +202,10 @@ public struct DiffView: View {
     let path: String
     @State private var lines: [String]?
     @State private var truncated = false
+    /// Given its lines up front (renders): don't ask the Mac.
+    private let preset: Bool
+    /// The screen's width: short diffs still fill it.
+    @State private var width: CGFloat = 0
     @State private var failure: String?
     @Environment(\.go) private var go
 
@@ -211,12 +215,13 @@ public struct DiffView: View {
         self.folder = folder
         self.path = path
         _lines = State(initialValue: lines)
+        preset = lines != nil
     }
 
     private var entry: FileEntry? { remote.files[folder]?.changed.first { $0.path == path } }
 
     public var body: some View {
-        ScrollView([.vertical]) {
+        ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
                 if let s = entry?.by.last.flatMap({ remote.session($0) }) {
                     Button { go(.session(s.id)) } label: {
@@ -237,7 +242,14 @@ public struct DiffView: View {
                 if let failure {
                     Text(failure).font(P.sub).foregroundStyle(P.secondary).padding(16)
                 } else if let lines {
-                    ForEach(Array(Self.numbered(lines).enumerated()), id: \.offset) { _, l in DiffLine(line: l) }
+                    // Long lines scroll sideways, all together; every row as wide as the longest, and the screen.
+                    ScrollView(.horizontal) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(Self.numbered(lines).enumerated()), id: \.offset) { _, l in DiffLine(line: l) }
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(minWidth: width, alignment: .leading)
+                    }
                     if truncated { Text("The rest is too long to show here.").font(P.foot).foregroundStyle(P.secondary).padding(16) }
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(24)
@@ -246,11 +258,13 @@ public struct DiffView: View {
             .padding(.bottom, 24)
         }
         .background(P.terminal)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .watchingFiles(remote, [folder])
-        .task(id: path) {
-            guard lines == nil else { return }
+        // Again whenever the file changes again (an agent still at it, or a revert).
+        .task(id: entry) {
+            guard !preset else { return }
             switch await remote.diff(path, in: folder) {
-            case let .success(d): (lines, truncated) = (d.lines, d.truncated)
+            case let .success(d): (lines, truncated, failure) = (d.lines, d.truncated, nil)
             case let .failure(r): failure = r.message
             }
         }
@@ -274,6 +288,8 @@ public struct DiffView: View {
                 }
                 return Numbered(number: nil, mark: "@", text: l)
             }
+            // "\ No newline at end of file": about the line before, not a line of its own.
+            if l.hasPrefix("\\") { return Numbered(number: nil, mark: "@", text: l) }
             let mark = l.first ?? " "
             if mark == "-" { return Numbered(number: nil, mark: "-", text: String(l.dropFirst())) }
             n += 1
@@ -295,6 +311,7 @@ private struct DiffLine: View {
         .font(P.monoTiny)
         .foregroundStyle(color)
         .padding(.vertical, 1)
+        .frame(maxWidth: .infinity, alignment: .leading)  // as wide as the longest line, so the fills line up
         .background(fill)
     }
 

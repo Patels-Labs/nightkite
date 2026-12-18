@@ -114,6 +114,11 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     try await Task.sleep(for: .milliseconds(300))  // the old connection's close arrives late, and must change nothing
     #expect(remote.link == .online("on this Mac"))
     guard case .state = await remote.request(.subscribe) else { Issue.record("no reply after coming back"); return }
+
+    // A diff: the Mac answers `done`, then sends it on its own; the phone waits for that one.
+    try "hello\n".write(to: dir.appending(path: "a.txt"), atomically: true, encoding: .utf8)
+    guard case let .success(d) = await remote.diff("a.txt", in: folder.id) else { Issue.record("no diff"); return }
+    #expect(!d.lines.isEmpty)
     remote.stop()
 }
 
@@ -148,7 +153,8 @@ final class Mutex<T>: @unchecked Sendable {
     r.unwatchFiles(1)
     #expect(r.files[1] != nil, "still watched once")
     r.unwatchFiles(1)
-    #expect(r.files[1] == nil)
+    r.apply(.files(folder: 1, branch: "next", files: [], truncated: false))
+    #expect(r.files[1]?.branch == "main", "unwatched: what it last showed stays, but it isn't kept current")
 }
 
 @MainActor @Test func limitsComeInTheMetersOrder() {
@@ -161,10 +167,10 @@ final class Mutex<T>: @unchecked Sendable {
 }
 
 @Test func diffLinesAreNumberedInTheNewFile() {
-    let n = DiffView.numbered(["@@ -10,3 +12,4 @@ def x", " keep", "-gone", "+new", "+newer", " tail"])
-    #expect(n.map(\.number) == [nil, 12, nil, 13, 14, 15])
-    #expect(n.map(\.mark) == ["@", " ", "-", "+", "+", " "])
-    #expect(n[2].text == "gone" && n[3].text == "new")
+    let n = DiffView.numbered(["@@ -10,3 +12,4 @@ def x", " keep", "-gone", "\\ No newline at end of file", "+new", "+newer", " tail"])
+    #expect(n.map(\.number) == [nil, 12, nil, nil, 13, 14, 15])
+    #expect(n.map(\.mark) == ["@", " ", "-", "@", "+", "+", " "])
+    #expect(n[2].text == "gone" && n[4].text == "new")
 }
 
 @Test func macPathsReadFromHome() {

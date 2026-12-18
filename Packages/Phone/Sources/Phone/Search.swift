@@ -24,8 +24,8 @@ public struct SearchView: View {
         .sorted { ($0.archived ? 1 : 0, -Int($0.active)) < ($1.archived ? 1 : 0, -Int($1.active)) }
     }
 
-    private var files: [(folder: UInt32, entry: FileEntry)] {
-        remote.folders.flatMap { f in (remote.files[f.id]?.changed ?? []).filter { $0.path.localizedStandardContains(words) }.map { (f.id, $0) } }
+    private var files: [(id: String, folder: UInt32, entry: FileEntry)] {
+        remote.folders.flatMap { f in (remote.files[f.id]?.changed ?? []).filter { $0.path.localizedStandardContains(words) }.map { ("\(f.id)/\($0.path)", f.id, $0) } }
     }
 
     public var body: some View {
@@ -47,7 +47,7 @@ public struct SearchView: View {
                     }
                     if !files.isEmpty {
                         RowGroup("FILES CHANGED · \(files.count)") {
-                            ForEach(files.prefix(30), id: \.entry.path) { f in
+                            ForEach(files.prefix(30), id: \.id) { f in
                                 Button { go(.diff(folder: f.folder, path: f.entry.path)) } label: { FileRow(remote: remote, entry: f.entry) }.buttonStyle(.plain)
                             }
                         }
