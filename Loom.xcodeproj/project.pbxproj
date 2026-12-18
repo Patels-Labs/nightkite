@@ -365,7 +365,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.heetpatel.loom;
 				PRODUCT_NAME = Loom;
 				SDKROOT = macosx;
-				SPARKLE_PUBLIC_KEY = "6xvcDp0wDE7+cgQN+zA/mg7NUFlUFwHJ3mYuMzjU4xc=";
+				SPARKLE_PUBLIC_KEY = "";
 			};
 			name = Debug;
 		};

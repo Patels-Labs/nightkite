@@ -113,7 +113,6 @@ private struct GeneralPage: View {
     @AppStorage(WindowTint.key) private var tint = WindowTint.glass.rawValue
     @AppStorage(AppIcon.key) private var icon = ""
     @AppStorage(Intro.soundKey) private var introSound = true
-    @State private var autoUpdate = true
     @State private var login = SMAppService.mainApp.status
     @State private var loginError: String?
 
@@ -165,18 +164,6 @@ private struct GeneralPage: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in login = SMAppService.mainApp.status }
         .onAppear { login = SMAppService.mainApp.status }
         .onReceive(SettingsWindow.reopened) { _ in login = SMAppService.mainApp.status }  // changed in System Settings meanwhile
-
-        if Updates.isConfigured {
-            SettingsGroup(title: "Updates", foot: "Loom checks GitHub once a day. Updating keeps your agents running.") {
-                SettingsRow(label: "Check automatically") {
-                    LoomSwitch("Check for updates automatically", isOn: Binding(get: { autoUpdate }, set: { autoUpdate = $0; Updates.automaticallyChecks = $0 }))
-                }
-                SettingsRow(label: "Check now") {
-                    Button("Check for Updates…") { Updates.checkNow() }.quietButton(small: true)
-                }
-            }
-            .onAppear { autoUpdate = Updates.automaticallyChecks }
-        }
     }
 
     private func setLogin(_ on: Bool) {
@@ -524,6 +511,7 @@ private struct ShortcutsPage: View {
 private struct AboutPage: View {
     let daemon: Daemon
     let open: (SettingsView.Sub) -> Void
+    @State private var autoUpdate = true
 
     var body: some View {
         VStack(spacing: Space.s8) {
@@ -538,6 +526,18 @@ private struct AboutPage: View {
             NavRow(label: "Acknowledgements", detail: "The open-source work inside Loom") { open(.acknowledgements) }
             NavRow(label: "Made for Loom", detail: "Loom’s own core and libraries: loomd, Shuttle, LoomKit") { open(.ours) }
             SettingsRow(label: "Core") { mono(daemon.pid.map { "loomd running · pid \($0)" } ?? "loomd not connected") }
+        }
+
+        if Updates.isConfigured {
+            SettingsGroup(title: "Updates", foot: "Loom checks GitHub once a day. Updating keeps your agents running.") {
+                SettingsRow(label: "Check automatically") {
+                    LoomSwitch("Check for updates automatically", isOn: Binding(get: { autoUpdate }, set: { autoUpdate = $0; Updates.automaticallyChecks = $0 }))
+                }
+                SettingsRow(label: "Check now") {
+                    Button("Check for Updates…") { Updates.checkNow() }.quietButton(small: true)
+                }
+            }
+            .onAppear { autoUpdate = Updates.automaticallyChecks }
         }
     }
 

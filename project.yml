@@ -78,8 +78,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Resources/Loom-Info.plist   # Sparkle's keys; Xcode merges in the generated ones
         # Updates: the EdDSA public key from Sparkle's generate_keys (its private half stays in the login keychain).
-        # Empty, Loom never checks for updates and hides Check for Updates…, as a dev build should.
-        SPARKLE_PUBLIC_KEY: "6xvcDp0wDE7+cgQN+zA/mg7NUFlUFwHJ3mYuMzjU4xc="
+        # Empty (Debug), Loom never checks for updates and hides Check for Updates…, as a dev build should.
+        SPARKLE_PUBLIC_KEY: ""
         INFOPLIST_KEY_CFBundleDisplayName: Loom
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
@@ -95,6 +95,7 @@ targets:
           CODE_SIGN_IDENTITY: Apple Development
           DEVELOPMENT_TEAM: XS64NY3897
         Release:
+          SPARKLE_PUBLIC_KEY: "6xvcDp0wDE7+cgQN+zA/mg7NUFlUFwHJ3mYuMzjU4xc="   # keychain account "loom"
           ASSETCATALOG_COMPILER_APPICON_NAME: Loom   # LoomPreview for a preview build
 
   # Loom on iPhone: a window onto your Mac's agents over Relay. Its connection is the Rust core in core/loom-remote,
