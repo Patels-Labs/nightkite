@@ -36,7 +36,10 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Loom reaches your Mac directly when you're on the same network.</string>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBlue</string>
+	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

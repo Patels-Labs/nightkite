@@ -19,10 +19,12 @@ public struct NewAgentSheet: View {
     @State private var failure: String?
     @FocusState private var writing: Bool
 
-    public init(remote: Remote, started: @escaping (Session) -> Void, cancel: @escaping () -> Void) {
+    /// `folder`: the one to start in (from a folder's +); else the first.
+    public init(remote: Remote, folder: UInt32? = nil, started: @escaping (Session) -> Void, cancel: @escaping () -> Void) {
         self.remote = remote
         self.started = started
         self.cancel = cancel
+        _folder = State(initialValue: folder)
     }
 
     private var chosen: Folder? { remote.folders.first { $0.id == folder } ?? remote.folders.first }

@@ -73,7 +73,17 @@ enum Render {
         info.mode = "default"
         info.context = ChatContext(used: 53000, max: 1_000_000)
         info.images = true
-        r.preview(folders: folders, sessions: sessions, chats: ["csv": chat], info: ["csv": info], grids: [7: grid], via: "direct over Tailscale")
+        let changed = [
+            FileEntry(path: "app/exports/reports_csv.rb", status: "A", by: ["csv"]),
+            FileEntry(path: "test/exports/reports_csv_test.rb", status: "A", by: ["csv"]),
+            FileEntry(path: "app/controllers/reports_controller.rb", status: "M", by: ["csv"]),
+            FileEntry(path: "test/models/upload_test.rb", status: "M", by: ["auth"]),
+            FileEntry(path: "db/schema.rb", status: "M"),
+        ]
+        let files: [UInt32: FolderFiles] = [1: FolderFiles(branch: "feat/csv-export", changed: changed, truncated: false), 2: FolderFiles(branch: "main", changed: [FileEntry(path: "src/nav.css", status: "M", by: ["nav"])], truncated: false)]
+        let soon = Date.now.addingTimeInterval(3 * 3600), monday = Date.now.addingTimeInterval(4 * 86400)
+        let limits = [Limit(window: "seven_day", used: 18, resetsAt: monday), Limit(window: "five_hour", used: 42, resetsAt: soon)]
+        r.preview(folders: folders, sessions: sessions, chats: ["csv": chat], info: ["csv": info], grids: [7: grid], files: files, limits: limits, via: "direct over Tailscale")
         return r
     }
 
@@ -85,6 +95,12 @@ enum Render {
         term.detail = "Run bin/rails db:migrate?"
         return [
             ("agents", AnyView(AgentsView(remote: r, open: { _ in }, newAgent: {}))),
+            ("folders", AnyView(FoldersView(remote: r))),
+            ("folder", AnyView(FolderView(remote: r, id: 1, changes: true, newAgent: { _ in }))),
+            ("diff", AnyView(DiffView(remote: r, folder: 1, path: "app/exports/reports_csv.rb", lines: ["@@ -0,0 +1,12 @@", "+# Streams a report as CSV, a batch at a time.", "+class ReportsCsv", "+  include Enumerable", "+  BATCH = 500", "+", "+  def each", "+    yield CSV.generate_line(HEADERS)", "+    @scope.find_each(batch_size: BATCH) do |r|", "+      yield CSV.generate_line(row(r))", "+    end", "+  end", "+end"]))),
+            ("session-info", AnyView(SessionInfoSheet(remote: r, id: "csv", done: {}))),
+            ("search", AnyView(SearchView(remote: r, query: "csv"))),
+            ("mac", AnyView(MacView(remote: r, forget: {}))),
             ("chat", AnyView(ChatView(remote: r, session: csv))),
             ("chat-answered", AnyView(ChatView(remote: remote(answered: true), session: remote(answered: true).session("csv")!))),
             ("terminal", AnyView(TerminalPane(remote: r, session: term))),
@@ -95,16 +111,22 @@ enum Render {
         ]
     }
 
-    static func run(out: URL) async {
+    /// The opening at fixed moments, for a frame strip.
+    static let openingTimes = [0.0, 0.5, 0.8, 1.15, 1.45, 2.05, 2.45, 2.85]
+
+    static func run(out: URL, opening: Bool) async {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        for dark in [false, true] {
-            for (name, view) in screens() {
+        let shots: [(String, AnyView)] = opening
+            ? openingTimes.map { t in ("opening-\(String(format: "%.2f", t))", AnyView(ZStack { Color(white: 0.95); OpeningCurtain(t: t) })) }
+            : screens()
+        for dark in opening ? [false] : [false, true] {
+            for (name, view) in shots {
                 let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 390, height: 844), styleMask: [.borderless], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 window.contentView = NSHostingView(rootView: view.frame(width: 390, height: 844).environment(\.colorScheme, dark ? .dark : .light))
                 window.orderFrontRegardless()
                 try? await Task.sleep(for: .milliseconds(700))
-                let file = out.appending(path: "\(name)-\(dark ? "dark" : "light").png")
+                let file = out.appending(path: opening ? "\(name).png" : "\(name)-\(dark ? "dark" : "light").png")
                 let png: Data?
                 if let content = try? await SCShareableContent.currentProcess,
                    let sc = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) {
@@ -129,9 +151,10 @@ enum Render {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let out = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "build/phone")
+let args = CommandLine.arguments.dropFirst().filter { $0 != "--opening" }
+let out = URL(fileURLWithPath: args.first ?? "build/phone")
 Task { @MainActor in
-    await Render.run(out: out)
+    await Render.run(out: out, opening: CommandLine.arguments.contains("--opening"))
     exit(0)
 }
 app.run()

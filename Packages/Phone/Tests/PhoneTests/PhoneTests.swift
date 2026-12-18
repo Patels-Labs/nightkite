@@ -114,6 +114,11 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     try await Task.sleep(for: .milliseconds(300))  // the old connection's close arrives late, and must change nothing
     #expect(remote.link == .online("on this Mac"))
     guard case .state = await remote.request(.subscribe) else { Issue.record("no reply after coming back"); return }
+
+    // A diff: the Mac answers `done`, then sends it on its own; the phone waits for that one.
+    try "hello\n".write(to: dir.appending(path: "a.txt"), atomically: true, encoding: .utf8)
+    guard case let .success(d) = await remote.diff("a.txt", in: folder.id) else { Issue.record("no diff"); return }
+    #expect(!d.lines.isEmpty)
     remote.stop()
 }
 
@@ -132,4 +137,51 @@ final class Mutex<T>: @unchecked Sendable {
     init(_ v: T) { value = v }
     func read() -> T { lock.lock(); defer { lock.unlock() }; return value }
     func write(_ v: T) { lock.lock(); value = v; lock.unlock() }
+}
+
+@MainActor @Test func filesAreKeptOnlyForWatchedFoldersAndOnlyWhatChanged() {
+    let r = Remote(macName: "Mac", dial: nil)
+    let entries = [FileEntry(path: "src", dir: true, status: "M"), FileEntry(path: "src/a.rs", status: "M", by: ["s1"]), FileEntry(path: "README.md"), FileEntry(path: "b.rs", status: "A", by: ["s2"])]
+    r.apply(.files(folder: 1, branch: "main", files: entries, truncated: false))
+    #expect(r.files[1] == nil, "nobody's looking at folder 1")
+    r.watchFiles(1)
+    r.watchFiles(1)
+    r.apply(.files(folder: 1, branch: "main", files: entries, truncated: false))
+    #expect(r.files[1]?.changed.map(\.path) == ["src/a.rs", "b.rs"], "changed files only, not folders or clean files")
+    #expect(r.files[1]?.branch == "main")
+    #expect(r.changed(by: session("s1")).map(\.path) == ["src/a.rs"])
+    r.unwatchFiles(1)
+    #expect(r.files[1] != nil, "still watched once")
+    r.unwatchFiles(1)
+    r.apply(.files(folder: 1, branch: "next", files: [], truncated: false))
+    #expect(r.files[1]?.branch == "main", "unwatched: what it last showed stays, but it isn't kept current")
+}
+
+@MainActor @Test func limitsComeInTheMetersOrder() {
+    let r = Remote(macName: "Mac", dial: nil)
+    let later = Date.now.addingTimeInterval(3600)
+    r.apply(.limits([Limit(window: "seven_day_opus", used: 5, resetsAt: later), Limit(window: "seven_day", used: 18, resetsAt: later), Limit(window: "five_hour", used: 42, resetsAt: later)], updated: 1))
+    #expect(r.limits.map(\.window) == ["five_hour", "seven_day", "seven_day_opus"])
+    #expect(r.limits.map(\.label) == ["Current session (5 hours)", "This week, all models", "This week, Opus"])
+    #expect(Limit(window: "five_hour", used: 42, resetsAt: .now.addingTimeInterval(-1)).reset(at: .now) == "Started over")
+}
+
+@Test func diffLinesAreNumberedInTheNewFile() {
+    let n = DiffView.numbered(["@@ -10,3 +12,4 @@ def x", " keep", "-gone", "\\ No newline at end of file", "+new", "+newer", " tail"])
+    #expect(n.map(\.number) == [nil, 12, nil, nil, 13, 14, 15])
+    #expect(n.map(\.mark) == ["@", " ", "-", "@", "+", "+", " "])
+    #expect(n[2].text == "gone" && n[4].text == "new")
+}
+
+@Test func macPathsReadFromHome() {
+    #expect(tilde("/Users/you/Code/atlas-api") == "~/Code/atlas-api")
+    #expect(tilde("/opt/work") == "/opt/work")
+}
+
+@Test func theOpeningStartsOnBlueAndEndsWithTheShedOpen() {
+    // The first frame is the launch screen: nothing laid yet. By the end, the cloth has parted past the screen.
+    #expect(Opening.out(-1) == 0 && Opening.out(2) == 1)
+    #expect(Opening.inOut(0.5) == 0.5)
+    #expect(Opening.end > Opening.parts && Opening.parts > Opening.landed)
+    #expect(OpeningCurtain.threads.allSatisfy { $0.at + $0.length + Opening.lead <= Opening.landed + 0.01 }, "every thread is laid by the time the orange lands")
 }

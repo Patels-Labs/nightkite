@@ -8,6 +8,7 @@ public struct SessionView: View {
     let remote: Remote
     let id: String
     @State private var failure: String?
+    @State private var info = false
 
     public init(remote: Remote, id: String) {
         self.remote = remote
@@ -21,11 +22,16 @@ public struct SessionView: View {
             }
             .animation(P.quick, value: s.chat)
             .toolbar {
+                // Its title opens what's known about it: model, files it changed, End.
                 ToolbarItem(placement: .principal) {
-                    VStack(spacing: 0) {
-                        Text(s.title).font(P.headline).lineLimit(1)
-                        Text(failure ?? remote.line(s)).font(P.foot).foregroundStyle(failure == nil ? P.secondary : P.removed).lineLimit(1)
+                    Button { info = true } label: {
+                        VStack(spacing: 0) {
+                            Text(s.title).font(P.headline).foregroundStyle(.primary).lineLimit(1)
+                            Text(failure ?? remote.line(s)).font(P.foot).foregroundStyle(failure == nil ? P.secondary : P.removed).lineLimit(1)
+                        }
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows the session’s details")
                 }
                 // Chat is Claude's; Codex and shells are terminals only.
                 if s.agent == .claude {
@@ -41,12 +47,16 @@ public struct SessionView: View {
                     }
                 }
             }
+            .sheet(isPresented: $info) {
+                SessionInfoSheet(remote: remote, id: s.id) { info = false }
+                    .presentationDetents([.medium, .large])
+            }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
             #endif
         } else {
-            Text("This session is gone from your Mac.").font(P.sub).foregroundStyle(P.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity).background(P.ground)
+            Gone(text: "This session is gone from your Mac.")
         }
     }
 }
