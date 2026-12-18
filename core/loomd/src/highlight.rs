@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! `loomd highlight`: syntax highlighting for the editor, in a process of its own that the app keeps running (not the
 //! daemon: the text can be far larger than a frame, a parse mustn't hold up terminals, and a grammar that crashes
 //! takes nothing with it). Grammars compile once per process (Swift's query alone takes a quarter second).

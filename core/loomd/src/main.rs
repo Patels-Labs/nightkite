@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! loomd: Loom's daemon. Owns terminals (and later agents) so they outlive any window.
 //! Usage: loomd [--socket PATH] | loomd --self-test
 

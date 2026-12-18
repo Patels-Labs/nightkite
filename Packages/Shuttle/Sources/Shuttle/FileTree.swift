@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import Foundation
 
 /// A flat, `/`-separated listing as a tree: folders first, then files, in Finder's order.

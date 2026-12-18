@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Claude's rate limits (how much of the 5-hour and weekly windows is used, and when each starts over), as Claude
 //! itself reports them: no token, no polling.
 //! - Chat sessions: a `rate_limit_event` line on the stream after each request.

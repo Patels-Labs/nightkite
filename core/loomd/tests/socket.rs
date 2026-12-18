@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! End-to-end: a real loomd on a temp socket, driven like the app will drive it. Every wait has a deadline.
 
 use std::collections::HashMap;

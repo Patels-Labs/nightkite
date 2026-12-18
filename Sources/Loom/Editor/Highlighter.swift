@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import Foundation
 
 /// Syntax spans from `loomd highlight`, one process for the whole app that keeps its grammars compiled. Requests run

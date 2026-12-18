@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Claude Code tells Loom what it's doing through hooks. Each Claude session gets its own settings (passed with
 //! `--settings`, never written to the user's settings files) that run `loomd hook` on every event. That command
 //! forwards the event to the daemon, which turns it into the session's state.

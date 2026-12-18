@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Handover on update: a new loomd (`--takeover`) takes the running terminals from the old one, so updating Loom
 //! doesn't end anyone's agents. The old daemon parks its terminals and passes the new one, over its own socket,
 //! the socket's lock, the listening socket and each terminal's PTY master (`SCM_RIGHTS`), then exits without

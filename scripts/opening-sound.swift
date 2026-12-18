@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Renders Loom's opening sound, in step with the threads (Sources/Loom/Welcome/Intro.swift):
 //
 //   swift scripts/opening-sound.swift /tmp/opening.wav

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! One terminal: a PTY, its `alacritty_terminal` state, and the clients watching it.
 //! The terminal belongs to the daemon, not to a connection: clients attach and detach, the shell keeps running.
 

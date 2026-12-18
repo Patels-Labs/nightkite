@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
 # Turns a release-notes Markdown file into the HTML Sparkle shows in its "update available" window.
 # Usage: release-notes/render.sh release-notes/0.5.0.md > notes.html   (needs `gh`, logged in or GH_TOKEN set)
 set -eu

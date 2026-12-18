@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Loom's wire protocol between `loomd` and its clients (the app, the `loom` CLI, later Relay devices).
 //!
 //! Frame: `u32 len | u8 kind | u32 channel | payload`, little-endian, `len` = payload bytes, at most 1 MiB.

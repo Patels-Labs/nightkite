@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Search across sessions: their titles, and what was said in Claude's saved conversations.
 
 use std::io::{BufRead, BufReader};

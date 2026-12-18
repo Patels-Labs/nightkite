@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! C functions for the iPhone app, declared in `include/loom_remote.h`. Each blocks its caller, so call them off
 //! the main thread. A link the Mac lets in becomes a plain socket carrying the ordinary frame protocol, which the
 //! app reads and writes as it would loomd's own socket.
