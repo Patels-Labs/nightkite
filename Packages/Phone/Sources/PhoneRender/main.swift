@@ -87,6 +87,19 @@ enum Render {
         return r
     }
 
+    /// What Claude offers in a chat, as loomd describes it, for the model and mode sheets.
+    static var choices: ChatInfo {
+        var i = ChatInfo()
+        i.models = [ChatChoice(id: "haiku", name: "Haiku", detail: "Fastest, for quick answers"), ChatChoice(id: "sonnet", name: "Sonnet", detail: "Fast and capable, for everyday tasks"),
+                    ChatChoice(id: "fable", name: "Fable", detail: "The most capable, for the hardest work"), ChatChoice(id: "opus", name: "Opus", detail: "Deep reasoning for complex work")]
+        i.model = "opus"
+        i.efforts = ["Auto", "Low", "Medium", "High", "Extra", "Max"].map { ChatChoice(id: $0.lowercased(), name: $0) }
+        i.effort = "auto"
+        i.modes = [ChatChoice(id: "default", name: "Ask before edits", detail: "Asks before each edit and command"), ChatChoice(id: "acceptEdits", name: "Accept edits", detail: "Edits files without asking; asks before commands"),
+                   ChatChoice(id: "plan", name: "Plan first", detail: "Reads and plans; changes nothing until you approve"), ChatChoice(id: "auto", name: "Auto", detail: "Decides what's safe to run by itself")]
+        return i
+    }
+
     static func screens() -> [(String, AnyView)] {
         let r = remote()
         let csv = r.session("csv")!
@@ -101,6 +114,8 @@ enum Render {
             ("session-info", AnyView(SessionInfoSheet(remote: r, id: "csv", done: {}))),
             ("search", AnyView(SearchView(remote: r, query: "csv"))),
             ("mac", AnyView(MacView(remote: r, forget: {}))),
+            ("model-sheet", AnyView(ModelSheet(info: choices, choose: { _, _ in }, done: {}))),
+            ("mode-sheet", AnyView(ModeSheet(modes: choices.modes, chosen: "default", pick: { _ in }, done: {}))),
             ("chat", AnyView(ChatView(remote: r, session: csv))),
             ("chat-answered", AnyView(ChatView(remote: remote(answered: true), session: remote(answered: true).session("csv")!))),
             ("terminal", AnyView(TerminalPane(remote: r, session: term))),

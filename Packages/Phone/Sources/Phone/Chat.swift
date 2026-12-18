@@ -27,6 +27,8 @@ public struct ChatView: View {
     /// Typed while the agent worked (with its images): sent when it's done.
     @State private var queued: (text: String, images: [ChatImage])?
     @State private var contextOpen = false
+    @State private var modeOpen = false
+    @State private var modelOpen = false
     #if os(iOS)
     @State private var picked: [PhotosPickerItem] = []
     #endif
@@ -288,29 +290,21 @@ public struct ChatView: View {
                 }
                 #endif
                 if !info.modes.isEmpty {
-                    Menu {
-                        Picker("Permission mode", selection: Binding(get: { info.mode }, set: { m in Task { failure = await remote.set(session.id, mode: m) } })) {
-                            ForEach(info.modes) { m in Text(m.name).tag(m.id) }
-                        }
-                    } label: {
-                        Image(systemName: Self.modeSymbol(info.mode)).font(.system(size: 16)).frame(width: P.target, height: P.target)
+                    Button { modeOpen = true } label: {
+                        Image(systemName: ModeSheet.symbol(info.mode, info.modes.first { $0.id == info.mode }?.name ?? "")).font(.system(size: 16)).frame(width: P.target, height: P.target)
                     }
+                    .buttonStyle(.plain)
                     .foregroundStyle(P.secondary)
+                    .sheet(isPresented: $modeOpen) {
+                        ModeSheet(modes: info.modes, chosen: info.mode, pick: { m in Task { failure = await remote.set(session.id, mode: m) } }) { modeOpen = false }
+                            .presentationDetents([.medium])
+                    }
                     .accessibilityLabel("Permission mode: \(info.modes.first { $0.id == info.mode }?.name ?? "")")
                 }
                 if let failure { Text(failure).font(P.foot).foregroundStyle(P.removed).lineLimit(2) }
                 Spacer(minLength: 0)
                 if !info.models.isEmpty {
-                    Menu {
-                        Picker("Model", selection: Binding(get: { info.model }, set: { m in Task { failure = await remote.set(session.id, model: m) } })) {
-                            ForEach(info.models) { m in Text(m.name).tag(m.id) }
-                        }
-                        if !info.efforts.isEmpty {
-                            Picker("Effort", selection: Binding(get: { info.effort }, set: { e in Task { failure = await remote.set(session.id, effort: e) } })) {
-                                ForEach(info.efforts) { e in Text(e.name).tag(e.id) }
-                            }
-                        }
-                    } label: {
+                    Button { modelOpen = true } label: {
                         HStack(spacing: 4) {
                             Text(info.models.first { $0.id == info.model }?.name ?? "Default")
                             if let e = info.efforts.first(where: { $0.id == info.effort }) { Text(e.name).foregroundStyle(P.secondary) }
@@ -318,7 +312,17 @@ public struct ChatView: View {
                         .font(P.foot)
                         .frame(minHeight: P.target)
                     }
+                    .buttonStyle(.plain)
                     .foregroundStyle(Color.primary)
+                    .sheet(isPresented: $modelOpen) {
+                        ModelSheet(info: info, choose: { model, effort in
+                            Task {
+                                if let model { failure = await remote.set(session.id, model: model) }
+                                if let effort { failure = await remote.set(session.id, effort: effort) }
+                            }
+                        }) { modelOpen = false }
+                            .presentationDetents([.medium, .large])
+                    }
                 }
                 if let context = info.context {
                     Button { contextOpen = true } label: {
@@ -421,15 +425,6 @@ public struct ChatView: View {
         Task {
             try? await Task.sleep(for: .seconds(1.5))
             if copied == id { withAnimation(P.quick) { copied = nil } }
-        }
-    }
-
-    static func modeSymbol(_ id: String) -> String {
-        switch id.lowercased() {
-        case "acceptedits", "accept-edits": "pencil"
-        case "plan": "list.bullet"
-        case "auto", "bypasspermissions": "shield"
-        default: "hand.raised"
         }
     }
 
