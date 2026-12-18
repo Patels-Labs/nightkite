@@ -522,7 +522,7 @@ private struct AboutPage: View {
         .frame(maxWidth: .infinity)
         .padding(.top, Space.s16)
 
-        SettingsGroup(title: "Loom", foot: "Loom is built on ideas from Orca (MIT) and Herdr (Apache-2.0).") {
+        SettingsGroup(title: "Loom", foot: "© 2026 Heet Patel · Apache License 2.0. Loom is built on ideas from Orca (MIT) and Herdr (Apache-2.0).") {
             NavRow(label: "Acknowledgements", detail: "The open-source work inside Loom") { open(.acknowledgements) }
             NavRow(label: "Made for Loom", detail: "Loom’s own core and libraries: loomd, Shuttle, LoomKit") { open(.ours) }
             SettingsRow(label: "Core") { mono(daemon.pid.map { "loomd running · pid \($0)" } ?? "loomd not connected") }

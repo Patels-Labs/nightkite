@@ -60,3 +60,9 @@ xcodegen                   # writes Loom.xcodeproj from project.yml
 | `docs/architecture.md` | How it all fits together |
 
 Sessions live in loomd, not the app: quit Loom and your agents keep running, then pick up where they were when you reopen it.
+
+## License
+
+Loom is licensed under the [Apache License 2.0](LICENSE). Fork it, change it, ship it, sell it. If you distribute it or a work based on it, open or closed, keep the [NOTICE](NOTICE) file with it so Loom stays credited. The license doesn't cover the Loom name or icon: a fork needs its own.
+
+LoomKit and loom-relay, in their own repos, are MIT.
