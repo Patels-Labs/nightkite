@@ -177,6 +177,8 @@ private struct Toolbar: View {
 private struct Breadcrumb: View {
     let daemon: Daemon
     let workspace: Workspace
+    /// Why switching a session between chat and terminal didn't happen (it's busy, say), in place of its summary.
+    @State private var refused: String?
     var body: some View {
         HStack(spacing: Space.s4) {
             if workspace.selected == Workspace.overview, let f = daemon.folders.first(where: { $0.id == workspace.folder }) ?? daemon.folders.first {
@@ -234,12 +236,21 @@ private struct Breadcrumb: View {
                     Text(s.title).fontWeight(.semibold)
                 }
                 .padding(.horizontal, 6)
-                // A session stays what it was started as, chat or terminal: no switch here.
-                Text(s.summary).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(refused ?? s.summary).font(.system(size: 12)).foregroundStyle(refused == nil ? Color.secondary : Color.red)
                     .padding(.leading, Space.s4)
-                    .id(s.summary)
+                    .id(refused ?? s.summary)
                     .transition(.opacity)
                 Spacer(minLength: Space.s8)
+                // Claude shows either way (its terminal for fast mode, or to sign in), so it can always come back.
+                if s.agent == .claude, s.state != .ended {
+                    ChoiceTrack("Show as", options: [.init(id: "chat", name: "Chat"), .init(id: "terminal", name: "Terminal")],
+                                chosen: s.chat ? "chat" : "terminal") { v in
+                        Task {
+                            if case let .error(m) = await daemon.request(.setView(session: s.id, chat: v == "chat")) { refused = m } else { refused = nil }
+                        }
+                    }
+                    .fixedSize()
+                }
             }
             if daemon.restarted != nil {
                 // The overview and a session's crumbs end in a spacer already.
@@ -251,6 +262,7 @@ private struct Breadcrumb: View {
         .lineLimit(1)
         .frame(height: Height.h28)
         .animation(Motion.quick.animation, value: workspace.selected)
+        .onChange(of: workspace.selected) { refused = nil }
     }
 }
 
