@@ -27,6 +27,10 @@ public final class Remote {
     /// What each followed chat's agent offers (models, effort, modes, commands) and how full its context is.
     public private(set) var chatInfo: [String: ChatInfo] = [:]
     public private(set) var grids: [UInt32: Shuttle.Grid] = [:]
+    /// Claude's rate-limit windows, as the Mac's meters show them.
+    public private(set) var limits: [Limit] = []
+    /// Each watched folder's files and branch: what's changed since the last commit, and which session changed it.
+    public private(set) var files: [UInt32: FolderFiles] = [:]
     /// Something the Mac said without being asked (typing refused, say), shown for a few seconds.
     public private(set) var notice: String?
 
@@ -37,6 +41,7 @@ public final class Remote {
     @ObservationIgnored private var closed: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var followed: [String: Int] = [:]
     @ObservationIgnored private var watched: [UInt32: Int] = [:]
+    @ObservationIgnored private var watchedFolders: [UInt32: Int] = [:]
     @ObservationIgnored private var running = false
     /// Counts `start`s: a loop from before a `stop` sees a newer number and ends, so only one ever runs.
     @ObservationIgnored private var generation = 0
@@ -102,6 +107,7 @@ public final class Remote {
             c.send(ClientMsg.subscribe.frame(req: 0))
             for s in followed.keys { c.send(ClientMsg.chatAttach(session: s).frame(req: 0)) }
             for t in watched.keys { c.send(ClientMsg.attach(id: t).frame(req: 0)) }
+            for f in watchedFolders.keys { c.send(ClientMsg.watchFiles(folder: f).frame(req: 0)) }
         }
     }
 
@@ -154,6 +160,16 @@ public final class Remote {
     public func interrupt(_ session: String) async -> String? { await failure(.chatInterrupt(session: session)) }
     public func setView(_ session: String, chat: Bool) async -> String? { await failure(.setView(session: session, chat: chat)) }
     public func resume(_ session: String) async -> String? { await failure(.resumeSession(id: session, cols: Self.cols, rows: Self.rows)) }
+    public func end(_ session: String) async -> String? { await failure(.endSession(id: session)) }
+
+    /// A changed file's diff: unified-diff lines from the first hunk on, or why there's nothing to show.
+    public func diff(_ path: String, in folder: UInt32) async -> Result<(lines: [String], truncated: Bool), Refusal> {
+        switch await request(.diff(folder: folder, path: path)) {
+        case let .diffed(_, _, lines, truncated): return .success((lines, truncated))
+        case let .error(m): return .failure(Refusal(message: m))
+        default: return .failure(Refusal(message: "\(macName) sent no diff"))
+        }
+    }
 
     /// Starts an agent. Its terminal is sized like a Mac window's, not the phone's: it's the Mac's terminal.
     public func start(in folder: UInt32, agent: Agent, prompt: String, chat: Bool, acp: String? = nil) async -> Result<Session, Refusal> {
@@ -213,6 +229,20 @@ public final class Remote {
         conn?.send(.detach(id: terminal))
     }
 
+    /// Keeps `files[folder]` current until a matching `unwatchFiles`.
+    public func watchFiles(_ folder: UInt32) {
+        watchedFolders[folder, default: 0] += 1
+        if watchedFolders[folder] == 1 { conn?.send(ClientMsg.watchFiles(folder: folder).frame(req: 0)) }
+    }
+
+    public func unwatchFiles(_ folder: UInt32) {
+        guard let n = watchedFolders[folder] else { return }
+        if n > 1 { watchedFolders[folder] = n - 1; return }
+        watchedFolders[folder] = nil
+        files[folder] = nil
+        conn?.send(.unwatchFiles(folder: folder))
+    }
+
     // MARK: Mirror
 
     private func screen(_ terminal: UInt32, _ payload: Data) {
@@ -258,6 +288,11 @@ public final class Remote {
             if followed[session] != nil, chatInfo[session] != info { chatInfo[session] = info }
         case let .agents(a):
             agents = a
+        case let .limits(l, _):
+            limits = Limit.ordered(l)
+        case let .files(folder, branch, entries, truncated):
+            guard watchedFolders[folder] != nil else { return }
+            files[folder] = FolderFiles(branch: branch, changed: entries.filter { !$0.dir && $0.status != nil }, truncated: truncated)
         default: break
         }
     }
@@ -283,9 +318,17 @@ public final class Remote {
         return nil
     }
 
+    /// The files a session's agent changed since the last commit (its folder must be watched).
+    public func changed(by session: Session) -> [FileEntry] {
+        files[session.folder]?.changed.filter { $0.by.contains(session.id) } ?? []
+    }
+
     /// Fills the mirror without a Mac, for renders and tests.
-    public func preview(folders: [Folder], sessions: [Session], chats: [String: [ChatItem]] = [:], info: [String: ChatInfo] = [:], grids: [UInt32: Shuttle.Grid] = [:], via: String) {
+    public func preview(folders: [Folder], sessions: [Session], chats: [String: [ChatItem]] = [:], info: [String: ChatInfo] = [:], grids: [UInt32: Shuttle.Grid] = [:], files: [UInt32: FolderFiles] = [:], limits: [Limit] = [], via: String) {
         self.chatInfo = info
+        for f in files.keys { watchedFolders[f, default: 0] += 1 }
+        self.files = files
+        self.limits = Limit.ordered(limits)
         self.folders = folders
         self.sessions = sessions
         for s in chats.keys { followed[s, default: 0] += 1 }
@@ -324,5 +367,20 @@ extension Session {
         case .ended: "ended"
         }
         return "\(agent.name) · \(state)"
+    }
+}
+
+/// A folder's branch and what's changed in it since the last commit.
+public struct FolderFiles: Equatable, Sendable {
+    public var branch: String?
+    /// Changed files only (not folders), as the Mac lists them.
+    public var changed: [FileEntry]
+    /// The Mac's list stopped short: there may be more.
+    public var truncated: Bool
+
+    public init(branch: String?, changed: [FileEntry], truncated: Bool) {
+        self.branch = branch
+        self.changed = changed
+        self.truncated = truncated
     }
 }

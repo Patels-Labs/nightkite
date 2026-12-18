@@ -120,7 +120,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSCameraUsageDescription: Loom scans the pairing code your Mac shows.
         NSLocalNetworkUsageDescription: Loom reaches your Mac directly when you're on the same network.
-        UILaunchScreen: {}
+        UILaunchScreen: { UIColorName: LaunchBlue }   # the icon's blue: the opening starts on it
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         CFBundleURLTypes:
           - CFBundleURLName: com.heetpatel.loom.pair

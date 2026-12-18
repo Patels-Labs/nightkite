@@ -2,7 +2,8 @@
 import Shuttle
 import SwiftUI
 
-/// Agents: what needs you first (asks answered right here), then every folder's sessions. Tap one to open it.
+/// Agents, the first tab: asks first (answered right here), then what needs you, what's working, what's ready to
+/// review, and what ended today. Tap one to open it; touch and hold for more.
 public struct AgentsView: View {
     let remote: Remote
     let open: (Session) -> Void
@@ -18,44 +19,50 @@ public struct AgentsView: View {
         self.pairAgain = pairAgain
     }
 
+    private var live: [Session] { remote.sessions.filter { !$0.archived }.sorted { $0.active > $1.active } }
     /// Chat sessions waiting on you: their asks are shown here, so their chats are followed.
-    private var waiting: [Session] {
-        remote.sessions.filter { $0.state == .needsYou && $0.chat && !$0.archived }.sorted { $0.active > $1.active }
+    private var waiting: [Session] { live.filter { $0.state == .needsYou && $0.chat } }
+    private var asks: [(session: Session, ask: (request: String, tool: String, title: String, arg: String))] {
+        waiting.compactMap { s in remote.ask(in: s.id).map { (s, $0) } }
+    }
+    /// Waiting on you without an ask to show (a terminal's prompt, a question in its chat).
+    private var needs: [Session] { live.filter { s in s.state == .needsYou && !asks.contains { $0.session.id == s.id } } }
+    private var working: [Session] { live.filter { $0.state == .working || $0.state == .starting } }
+    private var ready: [Session] { live.filter { $0.state == .idle } }
+    /// Ended in the last day.
+    private var earlier: [Session] {
+        let since = UInt64(max(0, Date.now.timeIntervalSince1970 - 86_400))
+        return Array(live.filter { $0.state == .ended && $0.active >= since }.prefix(5))
     }
 
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                header
+                Header(title: "Agents", subtitle: subtitle, lock: isOnline) {
+                    Button(action: newAgent) {
+                        Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(P.ink)
+                    }
+                    .buttonStyle(GlassCircle())
+                    .accessibilityLabel("New agent")
+                }
                 if case let .offline(why) = remote.link { offline(why) }
-                ForEach(waiting) { s in
-                    if let ask = remote.ask(in: s.id) {
-                        let words = askWords(tool: ask.tool, arg: ask.arg, folder: remote.folder(s.folder)?.name)
-                        AskCard(context: "\(s.title) · \(remote.name(of: s)) · \(remote.folder(s.folder)?.name ?? "")", title: ask.title, arg: words.arg) { allow in
-                            await remote.answer(ask.request, allow: allow, in: s.id)
-                        }
-                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                ForEach(asks, id: \.session.id) { s, ask in
+                    let words = askWords(tool: ask.tool, arg: ask.arg, folder: remote.folder(s.folder)?.name)
+                    AskCard(context: "\(s.title) · \(remote.folder(s.folder)?.name ?? remote.name(of: s))", title: ask.title, arg: words.arg) { allow in
+                        await remote.answer(ask.request, allow: allow, in: s.id)
                     }
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 }
-                ForEach(remote.groups, id: \.folder.id) { g in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(g.folder.name.uppercased()).font(P.caption).foregroundStyle(P.secondary).padding(.horizontal, 16)
-                        VStack(spacing: 0) {
-                            ForEach(g.sessions) { s in row(s) }
-                        }
-                        .padding(.vertical, 4)
-                        .card()
-                    }
-                }
-                if remote.groups.isEmpty, case .online = remote.link { empty }
-                Text("Screens stream only while you look at an agent. End-to-end encrypted.")
-                    .font(P.foot)
-                    .foregroundStyle(P.secondary)
-                    .padding(.horizontal, 16)
+                section("NEEDS YOU", needs)
+                section("WORKING", working)
+                section("READY TO REVIEW", ready)
+                section("EARLIER TODAY", earlier)
+                if live.isEmpty, case .online = remote.link { empty }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
-            .animation(P.quick, value: waiting.map(\.id))
+            .animation(P.quick, value: asks.map(\.session.id))
+            .animation(P.smooth, value: live.map { "\($0.id)\($0.state)" })
         }
         .background(P.ground)
         // On returning from a session too: leaving Agents for it unfollowed these.
@@ -74,22 +81,7 @@ public struct AgentsView: View {
         following = now
     }
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Agents").font(P.title)
-                Text(subtitle).font(P.sub).foregroundStyle(P.secondary)
-            }
-            Spacer(minLength: 0)
-            Button(action: newAgent) {
-                Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(P.ink)
-            }
-            .buttonStyle(GlassCircle())
-            .accessibilityLabel("New agent")
-            .padding(.top, 4)
-        }
-        .padding(.top, 8)
-    }
+    private var isOnline: Bool { if case .online = remote.link { true } else { false } }
 
     private var subtitle: String {
         switch remote.link {
@@ -99,23 +91,15 @@ public struct AgentsView: View {
         }
     }
 
-    private func row(_ s: Session) -> some View {
-        Button { open(s) } label: {
-            HStack(spacing: 12) {
-                Glyph(state: s.state)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(s.title).font(P.body).lineLimit(1)
-                    Text(remote.line(s)).font(P.sub).foregroundStyle(P.secondary).lineLimit(1)
+    @ViewBuilder
+    private func section(_ title: String, _ sessions: [Session]) -> some View {
+        if !sessions.isEmpty {
+            RowGroup(title) {
+                ForEach(sessions) { s in
+                    SessionRow(remote: remote, session: s, folder: true) { open(s) }
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(P.secondary)
             }
-            .padding(.horizontal, 16)
-            .frame(height: P.row)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(s.title), \(remote.line(s))")
     }
 
     private func offline(_ why: String) -> some View {
@@ -140,5 +124,109 @@ public struct AgentsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .card()
+    }
+}
+
+/// A tab's large title, the line under it, and its one action.
+struct Header<Action: View>: View {
+    let title: String
+    var subtitle: String?
+    /// A lock before the subtitle: the link to the Mac is up (and end-to-end encrypted).
+    var lock = false
+    @ViewBuilder var action: () -> Action
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(P.title).accessibilityAddTraits(.isHeader)
+                if let subtitle {
+                    HStack(spacing: 4) {
+                        if lock { Image(systemName: "lock.fill").font(.system(size: 11, weight: .semibold)).accessibilityLabel("Encrypted") }
+                        Text(subtitle)
+                    }
+                    .font(P.sub)
+                    .foregroundStyle(P.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            action().padding(.top, 4)
+        }
+        .padding(.top, 8)
+    }
+}
+
+extension Header where Action == EmptyView {
+    init(title: String, subtitle: String? = nil) {
+        self.init(title: title, subtitle: subtitle, action: { EmptyView() })
+    }
+}
+
+/// A titled card of rows, as Settings groups them.
+struct RowGroup<Content: View>: View {
+    let title: String?
+    var foot: String?
+    @ViewBuilder var content: () -> Content
+
+    init(_ title: String? = nil, foot: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.foot = foot
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title { Text(title).font(P.caption).foregroundStyle(P.secondary).padding(.horizontal, 16).accessibilityAddTraits(.isHeader) }
+            VStack(spacing: 0) { content() }
+                .padding(.vertical, 4)
+                .card()
+            if let foot { Text(foot).font(P.foot).foregroundStyle(P.secondary).padding(.horizontal, 16) }
+        }
+    }
+}
+
+/// One session: its state, its title, and where and what. Touch and hold to end it or switch how it shows.
+struct SessionRow: View {
+    let remote: Remote
+    let session: Session
+    /// Say which folder (on Agents and Search, not inside a folder).
+    var folder = false
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Glyph(state: session.state)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(session.title).font(P.body).foregroundStyle(.primary).lineLimit(1)
+                    Text(line).font(P.sub).foregroundStyle(P.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(P.secondary)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: P.row)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Open", systemImage: "arrow.up.forward", action: open)
+            if session.agent == .claude, session.state != .ended {
+                Button(session.chat ? "Show as Terminal" : "Show as Chat", systemImage: session.chat ? "apple.terminal" : "bubble.left") {
+                    Task { _ = await remote.setView(session.id, chat: !session.chat) }
+                }
+            }
+            if session.state != .ended {
+                Button("End Session", systemImage: "stop", role: .destructive) { Task { _ = await remote.end(session.id) } }
+            }
+        }
+        .accessibilityLabel("\(session.title), \(line)")
+    }
+
+    /// "atlas-api · Claude Code · editing upload_test.rb": what it's doing in its own words while it works.
+    private var line: String {
+        var words = remote.line(session)
+        if !session.detail.isEmpty, session.state == .working || session.state == .needsYou { words = "\(remote.name(of: session)) · \(session.detail)" }
+        guard folder, let f = remote.folder(session.folder) else { return words }
+        return "\(f.name) · \(words)"
     }
 }

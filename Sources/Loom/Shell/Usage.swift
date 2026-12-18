@@ -45,28 +45,7 @@ struct UsageMeters: View {
 
     /// Windows in the order the meters show them: the 5 hours, the week, then each model's week.
     static func rows(_ limits: [Limit], at now: Date) -> [Row] {
-        let order = ["five_hour": 0, "seven_day": 1]
-        return limits
-            .sorted { (order[$0.window] ?? 2, $0.window) < (order[$1.window] ?? 2, $1.window) }
-            .map { Row(id: $0.window, label: label($0.window), used: $0.used(at: now), reset: reset($0.resetsAt, now: now)) }
-    }
-
-    /// "Current session (5 hours)", "This week, all models", "This week, Opus".
-    static func label(_ window: String) -> String {
-        switch window {
-        case "five_hour": return "Current session (5 hours)"
-        case "seven_day": return "This week, all models"
-        case let w where w.hasPrefix("seven_day_"): return "This week, " + w.dropFirst("seven_day_".count).capitalized
-        default: return window.replacingOccurrences(of: "_", with: " ").capitalized
-        }
-    }
-
-    /// "Resets at 3:40 PM" today, "Resets Monday 9:00 AM" later on, "Started over" once it has.
-    static func reset(_ at: Date, now: Date) -> String {
-        guard at > now else { return "Started over" }
-        let time = at.formatted(date: .omitted, time: .shortened)
-        if Calendar.current.isDate(at, inSameDayAs: now) { return "Resets at \(time)" }
-        return "Resets \(at.formatted(.dateTime.weekday(.wide))) \(time)"
+        Limit.ordered(limits).map { Row(id: $0.window, label: $0.label, used: $0.used(at: now), reset: $0.reset(at: now)) }
     }
 }
 

@@ -487,6 +487,30 @@ public struct Limit: Sendable, Equatable, Hashable, Decodable {
 
     /// What's used now: nothing once the window has started over.
     public func used(at now: Date) -> Double { now >= resetsAt ? 0 : used }
+
+    /// "Current session (5 hours)", "This week, all models", "This week, Opus".
+    public var label: String {
+        switch window {
+        case "five_hour": return "Current session (5 hours)"
+        case "seven_day": return "This week, all models"
+        case let w where w.hasPrefix("seven_day_"): return "This week, " + w.dropFirst("seven_day_".count).capitalized
+        default: return window.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    /// "Resets at 3:40 PM" today, "Resets Monday 9:00 AM" later on, "Started over" once it has.
+    public func reset(at now: Date) -> String {
+        guard resetsAt > now else { return "Started over" }
+        let time = resetsAt.formatted(date: .omitted, time: .shortened)
+        if Calendar.current.isDate(resetsAt, inSameDayAs: now) { return "Resets at \(time)" }
+        return "Resets \(resetsAt.formatted(.dateTime.weekday(.wide))) \(time)"
+    }
+
+    /// In the order meters show them: the 5 hours, the week, then each model's week.
+    public static func ordered(_ limits: [Limit]) -> [Limit] {
+        let order = ["five_hour": 0, "seven_day": 1]
+        return limits.sorted { (order[$0.window] ?? 2, $0.window) < (order[$1.window] ?? 2, $1.window) }
+    }
 }
 
 /// A paired Relay device. `key`: its public key, hex.

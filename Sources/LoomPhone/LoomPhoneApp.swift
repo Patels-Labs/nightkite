@@ -3,7 +3,7 @@ import Phone
 import Shuttle
 import SwiftUI
 
-/// Loom on iPhone: a window onto your Mac's agents, over Relay. Pair once; then Agents, chats and terminals.
+/// Loom on iPhone: your Mac's agents, over Relay. Pair once; then Agents, Folders, Mac and Search.
 @main
 struct LoomPhoneApp: App {
     @State private var paired = Paired()
@@ -20,33 +20,28 @@ struct LoomPhoneApp: App {
 private struct Root: View {
     let paired: Paired
     @Environment(\.scenePhase) private var phase
-    @State private var path: [String] = []
-    @State private var newAgent = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The opening, on every cold launch; the app (and its link to the Mac) gets going beneath it.
+    @State private var opening = true
 
     var body: some View {
-        if let remote = paired.remote {
-            NavigationStack(path: $path) {
-                AgentsView(remote: remote, open: { path.append($0.id) }, newAgent: { newAgent = true }, pairAgain: paired.forget)
-                    .toolbar(.hidden, for: .navigationBar)
-                    .navigationDestination(for: String.self) { SessionView(remote: remote, id: $0) }
+        ZStack {
+            if let remote = paired.remote {
+                LoomTabs(remote: remote, forget: paired.forget)
+                    // Connected while it's in front; a socket isn't trusted across a suspension.
+                    .onChange(of: phase, initial: true) { _, now in
+                        if now == .active { remote.start() } else if now == .background { remote.stop() }
+                    }
+            } else {
+                PairView(step: paired.pairing, failure: paired.failure, camera: {
+                    Scanner { code in paired.pair(code) }
+                }, paste: {
+                    paired.pair(UIPasteboard.general.string ?? "")
+                }, cancel: paired.cancelPairing, done: paired.finish)
             }
-            .sheet(isPresented: $newAgent) {
-                NewAgentSheet(remote: remote, started: { s in
-                    newAgent = false
-                    path.append(s.id)
-                }, cancel: { newAgent = false })
-                .presentationDetents([.large])
+            if opening, Opening.plays(reduceMotion: reduceMotion) {
+                OpeningOverlay { opening = false }
             }
-            // Connected while it's in front; a socket isn't trusted across a suspension.
-            .onChange(of: phase, initial: true) { _, now in
-                if now == .active { remote.start() } else if now == .background { remote.stop() }
-            }
-        } else {
-            PairView(step: paired.pairing, failure: paired.failure, camera: {
-                Scanner { code in paired.pair(code) }
-            }, paste: {
-                paired.pair(UIPasteboard.general.string ?? "")
-            }, cancel: paired.cancelPairing, done: paired.finish)
         }
     }
 }
