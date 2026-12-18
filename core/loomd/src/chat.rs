@@ -98,6 +98,12 @@ fn auto_first(levels: &[String]) -> Vec<ChatChoice> {
         .collect()
 }
 
+/// Whether a turn's error is Claude Code being signed out (an expired or missing login, a bad key).
+fn signed_out(why: &str) -> bool {
+    let w = why.to_lowercase();
+    ["failed to authenticate", "not logged in", "run /login", "invalid api key", "oauth token has expired", "oauth session expired"].iter().any(|p| w.contains(p))
+}
+
 /// An effort level's name: Claude's ids are short.
 fn effort_name(id: &str) -> String {
     match id {
@@ -310,6 +316,12 @@ impl Chat {
                     self.push(ChatKind::Meta { text: format!("Stopped by you after {took}") });
                 } else if v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success" {
                     let why = v["result"].as_str().filter(|r| !r.is_empty()).map(|r| cap(r, MAX_LINE)).unwrap_or_else(|| s(v, "subtype").replace('_', " "));
+                    if signed_out(&why) {
+                        // Claude Code isn't signed in: its own /login, in its terminal, then send again.
+                        self.push(ChatKind::SignIn { agent: "Claude".into(), command: "/login".into() });
+                        self.outbox.push(context_line());
+                        return Some((SessionState::NeedsYou, "Sign in to Claude".into()));
+                    }
                     self.push(ChatKind::Error { text: format!("Stopped after {took}: {why}") });
                 } else {
                     self.push(ChatKind::Meta { text: format!("Worked for {took}{on}") });
@@ -619,6 +631,11 @@ impl Chat {
     /// Whether a question is still waiting for an answer.
     pub fn asking(&self) -> bool {
         !self.asks.is_empty()
+    }
+
+    /// The last thing it said is that it needs signing in.
+    pub fn signing_in(&self) -> bool {
+        matches!(self.items.last(), Some(ChatItem { kind: ChatKind::SignIn { .. }, .. }))
     }
 
     /// Questions that can no longer be answered (the turn or the process ended): mark them so.
@@ -1154,6 +1171,10 @@ mod tests {
         assert_eq!(c.items.len(), n + 1, "nothing of the /effort exchange shows");
         c.apply(&ev(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"duration_ms":1000,"result":"Overloaded"}"#));
         assert!(matches!(&c.items.last().unwrap().kind, ChatKind::Error { text } if text.ends_with("Overloaded")));
+        assert!(!c.signing_in());
+        let st = c.apply(&ev(r#"{"type":"result","subtype":"success","is_error":true,"num_turns":0,"duration_ms":0,"result":"Failed to authenticate: OAuth session expired and could not be refreshed"}"#));
+        assert!(matches!(&c.items.last().unwrap().kind, ChatKind::SignIn { command, .. } if command == "/login"), "signed out: the sign-in card");
+        assert!(c.signing_in() && matches!(st, Some((SessionState::NeedsYou, _))));
         c.apply(&ev(r#"{"type":"control_response","response":{"request_id":"loom-ctx","response":{"totalTokens":53000,"maxTokens":1000000,"categories":[{"name":"Messages","tokens":9000,"kind":"used"},{"name":"Free space","tokens":900000,"kind":"free"},{"name":"System tools","tokens":24000,"kind":"used"}]}}}"#));
         let ctx = c.info.context.clone().unwrap();
         assert_eq!((ctx.used, ctx.max, ctx.parts[0].name.as_str(), ctx.parts.len()), (53000, 1000000, "System tools", 2));

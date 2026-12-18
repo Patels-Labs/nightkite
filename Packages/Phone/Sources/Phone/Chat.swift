@@ -201,8 +201,25 @@ public struct ChatView: View {
                 }
             }
             .padding(.vertical, -10)
-        case let .signIn(agent, _):
-            Text("\(agent) needs you to sign in on your Mac. Then send your message again.").font(P.foot).foregroundStyle(P.secondary)
+        case let .signIn(agent, command):
+            // A slash command is the agent's own (Claude's /login): it runs in this chat's terminal, from here too.
+            // Any other sign-in is a shell command, and shells only start on the Mac.
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Sign in to \(agent)").font(P.headline)
+                    Text(command.hasPrefix("/")
+                         ? "This chat opens in its terminal and \(command) starts there. When you’re signed in, switch back to Chat and send your message again."
+                         : "\(agent) needs you to sign in on your Mac. Then send your message again.")
+                        .font(P.foot).foregroundStyle(P.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if command.hasPrefix("/") {
+                    Button("Sign In in Terminal") { Task { failure = await remote.setView(session.id, chat: false) } }
+                        .buttonStyle(Capsule44(prominent: true))
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
         }
     }
 

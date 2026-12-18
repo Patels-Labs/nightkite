@@ -50,6 +50,8 @@ struct Daemon {
     procs: HashMap<u32, Proc>,
     /// Sessions to start again, in their other view, once their process has ended.
     relaunch: HashSet<String>,
+    /// Sessions switched to their terminal to sign in: Claude's /login is typed there once it's up.
+    login: HashSet<String>,
     /// Files agents edited (absolute path) → the sessions that did, first to last. Dropped once git no longer shows
     /// the file changed (committed or reverted).
     /// ponytail: in memory, so a daemon restart forgets who changed what; save it with the store if that bites.
@@ -112,6 +114,7 @@ impl Daemon {
             chats: HashMap::new(),
             procs: HashMap::new(),
             relaunch: HashSet::new(),
+            login: HashSet::new(),
             edits: HashMap::new(),
             turns: HashMap::new(),
             answered: HashMap::new(),
@@ -708,6 +711,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         ClientMsg::EndSession { id } => {
             let terminal = daemon.borrow().store.session(&id).ok_or(format!("no session {id}"))?.terminal;
             daemon.borrow_mut().relaunch.remove(&id); // ended means ended, even mid-switch
+            daemon.borrow_mut().login.remove(&id);
             if let Some(t) = terminal {
                 close(daemon, t); // its exit marks the session ended
             }
@@ -854,8 +858,13 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 return Err("Claude hasn’t been trusted in this folder yet. Answer it in the terminal first.".into());
             }
             let live = s.terminal.filter(|_| s.state != SessionState::Ended);
-            if live.is_some() && s.state != SessionState::Idle {
+            // Signed out, the switch is how you sign in (the sign-in card asks for it).
+            let signing_in = !chat && daemon.borrow().chats.get(&session).is_some_and(|c| c.signing_in());
+            if live.is_some() && s.state != SessionState::Idle && !signing_in {
                 return Err(format!("{} is busy. Switch once it’s done.", s.title));
+            }
+            if signing_in {
+                daemon.borrow_mut().login.insert(session.clone());
             }
             let changed = daemon.borrow_mut().store.update(&session, |s| s.chat = chat).ok_or(format!("no session {session}"))?;
             if chat {
@@ -1421,6 +1430,15 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         });
     }
     let t = started.map_err(|e| format!("could not start {}: {e}", session.title))?;
+    if !chat && daemon.borrow_mut().login.remove(id) {
+        // Switched to its terminal to sign in: once Claude is up, its /login.
+        // ponytail: a fixed wait for Claude to start; watch its screen for the prompt if 3 s proves short.
+        let d = daemon.clone();
+        tokio::task::spawn_local(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            send(&d, t, Cmd::Input(b"/login\r".to_vec()));
+        });
+    }
     if let (false, Some((conn, out, attached))) = (chat, attach_to) {
         attach(daemon, t, conn, out, attached);
     }
