@@ -178,10 +178,9 @@ final class Mutex<T>: @unchecked Sendable {
     #expect(tilde("/opt/work") == "/opt/work")
 }
 
-@Test func theOpeningStartsOnBlueAndEndsWithTheShedOpen() {
-    // The first frame is the launch screen: nothing laid yet. By the end, the cloth has parted past the screen.
+@Test func theOpeningIsLaidThenPullsTaut() {
+    // Every thread is laid before they pull taut; the curtain fades only after.
     #expect(Opening.out(-1) == 0 && Opening.out(2) == 1)
-    #expect(Opening.inOut(0.5) == 0.5)
-    #expect(Opening.end > Opening.parts && Opening.parts > Opening.landed)
-    #expect(OpeningCurtain.threads.allSatisfy { $0.at + $0.length + Opening.lead <= Opening.landed + 0.01 }, "every thread is laid by the time the orange lands")
+    #expect(Opening.end > Opening.reveal && Opening.reveal > Opening.cinch)
+    #expect(Opening.lead + 5 * Opening.beat + 0.6 <= Opening.cinch + 0.01, "the orange is across before the threads pull taut")
 }
