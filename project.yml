@@ -79,7 +79,7 @@ targets:
         INFOPLIST_FILE: Resources/Loom-Info.plist   # Sparkle's keys; Xcode merges in the generated ones
         # Updates: the EdDSA public key from Sparkle's generate_keys (its private half stays in the login keychain).
         # Empty, Loom never checks for updates and hides Check for Updates…, as a dev build should.
-        SPARKLE_PUBLIC_KEY: ""
+        SPARKLE_PUBLIC_KEY: "6xvcDp0wDE7+cgQN+zA/mg7NUFlUFwHJ3mYuMzjU4xc="
         INFOPLIST_KEY_CFBundleDisplayName: Loom
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_NSHumanReadableCopyright: ""

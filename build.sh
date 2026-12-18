@@ -97,7 +97,7 @@ if [[ "$MODE" == release ]]; then
     exit 0
   fi
   SIGN_UPDATE=build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
-  SIG=$("$SIGN_UPDATE" "$DMG")   # the private key comes from the login keychain
+  SIG=$("$SIGN_UPDATE" --account loom "$DMG")   # the private key is in the login keychain, account "loom" (generate_keys --account loom)
   REPO=Patels-Labs/loom
   TAG="v$VERSION"
   URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")"
