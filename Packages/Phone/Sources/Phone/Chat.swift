@@ -15,9 +15,8 @@ public struct ChatView: View {
     @State private var open: Set<UInt32> = []
     @State private var shut: Set<UInt32> = []
     @State private var scroll = ScrollPosition()
+    /// At the end, so it stays there as the chat grows. Scrolling up stops it; sending, or scrolling back, starts it.
     @State private var following = true
-    @State private var scrolling = false
-    @State private var placed = false
     /// When this turn started: when you sent, or when it was found working.
     @State private var since: Date?
     /// The message just copied, which says so for a moment.
@@ -49,7 +48,7 @@ public struct ChatView: View {
         let items = remote.chats[session.id] ?? []
         let blocks = Block.from(items)
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {  // not lazy: its height animates, so growth eases in
+            LazyVStack(alignment: .leading, spacing: 16) {
                 if blocks.isEmpty && remote.chats[session.id] != nil {
                     Text("\(remote.name(of: session)) is ready in \(folder?.name ?? "this folder"). What should it do?")
                         .font(P.foot).foregroundStyle(P.secondary).frame(maxWidth: .infinity)
@@ -76,24 +75,18 @@ public struct ChatView: View {
         }
         .scrollIndicators(.never)
         .scrollDismissesKeyboard(.interactively)
-        // Every change re-lays out under one spring, the scroll view's own placement included, so growth eases in.
-        .animation(P.smooth, value: items)
-        // Starts at the end, and glides to keep up as it grows (a snap reads as a jump), unless you've scrolled up.
+        // A new block eases in; text streaming into one just grows (re-laying out the chat under a spring at every
+        // word was what made it lag, and left the end under the reply box).
+        .animation(P.smooth, value: blocks.count)
+        // Starts at the end. While you're at the end the system keeps it there as the chat grows, the reply box
+        // grows, or the keyboard comes and goes (and follows your finger as you pull it down): nothing here chases it.
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .alignment)
+        .defaultScrollAnchor(following ? .bottom : nil, for: .sizeChanges)
         .scrollPosition($scroll)
-        // Only your own scrolling stops it following: layout settling (the composer, a chat loading) leaves it at the end.
+        // Only your own scrolling decides whether it follows: back at the end, it follows again.
         .onScrollPhaseChange { _, phase, ctx in
-            if phase == .interacting || phase == .decelerating { scrolling = true }
-            if phase == .idle, scrolling {
-                scrolling = false
-                following = ctx.geometry.contentOffset.y >= Self.end(ctx.geometry) - 48
-            }
-        }
-        .onScrollGeometryChange(for: CGFloat.self, of: Self.end) { old, end in
-            guard following, end != old else { return }
-            if placed { withAnimation(P.smooth) { scroll.scrollTo(y: end) } } else { scroll.scrollTo(y: end) }
-            placed = !items.isEmpty
+            if phase == .idle { following = Self.atEnd(ctx.geometry) }
         }
         .onChange(of: session.state, initial: true) { old, now in
             if now == .working || now == .starting { since = since ?? .now } else { since = nil }
@@ -104,20 +97,14 @@ public struct ChatView: View {
         .safeAreaBar(edge: .bottom, spacing: 0) {
             composer.animation(P.smooth, value: Block.plan(remote.chats[session.id] ?? [], working: session.state == .working))
         }
-        // Already loaded, nothing changes to place it: once the composer has its room, go to the end.
-        .task(id: session.id) {
-            try? await Task.sleep(for: .milliseconds(60))
-            guard !scrolling else { return }
-            following = true
-            scroll.scrollTo(edge: .bottom)
-        }
         .onAppear { remote.follow(session.id) }
         .onDisappear { remote.unfollow(session.id) }
     }
 
-    /// The offset that shows the end. (The container already leaves out the insets, the composer's among them.)
-    private static func end(_ g: ScrollGeometry) -> CGFloat {
-        max(-g.contentInsets.top, g.contentSize.height - g.containerSize.height - g.contentInsets.top)
+    /// Whether the end of the chat is in view (within 48 pt). By what's visible, so it holds however the reply box and
+    /// the keyboard are counted in the insets.
+    static func atEnd(_ g: ScrollGeometry) -> Bool {
+        g.visibleRect.maxY >= g.contentSize.height - 48
     }
 
     @ViewBuilder private func block(_ b: Block, last: Bool) -> some View {
@@ -421,6 +408,7 @@ public struct ChatView: View {
             return
         }
         failure = nil
+        if !following { withAnimation(P.smooth) { scroll.scrollTo(edge: .bottom) } }
         following = true
         since = .now
         Task {

@@ -165,12 +165,68 @@ enum Render {
     }
 }
 
+/// The chat as it's used: a message sent, the reply streaming in, the keyboard up and down. Frames on the way, to see
+/// that the newest words stay above the reply box (and the keyboard) throughout.
+@MainActor final class Keyboard: ObservableObject { @Published var height: CGFloat = 0 }
+
+extension Render {
+    static func motion(out: URL) async {
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let r = remote(answered: true)
+        var s = r.session("rust")!
+        s.state = .idle
+        var items: [ChatItem] = (0..<14).map { i in ChatItem(id: UInt32(i + 1), kind: i % 2 == 0 ? .user("Message \(i / 2 + 1) from you") : .text("Reply \(i / 2 + 1): " + String(repeating: "words that fill a line ", count: 4))) }
+        func show() { r.preview(folders: r.folders, sessions: r.sessions.map { $0.id == s.id ? s : $0 }, chats: ["rust": items], info: [:], via: "direct") }
+        show()
+        let kb = Keyboard()
+        struct Host: View {
+            let remote: Remote; let session: () -> Session; @ObservedObject var kb: Keyboard
+            var body: some View { ChatView(remote: remote, session: session()).safeAreaInset(edge: .bottom, spacing: 0) { Color.gray.opacity(0.5).frame(height: kb.height) } }
+        }
+        let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 390, height: 844), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: Host(remote: r, session: { r.session("rust")! }, kb: kb).frame(width: 390, height: 844))
+        window.orderFrontRegardless()
+        var n = 0
+        func shot(_ name: String) async {
+            n += 1
+            guard let content = try? await SCShareableContent.currentProcess,
+                  let sc = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return }
+            let config = SCStreamConfiguration()
+            config.width = 390
+            config.height = 844
+            let image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: sc), configuration: config)
+            try? image.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }?.write(to: out.appending(path: String(format: "%02d-%@.png", n, name)))
+        }
+        try? await Task.sleep(for: .milliseconds(800)); await shot("start")
+        items.append(ChatItem(id: 50, kind: .user("A new message, just sent")))
+        s.state = .working; show()
+        try? await Task.sleep(for: .milliseconds(500)); await shot("sent")
+        var reply = ""
+        for k in 0..<12 {
+            reply += "The reply streams in, word by word, line after line. "
+            if items.last?.id == 51 { items.removeLast() }
+            items.append(ChatItem(id: 51, kind: .text(reply))); show()
+            try? await Task.sleep(for: .milliseconds(120))
+            if k % 4 == 3 { await shot("streaming") }
+        }
+        s.state = .idle; show()
+        try? await Task.sleep(for: .milliseconds(500)); await shot("done")
+        withAnimation(.spring(duration: 0.35)) { kb.height = 320 }
+        try? await Task.sleep(for: .milliseconds(150)); await shot("keyboard-rising")
+        try? await Task.sleep(for: .milliseconds(500)); await shot("keyboard-up")
+        for h in stride(from: 300.0, through: 0, by: -100) { kb.height = h; try? await Task.sleep(for: .milliseconds(60)); await shot("keyboard-dragged-\(Int(h))") }
+        try? await Task.sleep(for: .milliseconds(400)); await shot("keyboard-down")
+    }
+}
+
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let args = CommandLine.arguments.dropFirst().filter { $0 != "--opening" }
+let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("--") }
 let out = URL(fileURLWithPath: args.first ?? "build/phone")
 Task { @MainActor in
-    await Render.run(out: out, opening: CommandLine.arguments.contains("--opening"))
+    if CommandLine.arguments.contains("--chat-motion") { await Render.motion(out: out) } else {
+        await Render.run(out: out, opening: CommandLine.arguments.contains("--opening"))
+    }
     exit(0)
 }
 app.run()

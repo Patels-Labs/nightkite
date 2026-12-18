@@ -55,7 +55,6 @@ public struct SessionView: View {
             }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
             #endif
         } else {
             Gone(text: "This session is gone from your Mac.")
