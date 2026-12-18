@@ -111,28 +111,33 @@ public struct OpeningCurtain: View {
             mark.scaleBy(x: k, y: k)
             mark.translateBy(x: -c.x, y: -c.y)
         }
-        for th in threads {
+        // Each thread as far as it's been laid.
+        let laid: [Path?] = threads.map { th in
             let p = Opening.out((t - th.at) / th.length)
-            guard p > 0 else { continue }
-            var from = -half, to = -half + 2 * half * p
-            if th.reverse { from = half; to = half - 2 * half * p }
+            guard p > 0 else { return nil }
+            let from = th.reverse ? half : -half, to = th.reverse ? half - 2 * half * p : -half + 2 * half * p
             var path = Path()
             if th.vertical {
                 path.move(to: CGPoint(x: c.x + th.offset, y: c.y + from)); path.addLine(to: CGPoint(x: c.x + th.offset, y: c.y + to))
             } else {
                 path.move(to: CGPoint(x: c.x + from, y: c.y + th.offset)); path.addLine(to: CGPoint(x: c.x + to, y: c.y + th.offset))
             }
-            mark.stroke(path, with: .color(th.color), style: stroke)
+            return path
         }
-        // Where a warp lies over a weft ((warp + weft) even), its piece shows once that weft has passed under it.
+        for (th, path) in zip(threads, laid) { if let path { mark.stroke(path, with: .color(th.color), style: stroke) } }
+        // Woven as it's laid: where a warp lies over a weft ((warp + weft) even), the warp is drawn back over just
+        // the part of the weft laid so far, so the weft's tip slides under it the moment it gets there.
         for i in 0..<3 {
             for j in 0..<3 where (i + j) % 2 == 0 {
+                guard let weft = laid[[3, 5, 4][j]], let warp = laid[[1, 0, 2][i]] else { continue }
                 let wx = Double(i - 1) * gap, wy = Double(j - 1) * gap
-                let weft = threads[[3, 5, 4][j]]
-                let along = (wx + half) / (2 * half)
-                let passes = weft.at + weft.length * min(1, (weft.reverse ? 1 - along : along) + 0.15)
-                guard t >= passes else { continue }
-                mark.fill(Path(CGRect(x: c.x + wx - thick / 2, y: c.y + wy - thick / 2, width: thick, height: thick)), with: .color(Opening.warp))
+                var over = mark
+                // A point wider than the threads, so no fringe of the weft's tip shows round the warp's edge; the
+                // square keeps it to the crossing.
+                let wide = StrokeStyle(lineWidth: thick + 2, lineCap: .round)
+                over.clip(to: weft.strokedPath(wide))
+                over.clip(to: warp.strokedPath(wide))  // and only as far as the warp has come down
+                over.fill(Path(CGRect(x: c.x + wx - thick / 2, y: c.y + wy - thick / 2, width: thick, height: thick)), with: .color(Opening.warp))
             }
         }
     }

@@ -112,7 +112,8 @@ enum Render {
     }
 
     /// The opening at fixed moments, for a frame strip.
-    static let openingTimes = [0.0, 0.5, 0.8, 1.15, 1.45, 2.05, 2.45, 2.85]
+    /// Through each weft's pass (the top from 0.7 s, the bottom from 0.8, the orange from 1.0), then the shed.
+    static let openingTimes = [0.0, 0.5, 0.74, 0.8, 0.86, 0.92, 1.04, 1.1, 1.16, 1.22, 1.45, 2.05, 2.45, 2.85]
 
     static func run(out: URL, opening: Bool) async {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
