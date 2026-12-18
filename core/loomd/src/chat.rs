@@ -633,9 +633,9 @@ impl Chat {
         !self.asks.is_empty()
     }
 
-    /// The last thing it said is that it needs signing in.
+    /// It asked to be signed in since your last message (later notes don't change that; sending again does).
     pub fn signing_in(&self) -> bool {
-        matches!(self.items.last(), Some(ChatItem { kind: ChatKind::SignIn { .. }, .. }))
+        self.items.iter().rev().take_while(|it| !matches!(it.kind, ChatKind::User { .. })).any(|it| matches!(it.kind, ChatKind::SignIn { .. }))
     }
 
     /// Questions that can no longer be answered (the turn or the process ended): mark them so.

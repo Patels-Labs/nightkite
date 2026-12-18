@@ -865,6 +865,8 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             if signing_in {
                 daemon.borrow_mut().login.insert(session.clone());
+            } else {
+                daemon.borrow_mut().login.remove(&session); // back to Chat before the terminal started
             }
             let changed = daemon.borrow_mut().store.update(&session, |s| s.chat = chat).ok_or(format!("no session {session}"))?;
             if chat {
@@ -1429,8 +1431,10 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
             }
         });
     }
+    // Taken whether or not it started, and by a chat start too: a sign-in waits for the next terminal only.
+    let login = daemon.borrow_mut().login.remove(id) && !chat;
     let t = started.map_err(|e| format!("could not start {}: {e}", session.title))?;
-    if !chat && daemon.borrow_mut().login.remove(id) {
+    if login {
         // Switched to its terminal to sign in: once Claude is up, its /login.
         // ponytail: a fixed wait for Claude to start; watch its screen for the prompt if 3 s proves short.
         let d = daemon.clone();
