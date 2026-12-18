@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! A folder's files for the Files panel: every path `.gitignore` doesn't hide, each with its git status, plus
 //! the branch. Git is read only, through the `git` CLI.
 //! ponytail: shells out to git (two calls per listing); gix in-process once Review needs diffs and blobs.

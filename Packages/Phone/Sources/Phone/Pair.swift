@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import SwiftUI
 
 /// Pairing, once: scan the code the Mac shows (or paste its link), compare 4 digits while you accept on the Mac,

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Chat with an agent that speaks the Agent Client Protocol (agentclientprotocol.com): JSON-RPC 2.0 as lines on its
 //! stdin and stdout. Loom is the client. It declares no file system or terminal of its own, so the agent reads,
 //! writes and runs commands itself, under its own sandbox and rules; Loom shows what it does and answers its

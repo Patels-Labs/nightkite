@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! The ACP agents Loom can start: those it knows (Antigravity first) and those you added by their command line.
 //! Each is looked for on the PATH as the login shell that starts it sees it.
 

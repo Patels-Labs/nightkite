@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import SwiftUI
 
 /// The phone's tokens, from the design's "Loom on iPhone" boards: Glass & Motion at the phone's sizes (17 pt text,

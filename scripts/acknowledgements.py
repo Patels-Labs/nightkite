@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Writes Sources/Loom/Settings/Acknowledgements.json: every crate built into loomd (normal dependencies, not dev or
 build ones), with its licence and home, for Settings → About → Acknowledgements. build.sh runs it, so it stays true."""
 import json, subprocess, sys

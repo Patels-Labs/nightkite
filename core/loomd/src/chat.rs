@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Chat sessions: Claude Code in print mode, speaking JSON lines on its stdin and stdout
 //! (`--input-format stream-json --output-format stream-json`). Its events become a short list of items the daemon
 //! keeps, so a client that attaches mid-turn sees the turn so far and any question still waiting.

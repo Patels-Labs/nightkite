@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! The device's end: reach the Mac (on its own network or Tailscale first, then through its relay server), run the
 //! Noise handshake, hear its verdict, then carry the ordinary frame protocol over a plain socket.
 

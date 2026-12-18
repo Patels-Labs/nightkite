@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! `loomd --self-test`: pure-logic checks, no sockets or processes. Prints JSON, exits 0 or 1.
 
 use std::collections::BTreeSet;

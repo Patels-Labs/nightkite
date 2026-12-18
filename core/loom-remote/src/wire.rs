@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Relay's wire, shared by `loomd` (the Mac) and the device (`link`).
 //!
 //! A device opens one QUIC stream and writes a mode byte: `P` to pair (Noise IKpsk1, the one-time secret from the

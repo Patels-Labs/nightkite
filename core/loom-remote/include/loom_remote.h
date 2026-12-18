@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // The device's end of Loom's Relay, from the loom-remote crate (core/loom-remote/src/ffi.rs).
 // Every call blocks: make them off the main thread.
 #pragma once

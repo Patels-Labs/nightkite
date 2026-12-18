@@ -1,4 +1,5 @@
 #!/bin/zsh
+# SPDX-License-Identifier: Apache-2.0
 # Loom's CI, run on this Mac instead of a GitHub macOS runner (the repo stays private; no runner minutes).
 # Same jobs as Glint/Cubby's dmg.yml:
 #   ./build.sh           test + build Rust and Release app, sign (Apple Development, else ad hoc), self-test both
@@ -17,6 +18,9 @@ MODE="${1:-}"
 cargo test --locked --workspace -q
 cargo build --locked -p loomd -q
 python3 scripts/acknowledgements.py --check   # Settings → Acknowledgements lists what loomd really ships
+# Every source file says its license (LoomKit and loom-relay are their own MIT repos).
+MISSING=$(git ls-files '*.swift' '*.rs' '*.metal' '*.sh' '*.py' '*.h' ':!Packages/LoomKit' ':!core/loom-relay' | xargs grep -L 'SPDX-License-Identifier: Apache-2.0' || true)
+[[ -z "$MISSING" ]] || { echo "Add a 'SPDX-License-Identifier: Apache-2.0' comment line to:"$'\n'"$MISSING" >&2; exit 1; }
 swift test --package-path Packages/Shuttle -q 2>&1 | grep -E "error|failed|passed after" | tail -3
 swift test --package-path Packages/Phone -q 2>&1 | grep -E "error|failed|passed after" | tail -3   # the iPhone app's model, against a real loomd
 

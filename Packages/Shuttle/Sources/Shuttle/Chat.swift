@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import Foundation
 
 /// How a chat reads, on the Mac and the phone alike: its items, with a run of tool calls folded into one.

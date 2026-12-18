@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Relay: other devices reach this Mac's agents over QUIC, sealed end to end with Noise (the wire is in
 //! `loom_remote::wire`). A paired device speaks the ordinary frame protocol, as the app does, through a socket pair into
 //! `connection`, which limits what it may ask (`allowed`).

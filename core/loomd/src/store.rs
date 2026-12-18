@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 //! Folders and sessions: what the user opened and what runs in it. Saved beside the socket so they survive the
 //! daemon; terminals don't (until per-agent holders land), so a reloaded session comes back ended and resumable.
 
