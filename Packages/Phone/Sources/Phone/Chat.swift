@@ -98,7 +98,8 @@ public struct ChatView: View {
             if now == .idle || now == .ended, let q = queued, canSend { queued = nil; send(q.text, q.images) }
         }
         .background(P.ground)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // A bar, not just an inset: the chat fades out under it instead of showing round it.
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             composer.animation(P.smooth, value: Block.plan(remote.chats[session.id] ?? [], working: session.state == .working))
         }
         // Already loaded, nothing changes to place it: once the composer has its room, go to the end.
@@ -367,7 +368,8 @@ public struct ChatView: View {
             }
         }
         .padding(EdgeInsets(top: 12, leading: 16, bottom: 6, trailing: 6))
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        // Concentric with the send button: its 22 pt radius plus the 6 pt it sits in from the edge.
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }

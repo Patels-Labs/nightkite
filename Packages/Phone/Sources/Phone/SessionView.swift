@@ -45,6 +45,8 @@ public struct SessionView: View {
                         .pickerStyle(.segmented)
                         .fixedSize()
                     }
+                    // The switch is its own capsule: no toolbar glass round it as well.
+                    .sharedBackgroundVisibility(.hidden)
                 }
             }
             .sheet(isPresented: $info) {
