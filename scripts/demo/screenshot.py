@@ -99,6 +99,7 @@ try:
     subprocess.run(['defaults','write',B,'workspace:'+SOCK,'-dict','tabs',f'("{ids[2]}","{ids[1]}")','selected',ids[2],'folder','1','query',''],check=True)
     shot=subprocess.run([C+'/Contents/MacOS/Nightkite','--snapshot',H+'/shot.png','--snapshot-after','4','--snapshot-appearance','dark','--snapshot-active'],env=env,timeout=60,check=True,stdout=subprocess.PIPE)
     if os.path.exists(H+'/shot.png.err') or b'drawn' in shot.stdout: sys.exit('no real capture: is Screen Recording allowed?')
+    if struct.unpack('>I',open(H+'/shot.png','rb').read(20)[16:])[0]<2000: sys.exit('taken on a display that is not Retina: make the Mac\'s own the main one')
     shutil.move(H+'/shot.png',OUT)
 finally:
     d.kill(); d.wait(); subprocess.run(['defaults','delete',B],stderr=subprocess.DEVNULL); shutil.rmtree(H,ignore_errors=True)
