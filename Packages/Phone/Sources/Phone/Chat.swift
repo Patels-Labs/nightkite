@@ -289,6 +289,7 @@ public struct ChatView: View {
                     Group {
                         #if os(iOS)
                         PhotosPicker(selection: $picked, maxSelectionCount: 6, matching: .images) { plus }
+                            .buttonStyle(.plain)
                             .onChange(of: picked) { _, items in Task { await take(items) } }
                         #else
                         plus  // the renders on the Mac show it in its place
@@ -323,7 +324,8 @@ public struct ChatView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.primary)
-                    .padding(.trailing, 12)
+                    .layoutPriority(1)  // an error beside it wraps first
+                    .padding(.trailing, info.context == nil ? 12 : 2)  // the ring's frame has 10 of its own round it
                     .sheet(isPresented: $modelOpen) {
                         ModelSheet(info: info, choose: { model, effort in
                             if let model { failure = await remote.set(session.id, model: model) }
@@ -339,10 +341,10 @@ public struct ChatView: View {
                             Circle().stroke(Color.primary.opacity(0.12), lineWidth: 2)
                             Circle().trim(from: 0, to: max(0.02, context.fraction)).stroke(context.fraction >= 0.8 ? P.ink : P.secondary, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
                         }
-                        .frame(width: 16, height: 16).replyControl(width: 16)
+                        .frame(width: 16, height: 16).replyControl()
                     }
                     .buttonStyle(.plain)
-                    .padding(.trailing, 12)
+                    .padding(.trailing, 2)
                     .accessibilityLabel("Context, \(Int(context.fraction * 100))% used")
                     .popover(isPresented: $contextOpen) {
                         VStack(alignment: .leading, spacing: 8) {
