@@ -183,6 +183,65 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     remote.stop()
 }
 
+/// What Claude offers (the model and mode controls) is there at once after loomd restarts, though Claude takes a while
+/// to say: the last answer shows first, then the fresh one replaces it.
+@MainActor @Test func theControlsAreThereAtOnceAfterARestart() async throws {
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
+    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    // Short: a socket's path has to fit in 104 bytes.
+    let dir = URL(filePath: "/tmp/loom-offers-\(getpid())")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let fake = dir.appending(path: "claude"), wait = dir.appending(path: "wait"), model = dir.appending(path: "model")
+    try #"""
+    #!/bin/sh
+    while read -r line; do case "$line" in *initialize*)
+      sleep "$(cat '\#(wait.path)')"; m=$(cat '\#(model.path)')
+      echo '{"type":"control_response","response":{"subtype":"success","request_id":"loom-init","response":{"models":[{"value":"'$m'","resolvedModel":"claude-'$m'","displayName":"'$m'"}],"commands":[]}}}' ;;
+    esac; done
+    """#.write(to: fake, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+    func claude(says m: String, after s: String) throws {
+        try m.write(to: model, atomically: true, encoding: .utf8)
+        try s.write(to: wait, atomically: true, encoding: .utf8)
+    }
+    let socket = dir.appending(path: "loomd.sock").path
+    let pid = Mutex<Int32>(0)
+    let mac = { @MainActor in
+        Remote(macName: "Test Mac") {
+            let c = try DaemonLauncher.connect(socket: socket, helper: helper)
+            pid.write(c.daemonPID)
+            return (c, "on this Mac")
+        }
+    }
+    defer { DaemonLauncher.stop(pid: pid.read()) }
+
+    try claude(says: "first", after: "0")
+    let before = mac()
+    before.start()
+    try await until { before.link == .online("on this Mac") }
+    _ = await before.request(.setAgentPath(agent: .claude, path: fake.path))
+    guard case let .folderChanged(f) = await before.request(.addFolder(path: dir.path)),
+          case let .sessionChanged(s) = await before.request(.newSession(folder: f.id, agent: .claude, cols: 80, rows: 24)) else { Issue.record("no session"); return }
+    before.follow(s.id)
+    try await until { before.chatInfo[s.id]?.models.first?.id == "first" }
+    try await until { FileManager.default.fileExists(atPath: dir.appending(path: "loomd.offers.json").path) }
+    before.stop()
+    DaemonLauncher.stop(pid: pid.read())
+
+    try claude(says: "second", after: "3")
+    let after = mac()
+    after.start()
+    try await until { after.session(s.id) != nil }
+    let opened = ContinuousClock.now
+    after.follow(s.id)
+    try await until { after.chatInfo[s.id]?.models.isEmpty == false }
+    #expect(after.chatInfo[s.id]?.models.first?.id == "first" && ContinuousClock.now - opened < .seconds(1), "the last answer, before Claude's had time")
+    try await until { after.chatInfo[s.id]?.models.first?.id == "second" }
+    after.stop()
+}
+
 @MainActor private func until(_ secs: Double = 10, _ done: () -> Bool) async throws {
     let end = Date().addingTimeInterval(secs)
     while !done() {

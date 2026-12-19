@@ -552,6 +552,27 @@ impl Chat {
         });
     }
 
+    /// Claude's fresh answer, over what this chat adopted from the last run's. Not once its own Claude has told it.
+    /// What you chose meanwhile stays, if it's still offered.
+    pub fn refresh(&mut self, o: &ChatInfo) {
+        if self.acp.is_some() || !self.resolved.is_empty() {
+            return;
+        }
+        let has = |list: &[ChatChoice], id: &Option<String>| id.as_ref().is_some_and(|id| list.iter().any(|c| &c.id == id));
+        self.wanted.model.take_if(|m| !has(&o.models, &Some(m.clone())));
+        self.wanted.mode.take_if(|m| !has(&o.modes, &Some(m.clone())));
+        let (model, mode) = (self.wanted.model.clone(), self.wanted.mode.clone());
+        self.set_info(|i| {
+            i.models = o.models.clone();
+            i.efforts = o.efforts.clone();
+            i.modes = o.modes.clone();
+            i.commands = o.commands.clone();
+            i.images = o.images;
+            i.model = model.unwrap_or_else(|| o.model.clone());
+            if mode.is_none() && !has(&o.modes, &Some(i.mode.clone())) { i.mode = o.mode.clone() }
+        });
+    }
+
     /// What it offers, once it changed, to remember for its other chats (not what's chosen here, nor this context).
     pub fn take_offers(&mut self) -> Option<ChatInfo> {
         std::mem::take(&mut self.offers_changed).then(|| self.offers()).flatten()
@@ -942,9 +963,10 @@ pub fn command(session: &str, resume: bool) -> String {
     )
 }
 
-/// Starts Claude just to ask what it offers (models, commands): no message is sent, so it saves no conversation.
+/// Starts Claude just to ask what it offers (models, commands): no message is sent, so it saves no conversation. No
+/// MCP servers either: they'd only slow the answer.
 pub fn probe_command() -> String {
-    "exec \"${LOOM_CLAUDE:-claude}\" -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio".into()
+    "exec \"${LOOM_CLAUDE:-claude}\" -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --strict-mcp-config".into()
 }
 
 /// The first line every chat process gets.
@@ -1140,6 +1162,24 @@ mod tests {
         assert_eq!((diff("Write", &write).0.len(), diff("Write", &write).1), (MAX_DIFF_LINES, 200));
         let sub = serde_json::json!({"type":"assistant","parent_tool_use_id":"t9","message":{"content":[{"type":"text","text":"inner"}]}});
         assert_eq!(c.apply(&sub), None);
+    }
+
+    #[test]
+    fn a_fresh_answer_replaces_the_last_runs_but_not_what_you_chose() {
+        let one = |id: &str| ChatChoice { id: id.into(), name: id.into(), detail: String::new() };
+        let offer = |models: &[&str]| ChatInfo { models: models.iter().map(|m| one(m)).collect(), model: models[0].into(), modes: vec![one("default"), one("plan")], mode: "default".into(), ..ChatInfo::default() };
+        let mut c = Chat::default();
+        c.adopt(&offer(&["opus", "old"]));
+        c.refresh(&offer(&["sonnet", "opus"]));
+        assert_eq!((c.info.models.len(), c.info.model.as_str()), (2, "sonnet"), "unchosen, it follows Claude's default");
+        c.choose(Some("opus".into()), None, Some("plan".into()), false, false);
+        c.refresh(&offer(&["sonnet", "opus"]));
+        assert_eq!((c.info.model.as_str(), c.info.mode.as_str()), ("opus", "plan"), "what you chose stays");
+        c.refresh(&offer(&["sonnet"]));
+        assert_eq!((c.info.model.as_str(), c.wanted.model.as_deref()), ("sonnet", None), "unless it's gone");
+        c.resolved.push(("claude-x".into(), "x".into(), "X".into(), vec![]));
+        c.refresh(&offer(&["other"]));
+        assert_eq!(c.info.model, "sonnet", "its own Claude knows better");
     }
 
     #[test]

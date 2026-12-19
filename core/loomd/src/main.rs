@@ -74,7 +74,8 @@ struct Daemon {
     finding_agents: bool,
     /// What each kind of chat agent offers ("claude", or an ACP agent's id), from its last chat or a quick look.
     offers: HashMap<String, loom_proto::ChatInfo>,
-    /// A quick look at what Claude offers was made (once per daemon: a failed one isn't tried again).
+    /// A quick look at what Claude offers was made (once per daemon: a failed one isn't tried again). Its answer is
+    /// saved (`offers_file`), so the next daemon's chats have their controls at once, and checked again each time.
     probing: bool,
     find_again: bool,
 }
@@ -94,13 +95,18 @@ struct Watch {
 }
 type Shared = Rc<RefCell<Daemon>>;
 
+/// Claude's last answer to what it offers, beside the socket. Only a cache: unreadable is the same as missing.
+fn offers_file(socket: &Path) -> PathBuf {
+    socket.with_extension("offers.json")
+}
+
 impl Daemon {
     /// `adopted`: terminals a daemon before this one handed over, whose sessions carry on.
     fn new(socket: &Path, changed: mpsc::UnboundedSender<u32>, adopted: &HashSet<u32>) -> Daemon {
         Daemon {
             agents_found: HashMap::new(),
             finding_agents: false,
-            offers: HashMap::new(),
+            offers: std::fs::read(offers_file(socket)).ok().and_then(|b| serde_json::from_slice(&b).ok()).map(|o| ("claude".into(), o)).into_iter().collect(),
             probing: false,
             find_again: false,
             watches: HashMap::new(),
@@ -1095,8 +1101,6 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
     Ok(id)
 }
 
-/// Asks Claude what it offers (once per daemon, until a chat tells it): a short-lived process that gets only
-/// `initialize`. Its answer goes to every Claude chat that has nothing yet.
 /// Follows a session's chat on `conn`, with what its agent offers (from another chat of it) so the controls work
 /// before it starts.
 fn attach_chat(daemon: &Shared, session: &str, s: &Session, conn: u64, out: &Out) {
@@ -1106,11 +1110,13 @@ fn attach_chat(daemon: &Shared, session: &str, s: &Session, conn: u64, out: &Out
         daemon.borrow_mut().chats.entry(session.to_string()).or_default().adopt(o);
     }
     daemon.borrow_mut().chats.entry(session.to_string()).or_default().follow(session, conn, out.clone());
-    if cached.is_none() && s.agent == Agent::Claude {
+    if s.agent == Agent::Claude {
         probe_claude(daemon);
     }
 }
 
+/// Asks Claude what it offers (once per daemon): a short-lived process that gets only `initialize`. Its answer goes to
+/// every Claude chat whose own Claude hasn't said, and is saved for the next daemon.
 fn probe_claude(daemon: &Shared) {
     if std::mem::replace(&mut daemon.borrow_mut().probing, true) {
         return;
@@ -1156,12 +1162,17 @@ fn probe_claude(daemon: &Shared) {
         let _ = child.start_kill();
         let mut dm = d.borrow_mut();
         let Some(o) = probe.offers() else { return };
-        dm.offers.entry("claude".into()).or_insert(o.clone());
+        if let Ok(b) = serde_json::to_vec(&o)
+            && let Err(e) = std::fs::write(offers_file(&dm.socket), b)
+        {
+            eprintln!("loomd: saving what Claude offers: {e}");
+        }
+        dm.offers.insert("claude".into(), o.clone());
         let claude: Vec<String> = dm.store.sessions.iter().filter(|s| s.agent == Agent::Claude).map(|s| s.id.clone()).collect();
         let mut touched = vec![];
         for id in claude {
             if let Some(c) = dm.chats.get_mut(&id) {
-                c.adopt(&o);
+                c.refresh(&o);
                 if c.dirty() {
                     touched.push(id);
                 }
