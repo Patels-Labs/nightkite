@@ -25,6 +25,7 @@ enum Snapshot {
     static var lab: Bool { CommandLine.arguments.contains("--snapshot-lab") }
     /// `--snapshot-drag x1,y1,x2,y2[,ms]`: as the frames start, presses at x1,y1 in the captured window (points from
     /// its content's top left), holds a beat, drags to x2,y2 over ms (600), and lets go. Same point twice: a click (70 ms down).
+    /// `--snapshot-scroll x,y,dy,ms`: ms after the frames start, a trackpad's scroll of dy points (up is positive) at x,y.
     /// `--snapshot-search`: with Search open; as the frames start its selector moves from All to Active (for motion).
     static var search: Bool { CommandLine.arguments.contains("--snapshot-search") }
     /// `--snapshot-settings-to <page>`: with `--snapshot-settings`, moves Settings to that page as the frames start.
@@ -75,6 +76,7 @@ enum Snapshot {
                 if search { Workspace.shared.searchArchived = false }
                 if let to = argument("--snapshot-settings-to") { Workspace.shared.settingsPage = to }
                 if let d = argument("--snapshot-drag")?.split(separator: ",").compactMap({ Double($0) }), d.count >= 4 { drag(d, in: window) }
+                if let d = argument("--snapshot-scroll")?.split(separator: ",").compactMap({ Double($0) }), d.count == 4 { scroll(d, in: window) }
                 for i in 1...max(1, frames) {
                     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                     let out = frames > 1 ? (path as NSString).deletingPathExtension + String(format: "-%03d.png", i) : path
@@ -133,6 +135,23 @@ enum Snapshot {
                 try? await Task.sleep(for: .milliseconds(150))
             }
             send(.leftMouseUp, d[2], d[3])
+        }
+    }
+
+    /// A trackpad's scroll, sent to the view under the point: began, 20 moves, ended.
+    @MainActor private static func scroll(_ d: [Double], in w: NSWindow) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(d[3]))
+            let root = w.contentView?.superview ?? w.contentView
+            let view = root?.hitTest(NSPoint(x: d[0], y: (w.contentView?.bounds.height ?? 0) - d[1]))
+            for i in 0...21 {
+                let phase: Int64 = i == 0 ? 1 : i == 21 ? 4 : 2
+                guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: phase == 2 ? Int32(d[2] / 20) : 0, wheel2: 0, wheel3: 0) else { return }
+                e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                e.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+                if let n = NSEvent(cgEvent: e) { view?.scrollWheel(with: n) }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
         }
     }
 
