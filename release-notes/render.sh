@@ -3,7 +3,7 @@
 # Turns a release-notes Markdown file into the HTML Sparkle shows in its "update available" window.
 # Usage: release-notes/render.sh release-notes/0.5.0.md > notes.html   (needs `gh`, logged in or GH_TOKEN set)
 set -eu
-ACCENT='#0A84FF' DARK_ACCENT='#409CFF'   # Loom's default ink (system blue)
+ACCENT='#0A84FF' DARK_ACCENT='#409CFF'   # Nightkite's default ink (system blue)
 cat <<CSS
 <style>
 :root { color-scheme: light dark; }

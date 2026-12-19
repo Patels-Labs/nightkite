@@ -73,7 +73,7 @@ public struct SessionInfoSheet: View {
                     }
                 }
             } message: {
-                Text("\(remote.name(of: s)) stops and the session ends. Its chat stays in Loom, and you can resume it from your Mac.")
+                Text("\(remote.name(of: s)) stops and the session ends. Its chat stays in Nightkite, and you can resume it from your Mac.")
             }
         } else {
             Gone(text: "This session is gone from your Mac.")

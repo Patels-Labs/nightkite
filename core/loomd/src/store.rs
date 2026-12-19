@@ -86,7 +86,7 @@ impl Store {
             }
             if s.terminal.take().is_some() || s.state != SessionState::Ended {
                 s.state = SessionState::Ended;
-                s.detail = "Loom’s core restarted".into();
+                s.detail = "Nightkite’s core restarted".into();
             }
         }
         store

@@ -119,7 +119,7 @@ public struct AgentsView: View {
     private var empty: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("No agents yet").font(P.headline)
-            Text("Start one with +, in any folder open in Loom on your Mac.").font(P.sub).foregroundStyle(P.secondary)
+            Text("Start one with +, in any folder open in Nightkite on your Mac.").font(P.sub).foregroundStyle(P.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Draws the disk image's window: the orange thread runs out of Loom's icon, weaves through three warps as it does in
+// Draws the disk image's window: the orange thread runs out of Nightkite's icon, weaves through three warps as it does in
 // the icon, and arrives at Applications.  swift scripts/dmg-background.swift → Resources/dmg/background.tiff (1x and 2x)
 // The icons' places are in Resources/dmg/DS_Store, which scripts/dmg-layout.py writes: keep the two in step.
 import AppKit
@@ -56,7 +56,7 @@ func draw() {
     shadowed { line(warps[1], blue) }
     NSGraphicsContext.restoreGraphicsState()
 
-    let words = NSAttributedString(string: "Drag Loom to Applications", attributes: [
+    let words = NSAttributedString(string: "Drag Nightkite to Applications", attributes: [
         .font: NSFont.systemFont(ofSize: 15, weight: .semibold), .foregroundColor: NSColor(srgbRed: 0.1, green: 0.17, blue: 0.38, alpha: 1),
     ])
     words.draw(at: CGPoint(x: (size.width - words.size().width) / 2, y: 346))

@@ -40,7 +40,7 @@ pub fn gitignore(root: &Path) -> ignore::gitignore::Gitignore {
 
 /// Blocking: walks the folder and asks git. Run it off the daemon's thread.
 /// Folders macOS guards with a privacy prompt. Opening one of them (or a folder in one) is fine: that's asked for.
-/// Walking into them from above (a home folder opened in Loom) isn't, and would ask on every build.
+/// Walking into them from above (a home folder opened in Nightkite) isn't, and would ask on every build.
 fn guarded(root: &Path) -> Vec<std::path::PathBuf> {
     let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return vec![] };
     ["Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public"]

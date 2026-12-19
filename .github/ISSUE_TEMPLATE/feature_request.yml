@@ -1,5 +1,5 @@
 name: Suggest something
-description: An idea for Loom.
+description: An idea for Nightkite.
 labels: [idea]
 body:
   - type: textarea

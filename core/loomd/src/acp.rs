@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chat with an agent that speaks the Agent Client Protocol (agentclientprotocol.com): JSON-RPC 2.0 as lines on its
-//! stdin and stdout. Loom is the client. It declares no file system or terminal of its own, so the agent reads,
-//! writes and runs commands itself, under its own sandbox and rules; Loom shows what it does and answers its
+//! stdin and stdout. Nightkite is the client. It declares no file system or terminal of its own, so the agent reads,
+//! writes and runs commands itself, under its own sandbox and rules; Nightkite shows what it does and answers its
 //! permission requests.
 //!
 //! A conversation: `initialize`, then `session/new` (or `session/load` / `session/resume` for one it has run
@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use super::{cap, diff, now_ms, tail, Chat, Wanted, MAX_LINE, MAX_TEXT};
 
-/// JSON-RPC's "method not found", for requests Loom doesn't serve (it said it has no file system or terminal).
+/// JSON-RPC's "method not found", for requests Nightkite doesn't serve (it said it has no file system or terminal).
 const NOT_FOUND: i64 = -32601;
 /// ACP's "authentication required".
 const AUTH_REQUIRED: i64 = -32000;
@@ -23,7 +23,7 @@ const AUTH_REQUIRED: i64 = -32000;
 /// The ACP side of a chat.
 #[derive(Default)]
 pub struct Acp {
-    /// The agent's name, for what Loom says ("Allow Antigravity to run this command?").
+    /// The agent's name, for what Nightkite says ("Allow Antigravity to run this command?").
     pub name: String,
     /// The line that starts it, for signing in from a terminal (its terminal sign-in method appends to it).
     pub command: String,
@@ -32,7 +32,7 @@ pub struct Acp {
     resume: Option<String>,
     session: Option<String>,
     next: u64,
-    /// Requests Loom sent and is waiting on, by id.
+    /// Requests Nightkite sent and is waiting on, by id.
     pending: HashMap<u64, Pending>,
     /// Messages sent before the conversation was ready, with their images.
     queued: Vec<(String, Vec<ChatImage>)>,
@@ -40,11 +40,11 @@ pub struct Acp {
     can_resume: bool,
     /// The terminal sign-in method's arguments, when it offers one.
     login: Option<Vec<String>>,
-    /// A loaded conversation's replay is being skipped: Loom already shows it.
+    /// A loaded conversation's replay is being skipped: Nightkite already shows it.
     skip_replay: bool,
     /// `initialize` was answered.
     initialized: bool,
-    /// Loom showed this conversation before this start (so a load needn't replay it).
+    /// Nightkite showed this conversation before this start (so a load needn't replay it).
     had_items: bool,
     /// Tool call id → the item showing it.
     tools: HashMap<String, u32>,
@@ -92,7 +92,7 @@ impl Chat {
             json!({
                 "protocolVersion": 1,
                 "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
-                "clientInfo": { "name": "loom", "title": "Loom", "version": env!("CARGO_PKG_VERSION") },
+                "clientInfo": { "name": "loom", "title": "Nightkite", "version": env!("CARGO_PKG_VERSION") },
             }),
             Pending::Initialize,
         );
@@ -186,7 +186,7 @@ impl Chat {
         let has_items = a.had_items;
         let cwd = a.cwd.clone();
         match a.resume.clone() {
-            // Loom still shows it: pick it up without a replay where the agent can.
+            // Nightkite still shows it: pick it up without a replay where the agent can.
             Some(id) if has_items && a.can_resume => a.request("session/resume", json!({ "sessionId": id, "cwd": cwd, "mcpServers": [] }), Pending::Session { load: false }),
             Some(id) if a.can_load => {
                 a.skip_replay = has_items;
@@ -275,7 +275,7 @@ impl Chat {
                 a.session = v["result"]["sessionId"].as_str().map(str::to_string).or_else(|| a.resume.clone().filter(|_| load || a.can_resume));
                 if a.session.is_none() {
                     a.queued.clear();
-                    self.note(format!("{name} started a conversation without naming it, so Loom can’t talk to it."));
+                    self.note(format!("{name} started a conversation without naming it, so Nightkite can’t talk to it."));
                     return Some((SessionState::Idle, String::new()));
                 }
                 a.skip_replay = false;
@@ -353,17 +353,17 @@ impl Chat {
         });
     }
 
-    /// A request from the agent: permission, which waits for you; anything else is refused (Loom said it has no
+    /// A request from the agent: permission, which waits for you; anything else is refused (Nightkite said it has no
     /// file system or terminal, so a well-behaved agent asks for neither).
     fn acp_request(&mut self, method: &str, id: Value, params: &Value) -> Option<(SessionState, String)> {
         if method != "session/request_permission" {
-            self.outbox.push(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": NOT_FOUND, "message": format!("Loom doesn’t provide {method}") } }).to_string());
+            self.outbox.push(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": NOT_FOUND, "message": format!("Nightkite doesn’t provide {method}") } }).to_string());
             return None;
         }
         self.streaming = None;
         let name = self.acp.as_ref()?.name.clone();
         let call = &params["toolCall"];
-        // The call it's about, as Loom knows it, with whatever this request adds.
+        // The call it's about, as Nightkite knows it, with whatever this request adds.
         let known = call["toolCallId"].as_str().and_then(|t| self.acp.as_ref()?.tools.get(t).copied());
         if let Some(item) = known {
             self.acp_tool_update(item, call);
@@ -420,7 +420,7 @@ impl Chat {
                     }
                 }
             }
-            // A replayed conversation's own messages (live, Loom already shows what you sent).
+            // A replayed conversation's own messages (live, Nightkite already shows what you sent).
             Some("user_message_chunk") => {
                 let loading = self.acp.as_ref().is_some_and(|a| a.pending.values().any(|p| matches!(p, Pending::Session { load: true })));
                 if let Some(text) = u["content"]["text"].as_str().filter(|_| loading) {

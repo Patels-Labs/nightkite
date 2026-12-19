@@ -18,7 +18,7 @@ extension EnvironmentValues {
 /// The app, once paired: the system's glass tab bar with Agents, Folders and Mac, and Search apart. A folder opens in
 /// its tab; a session or a diff opens over the tabs, so the tab bar goes and comes back with the push itself rather
 /// than being hidden and shown again around it.
-public struct LoomTabs: View {
+public struct NightkiteTabs: View {
     let remote: Remote
     let forget: () -> Void
 

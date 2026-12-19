@@ -116,7 +116,7 @@ public struct NewAgentSheet: View {
     }
 
     private var foot: String {
-        let place = chosen.map { "Runs in \(Self.tilde($0.path)) on your Mac." } ?? "Open a folder in Loom on your Mac first."
+        let place = chosen.map { "Runs in \(Self.tilde($0.path)) on your Mac." } ?? "Open a folder in Nightkite on your Mac first."
         return chatAllowed ? "\(place) Chat and terminal are the same session: switch any time." : "\(place) Codex runs in its terminal."
     }
 

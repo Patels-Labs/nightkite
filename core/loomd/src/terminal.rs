@@ -118,7 +118,7 @@ impl Terminal {
         let opts = Options {
             shell: program.map(|p| Shell::new(p, args)),
             working_directory: cwd.map(Into::into),
-            env: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Loom")]
+            env: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Nightkite")]
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .chain(env)

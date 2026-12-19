@@ -1,4 +1,4 @@
-# Loom research: Orca and Herdr
+# Nightkite research: Orca and Herdr
 
 Date: 7 December 2026. Sources: shallow clone of `stablyai/orca` (v1.4.214, 50 commits to 7 Dec 2026), a full clone of `herdrdev/herdr` (v0.9.5, 1,889 commits), and `herdrdev/herdr-app` (v0.1.20, last 200 commits). Paths below are relative to each repo. Nothing was built or run, so the performance notes come from the code, not measurements.
 
@@ -21,7 +21,7 @@ The rest of this report covers the TUI where noted, because that is where the ag
 ## 1. Feature sets
 
 ### What an ADE needs
-1. Agents running in the folder you choose. Loom is folder-first, like the Claude Code app: no worktree per agent; the agents create and switch branches themselves.
+1. Agents running in the folder you choose. Nightkite is folder-first, like the Claude Code app: no worktree per agent; the agents create and switch branches themselves.
 2. A real terminal per agent.
 3. Knowing each agent's state: working, needs you, done or failed.
 4. Being told when one needs you, and answering it fast.
@@ -53,12 +53,12 @@ Everything else is extra.
 
 **Only Herdr has:** a UI made of agent-editable JS mods (app), usage telemetry on by default (app, `README.md:98`), a light core, PTYs that survive an upgrade through fd handoff, regex detection manifests, a client/server split with screen deltas, and a socket API with `agent wait --until`.
 
-### Triage for Loom
+### Triage for Nightkite
 
 **Core (v1)**
 | Feature | Why |
 |---|---|
-| Folders: open a folder, run agents in it, show its branch read-only. No worktrees, branch pickers or setup scripts | The basic unit of the product. Agents already handle branching, so Loom stays out of git |
+| Folders: open a folder, run agents in it, show its branch read-only. No worktrees, branch pickers or setup scripts | The basic unit of the product. Agents already handle branching, so Nightkite stays out of git |
 | **Chat view for Claude Code and Codex** (like the Claude app): folded tool calls, edit cards, plan, permission cards, a composer with mode, model and context. Chat and terminal are the same session; switch any time | The hero. Orca proves it (Agent SDK on the user's own `claude`; `codex app-server` for Codex). Terminals alone feel like a tmux skin |
 | Two fixed panels: agents on the left, the folder's Files tree on the right; nothing swaps in place. The panels answer the active (or hovered) tab: an agent's tab brings forward the files it touched, a file's tab names the agent that edited it. Each file shows which agent is touching it and its changed state | Navigation every IDE has; with several agents in one folder it also answers "who is where" without a switch |
 | Native terminal per agent | Both apps have it; "any command" agents are terminal-only |
@@ -71,7 +71,7 @@ Everything else is extra.
 | Usage and rate-limit meters for Claude and Codex (5-hour and weekly windows, reset times) | Basic functionality; sources in architecture.md, "Chat sessions, usage, search and archive" |
 | Search every session, archived ones too | Basic functionality; SQLite FTS5 over transcripts |
 | Archive, never auto-delete: inactive sessions archive after a time you choose (Never, 1, 3, 7, 30 days); archived stay searchable; only you delete, optionally after a further period | Nothing is lost by default |
-| Review: the folder's working-tree changes, each file labelled with the agent whose hooks reported editing it; notes sent back to the agent; "Ask agent to commit" (the agent commits, branches and opens PRs) | Getting work reviewed without Loom owning git |
+| Review: the folder's working-tree changes, each file labelled with the agent whose hooks reported editing it; notes sent back to the agent; "Ask agent to commit" (the agent commits, branches and opens PRs) | Getting work reviewed without Nightkite owning git |
 | Agents survive app quit, crash and update (separate daemon) | Orca and Herdr both treat this as essential |
 | Command palette, Settings, session restore | Table stakes |
 | Auto-update (Sparkle, as in Glint); keep the Mac awake while agents work | Both apps have them; both are small |
@@ -90,10 +90,10 @@ Everything else is extra.
 | Embedded browser | Large dependency (WebKit view plus tooling) |
 | Theme import from Ghostty, Kitty and Warp | Settings polish |
 | Sounds on state changes (Herdr) | Notifications cover it; a single option later |
-| MCP server and skills management (Orca) | Agents manage their own MCP config; Loom shouldn't own it |
+| MCP server and skills management (Orca) | Agents manage their own MCP config; Nightkite shouldn't own it |
 | Multiple accounts per agent (Orca) | Agents handle sign-in themselves |
 | Port forwarding and localhost labels (Orca) | Only matters with remote hosts |
-| Public socket API for agents to drive Loom (Herdr) | The `loom` CLI covers hooks; a fuller API waits for the core to settle |
+| Public socket API for agents to drive Nightkite (Herdr) | The `loom` CLI covers hooks; a fuller API waits for the core to settle |
 
 **Leave out**
 | Feature | Why |
@@ -170,10 +170,10 @@ Everything else is extra.
 | A HIGH CVE in the SQL proxy image | `cloud/docs/relay-security-2026-10-21.md:86` |
 
 ### 2.4 The other two "relays" (internal)
-- **Provider relay ("kept relay").** A daemon owns agent processes so chats survive Orca quitting or updating. Output is spooled to disk, and a client reattaches from the last acknowledged line. Loom gets this for free from its daemon design (architecture §1).
+- **Provider relay ("kept relay").** A daemon owns agent processes so chats survive Orca quitting or updating. Output is spooled to disk, and a client reattaches from the last acknowledged line. Nightkite gets this for free from its daemon design (architecture §1).
 - **SSH legacy relay.** Compatibility shims, scheduled for deletion on 15 Jan 2027. Ignore it.
 
-### 2.5 Loom's Relay
+### 2.5 Nightkite's Relay
 Built to be at least as capable, more reliable, and native.
 
 **Capabilities**
@@ -202,7 +202,7 @@ QUIC (`quinn`) carries both paths, so a phone moving from Wi-Fi to cellular migr
 **The relay server is dumb**
 - A separate open-source project, `loom-relay`: one stateless Rust binary (estimated at 1–2k lines) that splices two QUIC streams by an opaque routing token.
 - No database and no accounts, unlike Orca's relay (Postgres, ~44 tables, hosted at `relay.onorca.dev`).
-- **Users host it themselves**: a single binary or `docker run loom/relay` on any small VPS, home server or Tailscale node. Loom has no default server, so Relay costs us nothing to run. Settings → Relay: "Direct only" or "Through a relay" plus the server URL and a Test button.
+- **Users host it themselves**: a single binary or `docker run loom/relay` on any small VPS, home server or Tailscale node. Nightkite has no default server, so Relay costs us nothing to run. Settings → Relay: "Direct only" or "Through a relay" plus the server URL and a Test button.
 - Because the relay only forwards sealed bytes, hosting a public one later is cheap (bandwidth only). We would do it only if usage shows it stays negligible.
 - Abuse limits: per-token rate and bytes.
 
@@ -216,7 +216,7 @@ QUIC (`quinn`) carries both paths, so a phone moving from Wi-Fi to cellular migr
 **Phone client**
 - A SwiftUI iOS app sharing the Swift protocol package.
 - "Needs you" push notifications while the phone is asleep need APNs, which needs our signing key, so a self-hosted relay can't send them by itself. Phase 2 of Relay: a tiny push forwarder we host (content-free wake-ups only), or local notifications while the app is connected.
-- Another Mac connects using Loom itself.
+- Another Mac connects using Nightkite itself.
 
 ---
 
@@ -251,8 +251,8 @@ QUIC (`quinn`) carries both paths, so a phone moving from Wi-Fi to cellular migr
 
 **The shallow history doesn't show a single "broken" commit.** The case rests on the workaround volume above.
 
-### Lessons for Loom
-1. **Never automate by typing into a TUI.** Loom sends keystrokes only when you press keys, or send one note to an idle agent (confirmed by its echo). Prompts are answered through the agent's own hook protocol.
+### Lessons for Nightkite
+1. **Never automate by typing into a TUI.** Nightkite sends keystrokes only when you press keys, or send one note to an idle agent (confirmed by its echo). Prompts are answered through the agent's own hook protocol.
 2. **No LLM-enforced protocols.** If a guarantee matters, code or the OS enforces it, not a preamble.
 3. **No cloud dependency in the core.**
 4. **If we revisit orchestration later,** use a structured channel (MCP or ACP) and give the coordinator tools, not a mailbox in the terminal.
@@ -276,7 +276,7 @@ QUIC (`quinn`) carries both paths, so a phone moving from Wi-Fi to cellular migr
 
 The TUI `herdr` shows the same strain in plain theming: `8734523` (unreadable on light terminals), `3f5032c`, and CHANGELOG entries for invisible rows.
 
-**Loom's rule**
+**Nightkite's rule**
 - Appearance is accent, theme and font size.
 - Layout choices are a few native options (Grid/Focus).
 - Nothing the app draws is loaded from files an agent can edit.
@@ -284,7 +284,7 @@ The TUI `herdr` shows the same strain in plain theming: `8734523` (unreadable on
 ### State detection: what both projects learned
 Herdr tried hooks for state and pulled back. Claude Code and Codex hooks now report only session identity, and Devin and Copilot stay screen-detected "because … hooks do not cover every permission cancellation and user interrupt transition" (`herdr/CHANGELOG.md:11, 618, 708`). Orca keeps hooks but lets OSC status override a hook that has been silent for 2 minutes.
 
-So Loom treats hooks as **events** (a prompt appeared, a turn ended), never as the only source of **state**. Screen/OSC detection cross-checks every transition hooks are known to miss: interrupts, cancelled prompts and crashes.
+So Nightkite treats hooks as **events** (a prompt appeared, a turn ended), never as the only source of **state**. Screen/OSC detection cross-checks every transition hooks are known to miss: interrupts, cancelled prompts and crashes.
 
 ---
 
@@ -336,7 +336,7 @@ So Loom treats hooks as **events** (a prompt appeared, a turn ended), never as t
 - Some agents self-report over the socket.
 - For Claude Code and Codex, hooks are now used only to capture the session ID. State comes from the screen.
 
-**Worktrees:** clean argv builders around `git worktree` (`src/worktree.rs`). Loom does not use worktrees (folder-first), so this is not reused.
+**Worktrees:** clean argv builders around `git worktree` (`src/worktree.rs`). Nightkite does not use worktrees (folder-first), so this is not reused.
 
 **IPC**
 - Public: newline-delimited JSON over a Unix socket.
@@ -374,8 +374,8 @@ So Loom treats hooks as **events** (a prompt appeared, a turn ended), never as t
 | Herdr | `src/detect/manifests/*.toml` and the matching rules in `src/detect/manifest.rs` | Port as a fallback detector for agents without hooks. Apache-2.0: mark ported files. |
 | Herdr | The porcelain status parser; `src/agent_resume.rs` session-ID resume; the atomic writer and snapshot rotation | Port the logic |
 | Herdr | macOS foreground-process probing (`src/platform/macos.rs`) | Port the logic |
-| Orca | Hook payload shapes and the OSC 7501 status protocol | Compatible, so agents configured for one work with Loom |
-| Orca | Relay limits and lessons (frame caps, watermarks, retry schedules) | As references only. Loom's Relay is a new design. |
+| Orca | Hook payload shapes and the OSC 7501 status protocol | Compatible, so agents configured for one work with Nightkite |
+| Orca | Relay limits and lessons (frame caps, watermarks, retry schedules) | As references only. Nightkite's Relay is a new design. |
 | Orca | `native/orca-terminal-host` framing ideas | Reference |
 
 Nothing visual is reused: no layouts, icons, colours or copy.
@@ -384,13 +384,13 @@ Nothing visual is reused: no layouts, icons, colours or copy.
 
 ## 6. Backend pieces: port, or replace with something faster
 
-| Job | Orca | Herdr | Loom (Rust) |
+| Job | Orca | Herdr | Nightkite (Rust) |
 |---|---|---|---|
 | PTY | Rust host, or node-pty | portable-pty (patched) | `rustix`/`nix` `openpty` + `posix_spawn` directly; one `kqueue` loop for all PTYs instead of a thread per pane |
 | VT parsing and terminal state | xterm.js (renderer) + `@xterm/headless` (daemon) | libghostty-vt (Zig) | `alacritty_terminal`: pure Rust, cargo only, no Zig. libghostty-vt is the upgrade path if we hit parser gaps. |
 | Rendering | WebGL in Chromium | ratatui | Native Metal grid renderer in Swift (architecture §2) |
 | File watching | Rust sidecar (`notify`) + `@parcel/watcher` | Polling git status | FSEvents through `notify`, one stream per repo, coalesced 50 ms, in the daemon |
-| Git status, diff, blobs | git CLI | git CLI, polled every 1.5 s | `gix` for status, refs, blobs and diffs, triggered by FSEvents not timers. Loom only reads git (branch, status, diffs); agents do the writing. |
+| Git status, diff, blobs | git CLI | git CLI, polled every 1.5 s | `gix` for status, refs, blobs and diffs, triggered by FSEvents not timers. Nightkite only reads git (branch, status, diffs); agents do the writing. |
 | Diffs | Monaco | none | `imara-diff` (histogram), word-level diffs on demand |
 | Highlighting | Monaco tokenizers | none | `tree-sitter` + `tree-sitter-highlight` in the daemon, visible range first |
 | State detection | Hooks + OSC 7501; 2 min override | 300–500 ms regex ticks | Hooks first (blocking permission hook for Claude Code); OSC 9/777/7501; Herdr-style manifests run *on output events*, not on timers |

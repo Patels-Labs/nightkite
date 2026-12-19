@@ -30,11 +30,11 @@ const sky = (s) => svg(`${blur}<defs><linearGradient id="s" x1="0" y1="0" x2=".2
 
 const MONO = { sky: ['#000000', '#080808', '#181818'], glow: '#303030', far: '#3A3A3A', near: '#5C5C5C', stars: .45 };
 const ICONS = {
-  Loom: { light: { sky: ['#0A1250', '#1B3BC6', '#5B97FF'], glow: '#A9C8FF', far: '#7FA6FF', near: '#E3ECFF' },
+  Nightkite: { light: { sky: ['#0A1250', '#1B3BC6', '#5B97FF'], glow: '#A9C8FF', far: '#7FA6FF', near: '#E3ECFF' },
     dark: { sky: ['#03061F', '#0B1A63', '#1E3F9E'], glow: '#5D86E8', lit: .5, far: '#3557B8', near: '#7C9BE6' } },
-  LoomPreview: { light: { sky: ['#150B4A', '#3A1FA0', '#7A3FD0'], glow: '#FF7BA8', far: '#8C6BE8', near: '#D2C2FF' },
+  NightkitePreview: { light: { sky: ['#150B4A', '#3A1FA0', '#7A3FD0'], glow: '#FF7BA8', far: '#8C6BE8', near: '#D2C2FF' },
     dark: { sky: ['#0A0426', '#22105F', '#4A2390'], glow: '#B4507E', lit: .5, far: '#5B40B0', near: '#8F78DB' } },
-  LoomDev: { light: { sky: ['#101114', '#2A2D35', '#5A606E'], glow: '#A8AFBF', lit: .5, far: '#7C8392', near: '#D9DDE6' },
+  NightkiteDev: { light: { sky: ['#101114', '#2A2D35', '#5A606E'], glow: '#A8AFBF', lit: .5, far: '#7C8392', near: '#D9DDE6' },
     dark: { sky: ['#050506', '#17191E', '#343842'], glow: '#6A7080', lit: .45, far: '#4A4F5B', near: '#868D9C' } },
 };
 for (const name in ICONS) {

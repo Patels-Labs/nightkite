@@ -2,7 +2,7 @@
 import Shuttle
 import SwiftUI
 
-/// Folders, the second tab: every folder open in Loom on the Mac, its branch, its agents and what's changed.
+/// Folders, the second tab: every folder open in Nightkite on the Mac, its branch, its agents and what's changed.
 public struct FoldersView: View {
     let remote: Remote
     @Environment(\.go) private var go
@@ -12,13 +12,13 @@ public struct FoldersView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Header(title: "Folders", subtitle: "Open in Loom on \(remote.macName)")
+                Header(title: "Folders", subtitle: "Open in Nightkite on \(remote.macName)")
                 VStack(spacing: 12) {
                     ForEach(remote.folders) { f in
                         Button { go(.folder(f.id)) } label: { card(f) }.buttonStyle(Pressable())
                     }
                 }
-                Text(remote.folders.isEmpty ? "Open a folder in Loom on your Mac and it shows here." : "Add and remove folders in Loom on your Mac.")
+                Text(remote.folders.isEmpty ? "Open a folder in Nightkite on your Mac and it shows here." : "Add and remove folders in Nightkite on your Mac.")
                     .font(P.foot).foregroundStyle(P.secondary).padding(.horizontal, 16)
             }
             .padding(.horizontal, 16)
@@ -118,7 +118,7 @@ public struct FolderView: View {
                 }
             }
         } else {
-            Gone(text: "This folder is no longer open in Loom on your Mac.")
+            Gone(text: "This folder is no longer open in Nightkite on your Mac.")
         }
     }
 

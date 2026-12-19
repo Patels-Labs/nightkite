@@ -141,7 +141,7 @@ public final class Remote {
     static func words(_ error: any Error) -> String {
         switch error {
         case let e as ShuttleError:
-            if case .versionMismatch = e { return "Loom on your Mac is a different version. Update both to the same one." }
+            if case .versionMismatch = e { return "Nightkite on your Mac is a different version. Update both to the same one." }
             return e.description
         default: return (error as NSError).localizedDescription
         }

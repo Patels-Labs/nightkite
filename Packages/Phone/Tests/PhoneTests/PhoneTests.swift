@@ -68,10 +68,10 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
 }
 
 @Test func pairingLinksKeepNoSecretAfterUse() {
-    let link = "loom://pair?key=ab&secret=cd&port=7347&hosts=1.2.3.4&name=Mac%20mini"
+    let link = "nightkite://pair?key=ab&secret=cd&port=7347&hosts=1.2.3.4&name=Mac%20mini"
     var c = URLComponents(string: link)!
     c.queryItems = c.queryItems?.filter { $0.name != "secret" }
-    #expect(c.string == "loom://pair?key=ab&port=7347&hosts=1.2.3.4&name=Mac%20mini")
+    #expect(c.string == "nightkite://pair?key=ab&port=7347&hosts=1.2.3.4&name=Mac%20mini")
     #expect(c.queryItems?.first { $0.name == "name" }?.value == "Mac mini")
 }
 

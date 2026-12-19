@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! loomd: Loom's daemon. Owns terminals (and later agents) so they outlive any window.
+//! loomd: Nightkite's daemon. Owns terminals (and later agents) so they outlive any window.
 //! Usage: loomd [--socket PATH] | loomd --self-test
 
 mod agents;
@@ -185,7 +185,7 @@ fn fail(msg: &str) -> ExitCode {
 
 fn default_socket() -> PathBuf {
     let home = std::env::var_os("HOME").unwrap_or_default();
-    Path::new(&home).join("Library/Application Support/Loom/loomd.sock")
+    Path::new(&home).join("Library/Application Support/Nightkite/loomd.sock")
 }
 
 /// `takeover`: a daemon already on `socket` hands over its terminals (or, one too old to, is stopped) and this one
@@ -1397,7 +1397,7 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         }
         if session.agent == Agent::Claude {
             let loomd = std::env::current_exe().map_err(|e| format!("can't find loomd: {e}"))?;
-            // Loom's statusline reads the rate limits, then shows yours.
+            // Nightkite's statusline reads the rate limits, then shows yours.
             let yours = limits::user_statusline(Path::new(&cwd));
             env.push(("LOOM_SETTINGS".into(), hooks::settings(&loomd, yours.as_ref())));
             if let Some(cmd) = yours.as_ref().and_then(|v| v["command"].as_str()) {
@@ -1461,7 +1461,7 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
 }
 
 /// The command line for an agent session, or None for a plain login shell.
-/// ponytail: Codex resume reopens the newest session; `codex resume <id>` once Loom records Codex's own id.
+/// ponytail: Codex resume reopens the newest session; `codex resume <id>` once Nightkite records Codex's own id.
 fn agent_command(s: &Session, resume: bool, prompt: Option<&str>) -> Option<String> {
     // The prompt rides in $LOOM_PROMPT, so no shell (sh, zsh, fish) parses its text.
     let prompt = if prompt.is_some() { " -- \"$LOOM_PROMPT\"" } else { "" };

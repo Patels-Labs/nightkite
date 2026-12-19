@@ -146,7 +146,7 @@ public final class DaemonConnection: @unchecked Sendable {
 /// Finds or starts the daemon. The daemon outlives the app; the app is just a client.
 public enum DaemonLauncher {
     public static var defaultSocket: String {
-        FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Loom/loomd.sock").path
+        FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Nightkite/loomd.sock").path
     }
 
     /// Connects to a running daemon, or spawns `helper` detached (its own session) and waits for it.
@@ -186,9 +186,9 @@ public enum DaemonLauncher {
         for _ in 0..<100 where kill(pid, 0) == 0 { usleep(20_000) }
     }
 
-    /// `posix_spawn` with `POSIX_SPAWN_SETSID`, stdio to /dev/null and stderr to ~/Library/Logs/Loom/loomd.log.
+    /// `posix_spawn` with `POSIX_SPAWN_SETSID`, stdio to /dev/null and stderr to ~/Library/Logs/Nightkite/loomd.log.
     public static func spawn(helper: URL, socket: String, takeover: Bool = false) throws {
-        let logs = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Loom")
+        let logs = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Nightkite")
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions); defer { posix_spawn_file_actions_destroy(&actions) }

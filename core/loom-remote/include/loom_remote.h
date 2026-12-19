@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The device's end of Loom's Relay, from the loom-remote crate (core/loom-remote/src/ffi.rs).
+// The device's end of Nightkite's Relay, from the loom-remote crate (core/loom-remote/src/ffi.rs).
 // Every call blocks: make them off the main thread.
 #pragma once
 #include <stdbool.h>
@@ -16,7 +16,7 @@ typedef struct {
 // A new private key for this device: 32 bytes. Keep it in the Keychain.
 void loom_new_key(uint8_t private_key[32]);
 
-// Reaches the Mac in a loom://pair link and runs the handshake: pairing (with the link's one-time code) or
+// Reaches the Mac in a nightkite://pair link and runs the handshake: pairing (with the link's one-time code) or
 // connecting as a paired device. Null on failure, with out->error. `out` must not be null.
 // The returned link is freed by exactly one of loom_verdict or loom_link_free, never both.
 LoomLink *loom_dial(const char *url, const uint8_t private_key[32], const char *name, bool pair, LoomResult *out);

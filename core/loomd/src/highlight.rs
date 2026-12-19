@@ -5,7 +5,7 @@
 //!
 //! Requests on stdin: `u32 rev | u16 len | extension | u32 len | text`. Each reply on stdout: `u32 rev | u32 count`,
 //! then per span `u32 start, u32 end` (UTF-16 offsets, as AppKit counts) and `u8 kind` ([`KINDS`]); count 0 for a
-//! language Loom doesn't have. All little-endian. It exits when stdin closes.
+//! language Nightkite doesn't have. All little-endian. It exits when stdin closes.
 //! ponytail: whole-file and not incremental; a reparse per edit is milliseconds for source-sized files.
 
 use std::io::{Read, Write};
@@ -14,7 +14,7 @@ use std::process::ExitCode;
 
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
 
-/// Capture names Loom colours, and the kind each becomes: 0 keyword, 1 type, 2 function, 3 string, 4 comment
+/// Capture names Nightkite colours, and the kind each becomes: 0 keyword, 1 type, 2 function, 3 string, 4 comment
 /// (the design's `kw`, `ty`, `fn`, `st`, `cm`). Names match by prefix, so `function.method` is a function.
 const KINDS: &[(&str, u8)] = &[
     ("keyword", 0),
@@ -71,7 +71,7 @@ fn config(ext: &str) -> Option<HighlightConfiguration> {
 }
 
 /// Spans for `text` in the language of `ext`: `(start, end, kind)` in UTF-16 offsets, in order, not overlapping.
-/// Compiled grammars by extension (`None`: not one Loom has), kept for the life of the process.
+/// Compiled grammars by extension (`None`: not one Nightkite has), kept for the life of the process.
 #[derive(Default)]
 pub struct Grammars(HashMap<String, Option<HighlightConfiguration>>);
 

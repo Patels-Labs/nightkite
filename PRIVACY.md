@@ -1,11 +1,11 @@
 # Privacy
 
-Loom, for Mac and iPhone, collects nothing. There's no account, no analytics, no advertising and no tracking, and nothing you do in it reaches its developer.
+Nightkite, for Mac and iPhone, collects nothing. There's no account, no analytics, no advertising and no tracking, and nothing you do in it reaches its developer.
 
 ## On your Mac
 
-- Your sessions stay on your Mac, in Loom's store and the agents' own files.
-- Loom checks GitHub for updates, which you can turn off in Settings › About. GitHub sees that request as it would any visit.
+- Your sessions stay on your Mac, in Nightkite's store and the agents' own files.
+- Nightkite checks GitHub for updates, which you can turn off in Settings › About. GitHub sees that request as it would any visit.
 - The agents you run (Claude Code and others) talk to their makers' services, under those makers' terms and privacy policies, as they would in your terminal.
 
 ## On your iPhone
@@ -21,4 +21,4 @@ If you've chosen to share analytics with app developers in iOS or macOS, Apple m
 
 ## Questions
 
-Open an issue at [github.com/Patels-Labs/loom](https://github.com/Patels-Labs/loom/issues). For anything private, use [SECURITY.md](SECURITY.md). If this policy changes, the change is in this file's history.
+Open an issue at [github.com/Patels-Labs/nightkite](https://github.com/Patels-Labs/nightkite/issues). For anything private, use [SECURITY.md](SECURITY.md). If this policy changes, the change is in this file's history.

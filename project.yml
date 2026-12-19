@@ -1,5 +1,5 @@
-# Source of truth for Loom.xcodeproj. Regenerate with: xcodegen
-name: Loom
+# Source of truth for Nightkite.xcodeproj. Regenerate with: xcodegen
+name: Nightkite
 options:
   bundleIdPrefix: com.heetpatel
   deploymentTarget:
@@ -26,18 +26,18 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
     ARCHS: arm64
 targets:
-  Loom:
+  Nightkite:
     type: application
     platform: macOS
     scheme: {}   # build.sh builds this scheme; don't rely on Xcode autocreating it
     sources:
-      - path: Sources/Loom
+      - path: Sources/Nightkite
         type: syncedFolder           # new files show up in Xcode without regenerating
-      - path: Resources/Loom.icon          # Stable (Release)
+      - path: Resources/Nightkite.icon          # Stable (Release)
         buildPhase: resources
-      - path: Resources/LoomDev.icon       # Debug: what you see while developing
+      - path: Resources/NightkiteDev.icon       # Debug: what you see while developing
         buildPhase: resources
-      - path: Resources/LoomPreview.icon   # Preview builds, when we cut them
+      - path: Resources/NightkitePreview.icon   # Preview builds, when we cut them
         buildPhase: resources
     dependencies:
       - package: Shuttle
@@ -55,7 +55,7 @@ targets:
           I="$DEVELOPER_DIR/../Applications/Icon Composer.app/Contents/Executables/ictool"
           O="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/IconPreviews"
           rm -rf "$O"; mkdir -p "$O"   # nothing left from an older build ships
-          for n in Loom LoomPreview LoomDev; do
+          for n in Nightkite NightkitePreview NightkiteDev; do
             "$I" "$PROJECT_DIR/Resources/$n.icon" --export-image --output-file "$O/$n.png" --platform macOS --rendition Default --width 256 --height 256 --scale 2 > /dev/null
           done
     postCompileScripts:
@@ -75,22 +75,22 @@ targets:
     settings:
       base:
         ENABLE_USER_SCRIPT_SANDBOXING: NO   # the loomd phase runs cargo over the repo
-        PRODUCT_BUNDLE_IDENTIFIER: com.heetpatel.loom
-        PRODUCT_NAME: Loom
+        PRODUCT_BUNDLE_IDENTIFIER: com.heetpatel.nightkite
+        PRODUCT_NAME: Nightkite
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_FILE: Resources/Loom-Info.plist   # Sparkle's keys; Xcode merges in the generated ones
+        INFOPLIST_FILE: Resources/Nightkite-Info.plist   # Sparkle's keys; Xcode merges in the generated ones
         # Updates: the EdDSA public key from Sparkle's generate_keys (its private half stays in the login keychain).
-        # Empty (Debug), Loom never checks for updates and hides Check for Updates…, as a dev build should.
+        # Empty (Debug), Nightkite never checks for updates and hides Check for Updates…, as a dev build should.
         SPARKLE_PUBLIC_KEY: ""
-        INFOPLIST_KEY_CFBundleDisplayName: Loom
+        INFOPLIST_KEY_CFBundleDisplayName: Nightkite
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 Heet Patel · Apache License 2.0"
         # Every icon ships, so Settings → General can switch between them.
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Loom LoomPreview LoomDev"
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Nightkite NightkitePreview NightkiteDev"
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
       configs:
         Debug:
-          ASSETCATALOG_COMPILER_APPICON_NAME: LoomDev
+          ASSETCATALOG_COMPILER_APPICON_NAME: NightkiteDev
           # A stable signature, so macOS remembers what you allowed (folder access) across rebuilds; ad-hoc
           # signing changes with every build and asks again. Release keeps its own signing.
           CODE_SIGN_STYLE: Manual
@@ -98,35 +98,35 @@ targets:
           DEVELOPMENT_TEAM: XS64NY3897
         Release:
           SPARKLE_PUBLIC_KEY: "6xvcDp0wDE7+cgQN+zA/mg7NUFlUFwHJ3mYuMzjU4xc="   # keychain account "loom"
-          ASSETCATALOG_COMPILER_APPICON_NAME: Loom   # LoomPreview for a preview build
+          ASSETCATALOG_COMPILER_APPICON_NAME: Nightkite   # NightkitePreview for a preview build
 
-  # Loom on iPhone: a window onto your Mac's agents over Relay. Its connection is the Rust core in core/loom-remote,
+  # Nightkite on iPhone: a window onto your Mac's agents over Relay. Its connection is the Rust core in core/loom-remote,
   # built for the phone before the Swift sources and linked as a static library (C functions, loom_remote.h).
-  LoomPhone:
+  NightkitePhone:
     type: application
     platform: iOS
     scheme: {}
     sources:
-      - path: Sources/LoomPhone
+      - path: Sources/NightkitePhone
         type: syncedFolder
-      - path: Resources/Loom.icon
+      - path: Resources/Nightkite.icon
         buildPhase: resources
     dependencies:
       - package: Phone
       - package: Shuttle
     info:
-      path: Resources/LoomPhone-Info.plist
+      path: Resources/NightkitePhone-Info.plist
       properties:
-        CFBundleDisplayName: Loom
+        CFBundleDisplayName: Nightkite
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NSCameraUsageDescription: Loom scans the pairing code your Mac shows.
-        NSLocalNetworkUsageDescription: Loom reaches your Mac directly when you're on the same network.
+        NSCameraUsageDescription: Nightkite scans the pairing code your Mac shows.
+        NSLocalNetworkUsageDescription: Nightkite reaches your Mac directly when you're on the same network.
         UILaunchScreen: { UIColorName: LaunchBlue }   # the icon's blue: the opening starts on it
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         CFBundleURLTypes:
-          - CFBundleURLName: com.heetpatel.loom.pair
-            CFBundleURLSchemes: [loom]
+          - CFBundleURLName: com.heetpatel.nightkite.pair
+            CFBundleURLSchemes: [nightkite]
     preBuildScripts:
       - name: Build loom-remote
         basedOnDependencyAnalysis: false
@@ -140,13 +140,14 @@ targets:
           env -u SDKROOT -u PLATFORM_NAME IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked -q -p loom-remote --release --target "$T"
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.heetpatel.loom.phone
-        PRODUCT_NAME: Loom
+        PRODUCT_BUNDLE_IDENTIFIER: com.heetpatel.nightkite.phone
+        CODE_SIGN_ENTITLEMENTS: Resources/NightkitePhone.entitlements   # reads what it saved as Loom: the pairing
+        PRODUCT_NAME: Nightkite
         TARGETED_DEVICE_FAMILY: "1"
-        ASSETCATALOG_COMPILER_APPICON_NAME: Loom
+        ASSETCATALOG_COMPILER_APPICON_NAME: Nightkite
         ENABLE_USER_SCRIPT_SANDBOXING: NO   # the loom-remote phase runs cargo over the repo
         ENABLE_HARDENED_RUNTIME: NO
-        SWIFT_OBJC_BRIDGING_HEADER: Sources/LoomPhone/LoomRemote.h
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/NightkitePhone/LoomRemote.h
         HEADER_SEARCH_PATHS: $(PROJECT_DIR)/core/loom-remote/include
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(PROJECT_DIR)/target/aarch64-apple-ios/release
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(PROJECT_DIR)/target/aarch64-apple-ios-sim/release

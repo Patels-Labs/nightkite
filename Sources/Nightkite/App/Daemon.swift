@@ -1,0 +1,457 @@
+// SPDX-License-Identifier: Apache-2.0
+import AppKit
+import Darwin
+import Foundation
+import Shuttle
+
+/// A terminal's grid. Screen frames patch it on Shuttle's read thread as they arrive; the view draws its latest
+/// state on the main thread, at most one draw queued at a time, so a flood never backs up the main queue.
+final class Screen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var grid = Grid()
+    private var drawQueued = false
+    private(set) var appliedAt: CFTimeInterval = 0
+
+    /// True when the caller should queue a draw.
+    func apply(_ payload: Data) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard grid.apply(payload) else { return false }
+        appliedAt = CACurrentMediaTime()
+        defer { drawQueued = true }
+        return !drawQueued
+    }
+
+    func take() -> Grid {
+        lock.lock(); defer { lock.unlock() }
+        drawQueued = false
+        return grid
+    }
+}
+
+/// The app's one connection to loomd, shared by every view: requests, terminal screens, and a live copy of the
+/// daemon's folders and sessions (the daemon is the source of truth; this mirrors it).
+@MainActor @Observable
+final class Daemon {
+    static let shared = Daemon()
+
+    enum Event { case draw(Grid, appliedAt: CFTimeInterval), exited, disconnected }
+    typealias Handler = (Event) -> Void
+
+    /// Where Nightkite keeps its daemon and looks for other editors' records: your home, or `LOOM_HOME` (a stand-in
+    /// home, for demos and recordings that mustn't show your own folders).
+    nonisolated static let home: URL = ProcessInfo.processInfo.environment["LOOM_HOME"]
+        .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+        ?? FileManager.default.homeDirectoryForCurrentUser
+
+    /// A path with Nightkite's home (above) as `~`.
+    nonisolated static func tilde(_ path: String) -> String {
+        let h = home.path
+        return path == h ? "~" : path.hasPrefix(h + "/") ? "~" + path.dropFirst(h.count) : path
+    }
+
+    /// Where this build's daemon lives. Debug and the bench get their own, so they never touch your real sessions.
+    nonisolated static let socket: String = {
+        let support = home.appending(path: "Library/Application Support/Nightkite")
+        if Bench.latencyRequested { return FileManager.default.temporaryDirectory.appending(path: "loom-bench-\(getpid())/loomd.sock").path }
+        #if DEBUG
+        let path = support.appending(path: "loomd-dev.sock").path
+        #else
+        let path = support.appending(path: "loomd.sock").path
+        #endif
+        // A Unix socket's path is at most 103 bytes; a deep LOOM_HOME passes that and the daemon can't be reached.
+        if path.utf8.count > 103 { print("Nightkite: LOOM_HOME is too long for the daemon's socket (\(path.utf8.count) bytes, max 103): \(path)") }
+        return path
+    }()
+
+    private(set) var folders: [Folder] = []
+    private(set) var sessions: [Session] = []
+    private(set) var connected = false
+    /// Counts connections, so views know to reattach after a reconnect.
+    private(set) var connection = 0
+    /// The first `state` has arrived: folders and sessions are real, not just empty.
+    private(set) var loaded = false
+    /// Files of the folders someone is looking at (`watch`), kept current by the daemon.
+    private(set) var files: [UInt32: FolderFiles] = [:]
+    @ObservationIgnored private var watched: [UInt32: Int] = [:]
+    /// Conversations of the chat sessions someone is looking at (`follow`), by session id, in item order.
+    private(set) var chats: [String: [ChatItem]] = [:]
+    /// What each followed chat's agent offers (models, effort, modes, commands) and how full its context is.
+    private(set) var chatInfo: [String: ChatInfo] = [:]
+    @ObservationIgnored private var followed: [String: Int] = [:]
+    /// Terminals' last lines, for the overview's tiles (`peek`).
+    private(set) var peeks: [UInt32: [String]] = [:]
+
+    /// Asks for a terminal's text; it arrives in `peeks`.
+    func peek(_ terminal: UInt32) { conn?.send(.peek(id: terminal)) }
+
+    /// Days before a quiet session that isn't running is archived; 0: never. The daemon keeps it.
+    private(set) var archiveAfter: UInt32 = 7
+    /// Agents run from a path you chose, not the PATH.
+    private(set) var agentPaths: [Agent: String] = [:]
+    /// The ACP agents Nightkite can start: those it knows, then yours.
+    private(set) var agents: [AcpAgent] = []
+    /// Claude's rate limits as it last reported them (empty: not yet).
+    private(set) var limits: [Limit] = []
+    /// Relay as loomd last sent it (nil: not yet).
+    private(set) var relay: Relay?
+    struct Relay: Equatable {
+        var connect: Bool, answer: Bool
+        /// The port it listens on; nil while it can't (off, or the port is taken).
+        var port: UInt16?
+        var devices: [RelayDevice]
+        /// The digits of the device waiting for your answer, while one is.
+        var pairing: String?
+        /// The relay server (`token@host:port`), whether this Mac is waiting on it now, and why it last couldn't.
+        var server: String?
+        var reached = false
+        var problem: String?
+    }
+    /// A device that used the pairing code, waiting for you to compare its digits.
+    var pairing: Pairing?
+    struct Pairing: Equatable { let name: String, digits: String }
+    /// The running daemon's process id, for Settings → About.
+    private(set) var pid: Int32?
+    /// A session's detail when its agent's program couldn't be found (as loomd spells it).
+    static let notFound = "Couldn’t find it"
+    /// When a different daemon answered a reconnect: Nightkite's core restarted (or was replaced) while the app ran.
+    var restarted: Date?
+    /// The last daemon this app talked to; unlike `pid`, kept through a disconnect.
+    @ObservationIgnored private var lastPID: Int32?
+
+    /// What was searched for: the query, and archived sessions only (true), the rest (false) or all (nil).
+    struct SearchKey: Equatable {
+        var query: String
+        var archived: Bool?
+    }
+
+    /// The latest search's answer, for `key`. While a newer search runs it still holds the older one's, so check `key`.
+    private(set) var found: (key: SearchKey, hits: [SearchHit])?
+    @ObservationIgnored private var searching: SearchKey?
+
+    /// Searches every session; the answer arrives in `found`. An answer to an older search is dropped.
+    func search(_ key: SearchKey) {
+        searching = key
+        conn?.send(.search(query: key.query, archived: key.archived))
+    }
+
+    /// A file in a folder, whose diff Review shows.
+    struct DiffKey: Equatable {
+        var folder: UInt32
+        var path: String
+    }
+
+    /// The diff Review shows, for `key`; asked for again whenever that folder's files change.
+    private(set) var shownDiff: (key: DiffKey, lines: [String], truncated: Bool)?
+    @ObservationIgnored private var diffing: DiffKey?
+    /// One request at a time, so answers can't arrive out of order; a change meanwhile asks again after it.
+    @ObservationIgnored private var diffAsked = false
+    @ObservationIgnored private var diffAgain = false
+
+    /// Shows `key`'s diff in `shownDiff` and keeps it current; nil stops.
+    func showDiff(_ key: DiffKey?) {
+        guard key != diffing else { return }
+        diffing = key
+        shownDiff = nil
+        askDiff()
+    }
+
+    private func askDiff() {
+        guard let d = diffing else { return }
+        if diffAsked { diffAgain = true; return }
+        diffAsked = true
+        conn?.send(.diff(folder: d.folder, path: d.path))
+    }
+
+    struct FolderFiles {
+        var branch: String?
+        var tree: FileTree  // built once per listing, not per redraw
+        var truncated: Bool
+    }
+
+    @ObservationIgnored private var connecting: Task<DaemonConnection, any Error>?
+    @ObservationIgnored private var conn: DaemonConnection?
+    @ObservationIgnored private var terminals: [UInt32: Handler] = [:]
+    @ObservationIgnored nonisolated private let screens = Screens()
+    @ObservationIgnored private var nextReq: UInt32 = 0
+    /// Waiting requests by `req`. A handler is registered on the reply's terminal before anyone resumes.
+    @ObservationIgnored private var pending: [UInt32: (handler: Handler?, reply: CheckedContinuation<DaemonMsg, Never>)] = [:]
+
+    var daemonPID: Int32? { conn?.daemonPID }
+
+    /// Sends a request and waits for its reply. Without a daemon the reply is an `error`.
+    /// `handler`: attach it to whatever terminal the reply names (opened, attached, or a session's).
+    @discardableResult
+    func request(_ msg: ClientMsg, handler: Handler? = nil) async -> DaemonMsg {
+        guard let conn = await connection() else { return .error("Nightkite’s core isn’t running") }
+        guard self.conn === conn else { return .error("Nightkite’s core stopped") }  // closed while we connected
+        nextReq &+= 1
+        let req = nextReq
+        return await withCheckedContinuation { reply in
+            pending[req] = (handler, reply)
+            conn.send(msg.frame(req: req))
+        }
+    }
+
+    /// Re-attaches a handler to a terminal another request already attached (after a reconnect, say).
+    func listen(_ terminal: UInt32, handler: @escaping Handler) {
+        terminals[terminal] = handler
+        draw(terminal)
+    }
+
+    /// Connects (spawning loomd if needed) and subscribes, so the mirror fills.
+    /// Connects, starting loomd if it isn't running. If that fails (it wouldn't start, or didn't answer), keeps trying.
+    func start() async {
+        if await connection() == nil { Task { await reconnect() } }
+    }
+
+    /// After losing the daemon, or failing to reach it at all: try again, backing off to every 5 s, until a connection
+    /// holds. One loop at a time.
+    @ObservationIgnored private var reconnecting = false
+    private func reconnect() async {
+        guard !reconnecting else { return }
+        reconnecting = true
+        defer { reconnecting = false }
+        var wait = 0.5
+        while !connected {
+            try? await Task.sleep(for: .seconds(wait))
+            _ = await connection()
+            wait = min(wait * 2, 5)
+        }
+    }
+
+    /// Keeps `files[folder]` current until a matching `unwatch`. Counted, so two views can watch one folder.
+    func watch(_ folder: UInt32) {
+        watched[folder, default: 0] += 1
+        if watched[folder] == 1 { Task { await request(.watchFiles(folder: folder)) } }
+    }
+
+    func unwatch(_ folder: UInt32) {
+        guard let n = watched[folder] else { return }
+        if n > 1 { watched[folder] = n - 1; return }
+        watched[folder] = nil
+        files[folder] = nil
+        conn?.send(.unwatchFiles(folder: folder))
+    }
+
+    /// Keeps `chats[session]` current until a matching `unfollow`. Counted, like `watch`.
+    func follow(_ session: String) {
+        followed[session, default: 0] += 1
+        guard followed[session] == 1 else { return }
+        // In order with a later `unfollow`'s detach; with no connection yet, connecting attaches it.
+        if let conn { conn.send(ClientMsg.chatAttach(session: session).frame(req: 0)) } else { Task { await start() } }
+    }
+
+    func unfollow(_ session: String) {
+        guard let n = followed[session] else { return }
+        if n > 1 { followed[session] = n - 1; return }
+        followed[session] = nil
+        chats[session] = nil
+        chatInfo[session] = nil
+        conn?.send(.chatDetach(session: session))
+    }
+
+    /// Stops a terminal's screens coming to this app (it keeps running).
+    func detach(_ id: UInt32) {
+        terminals[id] = nil
+        screens.remove(id)
+        conn?.send(.detach(id: id))
+    }
+
+    func input(_ bytes: Data, to id: UInt32) { conn?.input(bytes, to: id) }
+    func resize(_ id: UInt32, cols: UInt16, rows: UInt16) { conn?.send(.resize(id: id, cols: cols, rows: rows)) }
+    func scroll(_ id: UInt32, lines: Int32) { conn?.send(.scroll(id: id, lines: lines)) }
+
+    private func connection() async -> DaemonConnection? {
+        if let conn { return conn }
+        if connecting == nil { connecting = Task.detached { try Self.connect() } }
+        do {
+            let c = try await connecting!.value
+            if conn !== c {
+                conn = c
+                connected = true
+                if let old = lastPID, old != c.daemonPID { restarted = .now }
+                pid = c.daemonPID
+                lastPID = c.daemonPID
+                diffAsked = false  // a request on the old connection won't be answered
+                diffAgain = false
+                if diffing != nil { Task { askDiff() } }
+                connection += 1
+                let screens = screens
+                c.start(onFrame: { f in
+                    if f.kind == Wire.Kind.screen.rawValue {
+                        guard screens.get(f.channel).apply(f.payload) else { return }
+                        DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.draw(f.channel) } }
+                    } else if f.kind == Wire.Kind.control.rawValue, let r = Reply(json: f.payload) {
+                        DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.receive(r) } }
+                    }
+                }, onClose: { DispatchQueue.main.async { MainActor.assumeIsolated { Daemon.shared.closed() } } })
+                c.send(ClientMsg.subscribe.frame(req: 0))  // req 0: the state snapshot, handled like an event
+                for folder in watched.keys { c.send(ClientMsg.watchFiles(folder: folder).frame(req: 0)) }  // after a reconnect
+                for session in followed.keys { c.send(ClientMsg.chatAttach(session: session).frame(req: 0)) }
+            }
+            return c
+        } catch {
+            connecting = nil
+            FileHandle.standardError.write(Data("Nightkite: cannot reach loomd: \(error)\n".utf8))
+            return nil
+        }
+    }
+
+    /// Always takes the grid (clearing its queued flag), even if no view is listening yet, so draws can't stall.
+    private func draw(_ id: UInt32) {
+        let screen = screens.get(id)
+        let grid = screen.take()
+        terminals[id]?(.draw(grid, appliedAt: screen.appliedAt))
+    }
+
+    private func receive(_ r: Reply) {
+        apply(r.msg)
+        guard let req = r.req, let p = pending.removeValue(forKey: req) else { return }
+        if let handler = p.handler, let t = Self.terminal(in: r.msg) {
+            terminals[t] = handler
+            draw(t)  // a first frame that beat this reply
+        }
+        p.reply.resume(returning: r.msg)
+    }
+
+    private static func terminal(in msg: DaemonMsg) -> UInt32? {
+        switch msg {
+        case let .opened(id), let .attached(id): id
+        case let .sessionChanged(s): s.terminal
+        default: nil
+        }
+    }
+
+    /// Keeps the mirror of folders and sessions current.
+    private func apply(_ msg: DaemonMsg) {
+        switch msg {
+        case let .state(f, s):
+            // Seeded once from what's open; after that, opening a folder notes it.
+            if RecentFolders.all.isEmpty { for folder in f.reversed() { RecentFolders.note(folder.path) } }
+            folders = f
+            sessions = s
+            loaded = true
+            prunePeeks()
+        case let .folderChanged(f):
+            RecentFolders.note(f.path)
+            if let i = folders.firstIndex(where: { $0.id == f.id }) { folders[i] = f } else { folders.append(f) }
+        case let .folderRemoved(id):
+            folders.removeAll { $0.id == id }
+            files[id] = nil
+            watched[id] = nil
+        case let .files(folder, branch, entries, truncated):
+            if watched[folder] != nil { files[folder] = FolderFiles(branch: branch, tree: FileTree(entries), truncated: truncated) }
+            if diffing?.folder == folder { askDiff() }
+        case let .diffed(folder, path, lines, truncated):
+            let key = DiffKey(folder: folder, path: path)
+            diffAsked = false
+            if key == diffing { shownDiff = (key, lines, truncated) }
+            // A newer change, or the file chosen since: ask (again) now that nothing is in flight.
+            if diffAgain || (diffing != nil && key != diffing) { diffAgain = false; askDiff() }
+        case let .sessionChanged(s):
+            let old = sessions.first { $0.id == s.id }?.state
+            if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }
+            Notifier.shared.changed(s, from: old)
+            prunePeeks()
+        case let .sessionRemoved(id):
+            sessions.removeAll { $0.id == id }
+            chats[id] = nil
+            prunePeeks()
+        case let .peek(id, lines):
+            // A reply that outlived its terminal is dropped.
+            if peeks[id] != lines, sessions.contains(where: { $0.terminal == id }) { peeks[id] = lines }
+        case let .prefs(days, paths):
+            archiveAfter = days
+            agentPaths = paths
+        case let .agents(a):
+            if agents != a { agents = a }
+        case let .limits(l, _):
+            if limits != l { limits = l }
+        case let .relay(connect, answer, port, devices, waiting, server, reached, problem):
+            relay = Relay(connect: connect, answer: answer, port: port, devices: devices, pairing: waiting,
+                          server: server, reached: reached, problem: problem)
+            // Answered, refused, timed out, or the device gave up: loomd no longer waits on it.
+            if pairing?.digits != waiting { pairing = nil }
+        case let .relayPairing(name, digits):
+            // Only while loomd still waits on it (its status, sent first, names it).
+            if relay?.pairing == digits { pairing = Pairing(name: name, digits: digits) }
+        case let .found(query, archived, hits):
+            let key = SearchKey(query: query, archived: archived)
+            if key == searching { found = (key, hits) }
+        case let .chat(session, items, reset):
+            guard followed[session] != nil else { return }
+            var list = reset ? [] : chats[session] ?? []
+            for item in items {
+                // Changed items are recent, so look from the end; new ones come in id order.
+                if let i = list.lastIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
+            }
+            chats[session] = list
+        case let .chatInfo(session, info):
+            if followed[session] != nil, chatInfo[session] != info { chatInfo[session] = info }
+        case let .exited(id):
+            peeks[id] = nil
+            screens.remove(id)
+            terminals.removeValue(forKey: id)?(.exited)
+        case let .error(message):
+            FileHandle.standardError.write(Data("loomd: \(message)\n".utf8))
+        default: break
+        }
+    }
+
+    /// A glance is kept only while a session still runs that terminal (the overview never attaches, so it misses `exited`).
+    private func prunePeeks() {
+        let live = Set(sessions.compactMap(\.terminal))
+        peeks = peeks.filter { live.contains($0.key) }
+    }
+
+    /// The daemon went away. Terminals may still be alive in a restarted daemon, so views reattach rather than close.
+    private func closed() {
+        peeks = [:]
+        relay = nil  // a restarted daemon sends its own; a pairing it had is gone
+        pairing = nil
+        conn = nil
+        pid = nil
+        connecting = nil
+        connected = false
+        pending.values.forEach { $0.reply.resume(returning: .error("Nightkite’s core stopped")) }
+        pending = [:]
+        let gone = terminals
+        terminals = [:]
+        gone.values.forEach { $0(.disconnected) }
+        Task { await reconnect() }
+    }
+
+    nonisolated private static func connect() throws -> DaemonConnection {
+        let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/loomd")
+        #if DEBUG
+        // Replace a dev daemon older than the loomd just built, so Rust changes take effect.
+        return try DaemonLauncher.connect(socket: socket, helper: helper) { isStale(pid: $0, helper: helper) }
+        #else
+        return try DaemonLauncher.connect(socket: socket, helper: helper)
+        #endif
+    }
+
+    nonisolated private static func isStale(pid: Int32, helper: URL) -> Bool {
+        var info = proc_bsdinfo()
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0,
+              let built = try? helper.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        else { return false }
+        return built.timeIntervalSince1970 > TimeInterval(info.pbi_start_tvsec)
+    }
+}
+
+/// Channel → Screen, shared by the read thread and the main thread.
+private final class Screens: @unchecked Sendable {
+    private let lock = NSLock()
+    private var map: [UInt32: Screen] = [:]
+
+    func get(_ id: UInt32) -> Screen {
+        lock.lock(); defer { lock.unlock() }
+        if let s = map[id] { return s }
+        let s = Screen()
+        map[id] = s
+        return s
+    }
+
+    func remove(_ id: UInt32) { lock.lock(); map[id] = nil; lock.unlock() }
+}

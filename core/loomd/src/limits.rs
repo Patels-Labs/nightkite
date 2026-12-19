@@ -2,7 +2,7 @@
 //! Claude's rate limits (how much of the 5-hour and weekly windows is used, and when each starts over), as Claude
 //! itself reports them: no token, no polling.
 //! - Chat sessions: a `rate_limit_event` line on the stream after each request.
-//! - Terminal sessions: the `rate_limits` Claude hands its statusline. Loom's session settings make
+//! - Terminal sessions: the `rate_limits` Claude hands its statusline. Nightkite's session settings make
 //!   `loomd statusline` the statusline; it passes the limits to the daemon, then runs your own statusline (from
 //!   your Claude settings) on the same input, so what you see at the bottom of Claude doesn't change.
 
@@ -39,7 +39,7 @@ pub fn from_statusline(v: &Value) -> Option<Vec<Limit>> {
 
 /// Your own statusline (its `statusLine` object, a command one) for a session in `cwd`, as Claude would pick it:
 /// the folder's local settings, then its shared ones, then yours (in `$CLAUDE_CONFIG_DIR`, or `~/.claude`).
-/// ponytail: managed (enterprise) settings aren't read; a statusline set only there shows blank in Loom.
+/// ponytail: managed (enterprise) settings aren't read; a statusline set only there shows blank in Nightkite.
 pub fn user_statusline(cwd: &Path) -> Option<Value> {
     let config = std::env::var_os("CLAUDE_CONFIG_DIR")
         .map(std::path::PathBuf::from)

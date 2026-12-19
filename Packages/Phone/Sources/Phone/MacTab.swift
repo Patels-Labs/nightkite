@@ -47,7 +47,7 @@ public struct MacView: View {
                     }
                     .padding(.horizontal, 16)
                     .frame(height: 52)
-                    Link(destination: URL(string: "https://github.com/Patels-Labs/loom/blob/main/PRIVACY.md")!) {
+                    Link(destination: URL(string: "https://github.com/Patels-Labs/nightkite/blob/main/PRIVACY.md")!) {
                         Text("Privacy Policy").foregroundStyle(Color.primary).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).padding(.horizontal, 16).contentShape(Rectangle())
                     }
                     Button { if remote.isDemo { forget() } else { forgetting = true } } label: {
@@ -64,7 +64,7 @@ public struct MacView: View {
         .confirmationDialog("Forget \(remote.macName)?", isPresented: $forgetting, titleVisibility: .visible) {
             Button("Forget This Mac", role: .destructive, action: forget)
         } message: {
-            Text("This iPhone stops reaching it. Agents keep running on the Mac. To come back, pair again from Loom › Settings › Relay.")
+            Text("This iPhone stops reaching it. Agents keep running on the Mac. To come back, pair again from Nightkite › Settings › Relay.")
         }
     }
 
