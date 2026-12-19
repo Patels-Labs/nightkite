@@ -122,6 +122,126 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     remote.stop()
 }
 
+/// Claude signed out, against a real loomd and a stand-in `claude`: the chat's turn fails to authenticate, so it shows
+/// the sign-in card; switching to the terminal (the card's button) starts Claude there and types its /login.
+@MainActor @Test func aSignedOutChatSignsInInItsTerminal() async throws {
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
+    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    let dir = FileManager.default.temporaryDirectory.appending(path: "signin-\(getpid())").resolvingSymlinksInPath()
+    let config = dir.appending(path: "config"), folder = dir.appending(path: "work")
+    try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    // Trusted, so it starts as a chat; the stand-in fails every turn as a signed-out Claude does, and as a terminal
+    // says what's typed into it.
+    let fake = dir.appending(path: "claude")
+    try #"""
+    #!/bin/sh
+    case " $* " in
+    *" -p "*) while read -r line; do
+        case "$line" in *'"type":"user"'*)
+          echo '{"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default"}'
+          echo '{"type":"result","subtype":"success","is_error":true,"num_turns":0,"duration_ms":0,"result":"Failed to authenticate: OAuth session expired and could not be refreshed"}' ;;
+        esac
+      done ;;
+    *) echo "Not logged in · run /login"; while read -r line; do echo "typed:$line"; done ;;
+    esac
+    """#.write(to: fake, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+    setenv("LOOM_CLAUDE", fake.path, 1)
+    setenv("CLAUDE_CONFIG_DIR", config.path, 1)
+    defer { unsetenv("LOOM_CLAUDE"); unsetenv("CLAUDE_CONFIG_DIR") }
+
+    let socket = dir.appending(path: "loomd.sock").path
+    let pid = Mutex<Int32>(0)
+    let remote = Remote(macName: "Test Mac") {
+        let c = try DaemonLauncher.connect(socket: socket, helper: helper)
+        pid.write(c.daemonPID)
+        return (c, "on this Mac")
+    }
+    defer { DaemonLauncher.stop(pid: pid.read()) }
+    remote.start()
+    try await until { remote.link == .online("on this Mac") }
+    guard case let .folderChanged(f) = await remote.request(.addFolder(path: folder.path)) else { Issue.record("no folder"); return }
+    // Trusted as loomd names the folder (/private/var/…, not /var/…).
+    try #"{"projects":{"\#(f.path)":{"hasTrustDialogAccepted":true}}}"#.write(to: config.appending(path: ".claude.json"), atomically: true, encoding: .utf8)
+    guard case let .sessionChanged(s) = await remote.request(.newSession(folder: f.id, agent: .claude, prompt: "hello", chat: true, cols: 80, rows: 24)) else {
+        Issue.record("no session"); return
+    }
+    remote.follow(s.id)
+    try await until { remote.session(s.id)?.state == .needsYou }
+    #expect(remote.session(s.id)?.detail == "Sign in to Claude")
+    try await until { remote.chats[s.id]?.contains { if case .signIn(_, "/login") = $0.kind { true } else { false } } == true }  // the card
+
+    let chatProcess = remote.session(s.id)?.terminal
+    #expect(await remote.setView(s.id, chat: false) == nil, "switching works while it waits to be signed in")
+    try await until { remote.session(s.id).map { !$0.chat && $0.terminal != nil && $0.terminal != chatProcess } ?? false }
+    let t = try #require(remote.session(s.id)?.terminal)
+    remote.watch(t)
+    try await until(15) { remote.grids[t].map { g in (0..<g.rows).contains { g.text(row: $0).contains("typed:/login") } } ?? false }
+    remote.stop()
+}
+
+/// What Claude offers (the model and mode controls) is there at once after loomd restarts, though Claude takes a while
+/// to say: the last answer shows first, then the fresh one replaces it.
+@MainActor @Test func theControlsAreThereAtOnceAfterARestart() async throws {
+    let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
+    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    // Short: a socket's path has to fit in 104 bytes.
+    let dir = URL(filePath: "/tmp/loom-offers-\(getpid())")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let fake = dir.appending(path: "claude"), wait = dir.appending(path: "wait"), model = dir.appending(path: "model")
+    try #"""
+    #!/bin/sh
+    while read -r line; do case "$line" in *initialize*)
+      sleep "$(cat '\#(wait.path)')"; m=$(cat '\#(model.path)')
+      echo '{"type":"control_response","response":{"subtype":"success","request_id":"loom-init","response":{"models":[{"value":"'$m'","resolvedModel":"claude-'$m'","displayName":"'$m'"}],"commands":[]}}}' ;;
+    esac; done
+    """#.write(to: fake, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
+    func claude(says m: String, after s: String) throws {
+        try m.write(to: model, atomically: true, encoding: .utf8)
+        try s.write(to: wait, atomically: true, encoding: .utf8)
+    }
+    let socket = dir.appending(path: "loomd.sock").path
+    let pid = Mutex<Int32>(0)
+    let mac = { @MainActor in
+        Remote(macName: "Test Mac") {
+            let c = try DaemonLauncher.connect(socket: socket, helper: helper)
+            pid.write(c.daemonPID)
+            return (c, "on this Mac")
+        }
+    }
+    defer { DaemonLauncher.stop(pid: pid.read()) }
+
+    try claude(says: "first", after: "0")
+    let before = mac()
+    before.start()
+    try await until { before.link == .online("on this Mac") }
+    _ = await before.request(.setAgentPath(agent: .claude, path: fake.path))
+    guard case let .folderChanged(f) = await before.request(.addFolder(path: dir.path)),
+          case let .sessionChanged(s) = await before.request(.newSession(folder: f.id, agent: .claude, cols: 80, rows: 24)) else { Issue.record("no session"); return }
+    before.follow(s.id)
+    try await until { before.chatInfo[s.id]?.models.first?.id == "first" }
+    try await until { FileManager.default.fileExists(atPath: dir.appending(path: "loomd.offers.json").path) }
+    before.stop()
+    DaemonLauncher.stop(pid: pid.read())
+
+    try claude(says: "second", after: "3")
+    let after = mac()
+    after.start()
+    try await until { after.session(s.id) != nil }
+    let opened = ContinuousClock.now
+    after.follow(s.id)
+    try await until { after.chatInfo[s.id]?.models.isEmpty == false }
+    #expect(after.chatInfo[s.id]?.models.first?.id == "first" && ContinuousClock.now - opened < .seconds(1), "the last answer, before Claude's had time")
+    try await until { after.chatInfo[s.id]?.models.first?.id == "second" }
+    after.stop()
+}
+
 @MainActor private func until(_ secs: Double = 10, _ done: () -> Bool) async throws {
     let end = Date().addingTimeInterval(secs)
     while !done() {

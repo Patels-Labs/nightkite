@@ -15,9 +15,8 @@ public struct ChatView: View {
     @State private var open: Set<UInt32> = []
     @State private var shut: Set<UInt32> = []
     @State private var scroll = ScrollPosition()
+    /// At the end, so it stays there as the chat grows. Scrolling up stops it; sending, or scrolling back, starts it.
     @State private var following = true
-    @State private var scrolling = false
-    @State private var placed = false
     /// When this turn started: when you sent, or when it was found working.
     @State private var since: Date?
     /// The message just copied, which says so for a moment.
@@ -27,6 +26,8 @@ public struct ChatView: View {
     /// Typed while the agent worked (with its images): sent when it's done.
     @State private var queued: (text: String, images: [ChatImage])?
     @State private var contextOpen = false
+    @State private var modeOpen = false
+    @State private var modelOpen = false
     #if os(iOS)
     @State private var picked: [PhotosPickerItem] = []
     #endif
@@ -47,7 +48,7 @@ public struct ChatView: View {
         let items = remote.chats[session.id] ?? []
         let blocks = Block.from(items)
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {  // not lazy: its height animates, so growth eases in
+            LazyVStack(alignment: .leading, spacing: 16) {
                 if blocks.isEmpty && remote.chats[session.id] != nil {
                     Text("\(remote.name(of: session)) is ready in \(folder?.name ?? "this folder"). What should it do?")
                         .font(P.foot).foregroundStyle(P.secondary).frame(maxWidth: .infinity)
@@ -74,47 +75,36 @@ public struct ChatView: View {
         }
         .scrollIndicators(.never)
         .scrollDismissesKeyboard(.interactively)
-        // Every change re-lays out under one spring, the scroll view's own placement included, so growth eases in.
-        .animation(P.smooth, value: items)
-        // Starts at the end, and glides to keep up as it grows (a snap reads as a jump), unless you've scrolled up.
+        // A new block eases in; text streaming into one just grows (re-laying out the chat under a spring at every
+        // word was what made it lag, and left the end under the reply box).
+        .animation(P.smooth, value: blocks.count)
+        // Starts at the end. While you're at the end the system keeps it there as the chat grows, the reply box
+        // grows, or the keyboard comes and goes (and follows your finger as you pull it down): nothing here chases it.
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.bottom, for: .alignment)
+        .defaultScrollAnchor(following ? .bottom : nil, for: .sizeChanges)
         .scrollPosition($scroll)
-        // Only your own scrolling stops it following: layout settling (the composer, a chat loading) leaves it at the end.
+        // Only your own scrolling decides whether it follows: back at the end, it follows again.
         .onScrollPhaseChange { _, phase, ctx in
-            if phase == .interacting || phase == .decelerating { scrolling = true }
-            if phase == .idle, scrolling {
-                scrolling = false
-                following = ctx.geometry.contentOffset.y >= Self.end(ctx.geometry) - 48
-            }
-        }
-        .onScrollGeometryChange(for: CGFloat.self, of: Self.end) { old, end in
-            guard following, end != old else { return }
-            if placed { withAnimation(P.smooth) { scroll.scrollTo(y: end) } } else { scroll.scrollTo(y: end) }
-            placed = !items.isEmpty
+            if phase == .idle { following = Self.atEnd(ctx.geometry) }
         }
         .onChange(of: session.state, initial: true) { old, now in
             if now == .working || now == .starting { since = since ?? .now } else { since = nil }
             if now == .idle || now == .ended, let q = queued, canSend { queued = nil; send(q.text, q.images) }
         }
         .background(P.ground)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // A bar, not just an inset: the chat fades out under it instead of showing round it.
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             composer.animation(P.smooth, value: Block.plan(remote.chats[session.id] ?? [], working: session.state == .working))
-        }
-        // Already loaded, nothing changes to place it: once the composer has its room, go to the end.
-        .task(id: session.id) {
-            try? await Task.sleep(for: .milliseconds(60))
-            guard !scrolling else { return }
-            following = true
-            scroll.scrollTo(edge: .bottom)
         }
         .onAppear { remote.follow(session.id) }
         .onDisappear { remote.unfollow(session.id) }
     }
 
-    /// The offset that shows the end. (The container already leaves out the insets, the composer's among them.)
-    private static func end(_ g: ScrollGeometry) -> CGFloat {
-        max(-g.contentInsets.top, g.contentSize.height - g.containerSize.height - g.contentInsets.top)
+    /// Whether the end of the chat is in view (within 48 pt). By what's visible, so it holds however the reply box and
+    /// the keyboard are counted in the insets.
+    static func atEnd(_ g: ScrollGeometry) -> Bool {
+        g.visibleRect.maxY >= g.contentSize.height - 48
     }
 
     @ViewBuilder private func block(_ b: Block, last: Bool) -> some View {
@@ -198,8 +188,25 @@ public struct ChatView: View {
                 }
             }
             .padding(.vertical, -10)
-        case let .signIn(agent, _):
-            Text("\(agent) needs you to sign in on your Mac. Then send your message again.").font(P.foot).foregroundStyle(P.secondary)
+        case let .signIn(agent, command):
+            // A slash command is the agent's own (Claude's /login): it runs in this chat's terminal, from here too.
+            // Any other sign-in is a shell command, and shells only start on the Mac.
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Sign in to \(agent)").font(P.headline)
+                    Text(command.hasPrefix("/")
+                         ? "This chat opens in its terminal and \(command) starts there. When you’re signed in, switch back to Chat and send your message again."
+                         : "\(agent) needs you to sign in on your Mac. Then send your message again.")
+                        .font(P.foot).foregroundStyle(P.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if command.hasPrefix("/") {
+                    Button("Sign In in Terminal") { Task { failure = await remote.setView(session.id, chat: false) } }
+                        .buttonStyle(Capsule44(prominent: true))
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
         }
     }
 
@@ -287,29 +294,21 @@ public struct ChatView: View {
                 }
                 #endif
                 if !info.modes.isEmpty {
-                    Menu {
-                        Picker("Permission mode", selection: Binding(get: { info.mode }, set: { m in Task { failure = await remote.set(session.id, mode: m) } })) {
-                            ForEach(info.modes) { m in Text(m.name).tag(m.id) }
-                        }
-                    } label: {
-                        Image(systemName: Self.modeSymbol(info.mode)).font(.system(size: 16)).frame(width: P.target, height: P.target)
+                    Button { modeOpen = true } label: {
+                        Image(systemName: ModeSheet.symbol(info.mode, info.modes.first { $0.id == info.mode }?.name ?? "")).font(.system(size: 16)).frame(width: P.target, height: P.target)
                     }
+                    .buttonStyle(.plain)
                     .foregroundStyle(P.secondary)
+                    .sheet(isPresented: $modeOpen) {
+                        ModeSheet(modes: info.modes, chosen: info.mode, pick: { m in Task { failure = await remote.set(session.id, mode: m) } }) { modeOpen = false }
+                            .presentationDetents([.medium])
+                    }
                     .accessibilityLabel("Permission mode: \(info.modes.first { $0.id == info.mode }?.name ?? "")")
                 }
                 if let failure { Text(failure).font(P.foot).foregroundStyle(P.removed).lineLimit(2) }
                 Spacer(minLength: 0)
                 if !info.models.isEmpty {
-                    Menu {
-                        Picker("Model", selection: Binding(get: { info.model }, set: { m in Task { failure = await remote.set(session.id, model: m) } })) {
-                            ForEach(info.models) { m in Text(m.name).tag(m.id) }
-                        }
-                        if !info.efforts.isEmpty {
-                            Picker("Effort", selection: Binding(get: { info.effort }, set: { e in Task { failure = await remote.set(session.id, effort: e) } })) {
-                                ForEach(info.efforts) { e in Text(e.name).tag(e.id) }
-                            }
-                        }
-                    } label: {
+                    Button { modelOpen = true } label: {
                         HStack(spacing: 4) {
                             Text(info.models.first { $0.id == info.model }?.name ?? "Default")
                             if let e = info.efforts.first(where: { $0.id == info.effort }) { Text(e.name).foregroundStyle(P.secondary) }
@@ -317,7 +316,16 @@ public struct ChatView: View {
                         .font(P.foot)
                         .frame(minHeight: P.target)
                     }
+                    .buttonStyle(.plain)
                     .foregroundStyle(Color.primary)
+                    .sheet(isPresented: $modelOpen) {
+                        ModelSheet(info: info, choose: { model, effort in
+                            if let model { failure = await remote.set(session.id, model: model) }
+                            if let effort { failure = await remote.set(session.id, effort: effort) }
+                            return failure == nil
+                        }) { modelOpen = false }
+                            .presentationDetents([.medium, .large])
+                    }
                 }
                 if let context = info.context {
                     Button { contextOpen = true } label: {
@@ -367,7 +375,8 @@ public struct ChatView: View {
             }
         }
         .padding(EdgeInsets(top: 12, leading: 16, bottom: 6, trailing: 6))
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        // Concentric with the send button: its 22 pt radius plus the 6 pt it sits in from the edge.
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }
@@ -398,6 +407,7 @@ public struct ChatView: View {
             return
         }
         failure = nil
+        if !following { withAnimation(P.smooth) { scroll.scrollTo(edge: .bottom) } }
         following = true
         since = .now
         Task {
@@ -419,15 +429,6 @@ public struct ChatView: View {
         Task {
             try? await Task.sleep(for: .seconds(1.5))
             if copied == id { withAnimation(P.quick) { copied = nil } }
-        }
-    }
-
-    static func modeSymbol(_ id: String) -> String {
-        switch id.lowercased() {
-        case "acceptedits", "accept-edits": "pencil"
-        case "plan": "list.bullet"
-        case "auto", "bypasspermissions": "shield"
-        default: "hand.raised"
         }
     }
 

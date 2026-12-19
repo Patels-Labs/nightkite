@@ -87,6 +87,19 @@ enum Render {
         return r
     }
 
+    /// What Claude offers in a chat, as loomd describes it, for the model and mode sheets.
+    static var choices: ChatInfo {
+        var i = ChatInfo()
+        i.models = [ChatChoice(id: "haiku", name: "Haiku", detail: "Fastest, for quick answers"), ChatChoice(id: "sonnet", name: "Sonnet", detail: "Fast and capable, for everyday tasks"),
+                    ChatChoice(id: "fable", name: "Fable", detail: "The most capable, for the hardest work"), ChatChoice(id: "opus", name: "Opus", detail: "Deep reasoning for complex work")]
+        i.model = "opus"
+        i.efforts = ["Auto", "Low", "Medium", "High", "Extra", "Max"].map { ChatChoice(id: $0.lowercased(), name: $0) }
+        i.effort = "auto"
+        i.modes = [ChatChoice(id: "default", name: "Ask before edits", detail: "Asks before each edit and command"), ChatChoice(id: "acceptEdits", name: "Accept edits", detail: "Edits files without asking; asks before commands"),
+                   ChatChoice(id: "plan", name: "Plan first", detail: "Reads and plans; changes nothing until you approve"), ChatChoice(id: "auto", name: "Auto", detail: "Decides what's safe to run by itself")]
+        return i
+    }
+
     static func screens() -> [(String, AnyView)] {
         let r = remote()
         let csv = r.session("csv")!
@@ -101,6 +114,8 @@ enum Render {
             ("session-info", AnyView(SessionInfoSheet(remote: r, id: "csv", done: {}))),
             ("search", AnyView(SearchView(remote: r, query: "csv"))),
             ("mac", AnyView(MacView(remote: r, forget: {}))),
+            ("model-sheet", AnyView(ModelSheet(info: choices, choose: { _, _ in true }, done: {}))),
+            ("mode-sheet", AnyView(ModeSheet(modes: choices.modes, chosen: "default", pick: { _ in }, done: {}))),
             ("chat", AnyView(ChatView(remote: r, session: csv))),
             ("chat-answered", AnyView(ChatView(remote: remote(answered: true), session: remote(answered: true).session("csv")!))),
             ("terminal", AnyView(TerminalPane(remote: r, session: term))),
@@ -150,12 +165,68 @@ enum Render {
     }
 }
 
+/// The chat as it's used: a message sent, the reply streaming in, the keyboard up and down. Frames on the way, to see
+/// that the newest words stay above the reply box (and the keyboard) throughout.
+@MainActor final class Keyboard: ObservableObject { @Published var height: CGFloat = 0 }
+
+extension Render {
+    static func motion(out: URL) async {
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let r = remote(answered: true)
+        var s = r.session("rust")!
+        s.state = .idle
+        var items: [ChatItem] = (0..<14).map { i in ChatItem(id: UInt32(i + 1), kind: i % 2 == 0 ? .user("Message \(i / 2 + 1) from you") : .text("Reply \(i / 2 + 1): " + String(repeating: "words that fill a line ", count: 4))) }
+        func show() { r.preview(folders: r.folders, sessions: r.sessions.map { $0.id == s.id ? s : $0 }, chats: ["rust": items], info: [:], via: "direct") }
+        show()
+        let kb = Keyboard()
+        struct Host: View {
+            let remote: Remote; let session: () -> Session; @ObservedObject var kb: Keyboard
+            var body: some View { ChatView(remote: remote, session: session()).safeAreaInset(edge: .bottom, spacing: 0) { Color.gray.opacity(0.5).frame(height: kb.height) } }
+        }
+        let window = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 390, height: 844), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: Host(remote: r, session: { r.session("rust")! }, kb: kb).frame(width: 390, height: 844))
+        window.orderFrontRegardless()
+        var n = 0
+        func shot(_ name: String) async {
+            n += 1
+            guard let content = try? await SCShareableContent.currentProcess,
+                  let sc = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return }
+            let config = SCStreamConfiguration()
+            config.width = 390
+            config.height = 844
+            let image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: sc), configuration: config)
+            try? image.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }?.write(to: out.appending(path: String(format: "%02d-%@.png", n, name)))
+        }
+        try? await Task.sleep(for: .milliseconds(800)); await shot("start")
+        items.append(ChatItem(id: 50, kind: .user("A new message, just sent")))
+        s.state = .working; show()
+        try? await Task.sleep(for: .milliseconds(500)); await shot("sent")
+        var reply = ""
+        for k in 0..<12 {
+            reply += "The reply streams in, word by word, line after line. "
+            if items.last?.id == 51 { items.removeLast() }
+            items.append(ChatItem(id: 51, kind: .text(reply))); show()
+            try? await Task.sleep(for: .milliseconds(120))
+            if k % 4 == 3 { await shot("streaming") }
+        }
+        s.state = .idle; show()
+        try? await Task.sleep(for: .milliseconds(500)); await shot("done")
+        withAnimation(.spring(duration: 0.35)) { kb.height = 320 }
+        try? await Task.sleep(for: .milliseconds(150)); await shot("keyboard-rising")
+        try? await Task.sleep(for: .milliseconds(500)); await shot("keyboard-up")
+        for h in stride(from: 300.0, through: 0, by: -100) { kb.height = h; try? await Task.sleep(for: .milliseconds(60)); await shot("keyboard-dragged-\(Int(h))") }
+        try? await Task.sleep(for: .milliseconds(400)); await shot("keyboard-down")
+    }
+}
+
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let args = CommandLine.arguments.dropFirst().filter { $0 != "--opening" }
+let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("--") }
 let out = URL(fileURLWithPath: args.first ?? "build/phone")
 Task { @MainActor in
-    await Render.run(out: out, opening: CommandLine.arguments.contains("--opening"))
+    if CommandLine.arguments.contains("--chat-motion") { await Render.motion(out: out) } else {
+        await Render.run(out: out, opening: CommandLine.arguments.contains("--opening"))
+    }
     exit(0)
 }
 app.run()

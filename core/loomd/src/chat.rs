@@ -59,6 +59,8 @@ pub struct Chat {
     info_changed: bool,
     /// Choices made while the agent couldn't take them (ended, or mid-turn): applied when it can.
     wanted: Wanted,
+    /// Its own Claude has been started, so what it offers (and what you chose) comes from that one.
+    started: bool,
     /// The thinking block streaming in now, and when it started.
     thinking: Option<(u32, u64)>,
     /// The model's name as people know it ("Opus 5.5"), for the end of a turn.
@@ -96,6 +98,12 @@ fn auto_first(levels: &[String]) -> Vec<ChatChoice> {
     std::iter::once(ChatChoice { id: String::new(), name: "Auto".into(), detail: String::new() })
         .chain(levels.iter().map(|e| ChatChoice { id: e.clone(), name: effort_name(e), detail: String::new() }))
         .collect()
+}
+
+/// Whether a turn's error is Claude Code being signed out (an expired or missing login, a bad key).
+fn signed_out(why: &str) -> bool {
+    let w = why.to_lowercase();
+    ["failed to authenticate", "not logged in", "run /login", "invalid api key", "oauth token has expired", "oauth session expired"].iter().any(|p| w.contains(p))
 }
 
 /// An effort level's name: Claude's ids are short.
@@ -310,6 +318,12 @@ impl Chat {
                     self.push(ChatKind::Meta { text: format!("Stopped by you after {took}") });
                 } else if v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success" {
                     let why = v["result"].as_str().filter(|r| !r.is_empty()).map(|r| cap(r, MAX_LINE)).unwrap_or_else(|| s(v, "subtype").replace('_', " "));
+                    if signed_out(&why) {
+                        // Claude Code isn't signed in: its own /login, in its terminal, then send again.
+                        self.push(ChatKind::SignIn { agent: "Claude".into(), command: "/login".into() });
+                        self.outbox.push(context_line());
+                        return Some((SessionState::NeedsYou, "Sign in to Claude".into()));
+                    }
                     self.push(ChatKind::Error { text: format!("Stopped after {took}: {why}") });
                 } else {
                     self.push(ChatKind::Meta { text: format!("Worked for {took}{on}") });
@@ -394,6 +408,7 @@ impl Chat {
         }
         // A new process: nothing of the last one's is still to come, and it starts at its default effort.
         self.quiet = 0;
+        self.started = true;
         if self.wanted.effort.is_none() && !self.info.effort.is_empty() {
             self.wanted.effort = Some(self.info.effort.clone());
         }
@@ -540,6 +555,28 @@ impl Chat {
         });
     }
 
+    /// Claude's fresh answer, over what this chat adopted from the last run's. Not once its own Claude has started.
+    /// What you chose meanwhile stays, if it's still offered.
+    pub fn refresh(&mut self, o: &ChatInfo) {
+        if self.acp.is_some() || self.started {
+            return;
+        }
+        let has = |list: &[ChatChoice], id: &Option<String>| id.as_ref().is_some_and(|id| list.iter().any(|c| &c.id == id));
+        self.wanted.model.take_if(|m| !has(&o.models, &Some(m.clone())));
+        self.wanted.mode.take_if(|m| !has(&o.modes, &Some(m.clone())));
+        let (model, mode) = (self.wanted.model.clone(), self.wanted.mode.clone());
+        self.set_info(|i| {
+            i.models = o.models.clone();
+            i.efforts = o.efforts.clone();
+            i.modes = o.modes.clone();
+            i.commands = o.commands.clone();
+            i.images = o.images;
+            i.model = model.unwrap_or_else(|| o.model.clone());
+            if mode.is_none() && !has(&o.modes, &Some(i.mode.clone())) { i.mode = o.mode.clone() }
+            if !has(&o.efforts, &Some(i.effort.clone())) { i.effort.clear() }
+        });
+    }
+
     /// What it offers, once it changed, to remember for its other chats (not what's chosen here, nor this context).
     pub fn take_offers(&mut self) -> Option<ChatInfo> {
         std::mem::take(&mut self.offers_changed).then(|| self.offers()).flatten()
@@ -619,6 +656,11 @@ impl Chat {
     /// Whether a question is still waiting for an answer.
     pub fn asking(&self) -> bool {
         !self.asks.is_empty()
+    }
+
+    /// It asked to be signed in since your last message (later notes don't change that; sending again does).
+    pub fn signing_in(&self) -> bool {
+        self.items.iter().rev().take_while(|it| !matches!(it.kind, ChatKind::User { .. })).any(|it| matches!(it.kind, ChatKind::SignIn { .. }))
     }
 
     /// Questions that can no longer be answered (the turn or the process ended): mark them so.
@@ -925,9 +967,10 @@ pub fn command(session: &str, resume: bool) -> String {
     )
 }
 
-/// Starts Claude just to ask what it offers (models, commands): no message is sent, so it saves no conversation.
+/// Starts Claude just to ask what it offers (models, commands): no message is sent, so it saves no conversation. No
+/// MCP servers either: they'd only slow the answer.
 pub fn probe_command() -> String {
-    "exec \"${LOOM_CLAUDE:-claude}\" -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio".into()
+    "exec \"${LOOM_CLAUDE:-claude}\" -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --strict-mcp-config".into()
 }
 
 /// The first line every chat process gets.
@@ -1126,6 +1169,25 @@ mod tests {
     }
 
     #[test]
+    fn a_fresh_answer_replaces_the_last_runs_but_not_what_you_chose() {
+        let one = |id: &str| ChatChoice { id: id.into(), name: id.into(), detail: String::new() };
+        let offer = |models: &[&str]| ChatInfo { models: models.iter().map(|m| one(m)).collect(), model: models[0].into(), modes: vec![one("default"), one("plan")], mode: "default".into(), ..ChatInfo::default() };
+        let mut c = Chat::default();
+        c.adopt(&offer(&["opus", "old"]));
+        c.refresh(&offer(&["sonnet", "opus"]));
+        assert_eq!((c.info.models.len(), c.info.model.as_str()), (2, "sonnet"), "unchosen, it follows Claude's default");
+        c.choose(Some("opus".into()), None, Some("plan".into()), false, false);
+        c.refresh(&offer(&["sonnet", "opus"]));
+        assert_eq!((c.info.model.as_str(), c.info.mode.as_str()), ("opus", "plan"), "what you chose stays");
+        c.refresh(&offer(&["sonnet"]));
+        assert_eq!((c.info.model.as_str(), c.wanted.model.as_deref()), ("sonnet", None), "unless it's gone");
+        c.choose(Some("sonnet".into()), None, Some("plan".into()), false, false);
+        c.opening(); // takes the choices with it, before Claude has said anything
+        c.refresh(&offer(&["other"]));
+        assert_eq!((c.info.model.as_str(), c.info.mode.as_str()), ("sonnet", "plan"), "started, its own Claude knows better");
+    }
+
+    #[test]
     fn claude_says_what_it_offers_thinks_out_loud_and_keeps_its_own_commands_quiet() {
         let ev = |s: &str| serde_json::from_str::<Value>(s).unwrap();
         let mut c = Chat::default();
@@ -1154,6 +1216,10 @@ mod tests {
         assert_eq!(c.items.len(), n + 1, "nothing of the /effort exchange shows");
         c.apply(&ev(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":1,"duration_ms":1000,"result":"Overloaded"}"#));
         assert!(matches!(&c.items.last().unwrap().kind, ChatKind::Error { text } if text.ends_with("Overloaded")));
+        assert!(!c.signing_in());
+        let st = c.apply(&ev(r#"{"type":"result","subtype":"success","is_error":true,"num_turns":0,"duration_ms":0,"result":"Failed to authenticate: OAuth session expired and could not be refreshed"}"#));
+        assert!(matches!(&c.items.last().unwrap().kind, ChatKind::SignIn { command, .. } if command == "/login"), "signed out: the sign-in card");
+        assert!(c.signing_in() && matches!(st, Some((SessionState::NeedsYou, _))));
         c.apply(&ev(r#"{"type":"control_response","response":{"request_id":"loom-ctx","response":{"totalTokens":53000,"maxTokens":1000000,"categories":[{"name":"Messages","tokens":9000,"kind":"used"},{"name":"Free space","tokens":900000,"kind":"free"},{"name":"System tools","tokens":24000,"kind":"used"}]}}}"#));
         let ctx = c.info.context.clone().unwrap();
         assert_eq!((ctx.used, ctx.max, ctx.parts[0].name.as_str(), ctx.parts.len()), (53000, 1000000, "System tools", 2));

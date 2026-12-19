@@ -45,6 +45,8 @@ public struct SessionView: View {
                         .pickerStyle(.segmented)
                         .fixedSize()
                     }
+                    // The switch is its own capsule: no toolbar glass round it as well.
+                    .sharedBackgroundVisibility(.hidden)
                 }
             }
             .sheet(isPresented: $info) {
@@ -53,7 +55,6 @@ public struct SessionView: View {
             }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
             #endif
         } else {
             Gone(text: "This session is gone from your Mac.")

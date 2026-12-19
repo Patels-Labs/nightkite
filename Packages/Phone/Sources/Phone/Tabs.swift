@@ -15,8 +15,9 @@ extension EnvironmentValues {
 }
 
 #if os(iOS)
-/// The app, once paired: the system's glass tab bar with Agents, Folders and Mac, and Search apart. Each tab keeps
-/// its own place; a session, folder or diff opens in the tab you were in.
+/// The app, once paired: the system's glass tab bar with Agents, Folders and Mac, and Search apart. A folder opens in
+/// its tab; a session or a diff opens over the tabs, so the tab bar goes and comes back with the push itself rather
+/// than being hidden and shown again around it.
 public struct LoomTabs: View {
     let remote: Remote
     let forget: () -> Void
@@ -26,8 +27,13 @@ public struct LoomTabs: View {
     struct NewAgent: Identifiable { let id = UUID(); var folder: UInt32? }
 
     @State private var tab = Tab.agents
+    /// Sessions and diffs, over the tabs.
+    @State private var path: [Route] = []
+    /// Folders, in the tab they were opened from.
     @State private var paths: [Tab: [Route]] = [:]
     @State private var newAgent: NewAgent?
+    /// The session just started, opened once its sheet has gone (pushing while it slides away fights it).
+    @State private var opening: String?
     @State private var query = ""
 
     public init(remote: Remote, forget: @escaping () -> Void) {
@@ -36,46 +42,55 @@ public struct LoomTabs: View {
     }
 
     public var body: some View {
-        TabView(selection: $tab) {
-            SwiftUI.Tab("Agents", systemImage: "bubble.left.and.text.bubble.right", value: Tab.agents) {
-                stack(.agents) {
-                    AgentsView(remote: remote, open: { go(.session($0.id), in: .agents) }, newAgent: { newAgent = NewAgent() }, pairAgain: forget)
-                        .toolbar(.hidden, for: .navigationBar)
+        NavigationStack(path: $path) {
+            TabView(selection: $tab) {
+                SwiftUI.Tab("Agents", systemImage: "bubble.left.and.text.bubble.right", value: Tab.agents) {
+                    AgentsView(remote: remote, open: { go(.session($0.id)) }, newAgent: { newAgent = NewAgent() }, pairAgain: forget)
+                }
+                SwiftUI.Tab("Folders", systemImage: "folder", value: Tab.folders) {
+                    stack(.folders) { FoldersView(remote: remote).toolbar(.hidden, for: .navigationBar) }
+                }
+                SwiftUI.Tab("Mac", systemImage: "laptopcomputer", value: Tab.mac) {
+                    MacView(remote: remote, forget: forget)
+                }
+                SwiftUI.Tab(value: Tab.search, role: .search) {
+                    stack(.search) { SearchView(remote: remote, query: query) }
+                        .searchable(text: $query, prompt: "Sessions, folders, files")
                 }
             }
-            SwiftUI.Tab("Folders", systemImage: "folder", value: Tab.folders) {
-                stack(.folders) { FoldersView(remote: remote).toolbar(.hidden, for: .navigationBar) }
-            }
-            SwiftUI.Tab("Mac", systemImage: "laptopcomputer", value: Tab.mac) {
-                stack(.mac) { MacView(remote: remote, forget: forget).toolbar(.hidden, for: .navigationBar) }
-            }
-            SwiftUI.Tab(value: Tab.search, role: .search) {
-                stack(.search) { SearchView(remote: remote, query: query) }
-                    .searchable(text: $query, prompt: "Sessions, folders, files")
-            }
+            .tabBarMinimizeBehavior(.onScrollDown)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: Route.self) { destination($0) }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
-        .sheet(item: $newAgent) { ask in
+        .environment(\.go) { go($0) }
+        .sheet(item: $newAgent, onDismiss: {
+            if let id = opening { opening = nil; go(.session(id)) }
+        }) { ask in
             NewAgentSheet(remote: remote, folder: ask.folder, started: { s in
+                opening = s.id
                 newAgent = nil
-                go(.session(s.id), in: tab)
             }, cancel: { newAgent = nil })
             .presentationDetents([.large])
         }
     }
 
-    private func go(_ route: Route, in tab: Tab) { paths[tab, default: []].append(route) }
+    /// Sessions and diffs over the tabs; a folder in its tab when there's one to go to.
+    private func go(_ route: Route, in t: Tab? = nil) {
+        if case .folder = route, let t { paths[t, default: []].append(route) } else { path.append(route) }
+    }
 
+    @ViewBuilder private func destination(_ route: Route) -> some View {
+        switch route {
+        case let .session(id): SessionView(remote: remote, id: id)
+        case let .folder(id): FolderView(remote: remote, id: id, newAgent: { newAgent = NewAgent(folder: $0) })
+        case let .diff(folder, path): DiffView(remote: remote, folder: folder, path: path)
+        }
+    }
+
+    /// A tab's own stack, for the folders it opens.
     private func stack(_ t: Tab, @ViewBuilder root: () -> some View) -> some View {
         NavigationStack(path: Binding(get: { paths[t] ?? [] }, set: { paths[t] = $0 })) {
-            root()
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case let .session(id): SessionView(remote: remote, id: id)
-                    case let .folder(id): FolderView(remote: remote, id: id, newAgent: { newAgent = NewAgent(folder: $0) })
-                    case let .diff(folder, path): DiffView(remote: remote, folder: folder, path: path)
-                    }
-                }
+            root().navigationDestination(for: Route.self) { destination($0) }
         }
         .environment(\.go) { go($0, in: t) }
     }

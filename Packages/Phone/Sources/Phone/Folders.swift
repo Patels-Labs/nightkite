@@ -271,7 +271,6 @@ public struct DiffView: View {
         #if os(iOS)
         .navigationTitle(path.split(separator: "/").last.map(String.init) ?? path)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         #endif
     }
 

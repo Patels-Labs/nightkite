@@ -390,7 +390,11 @@ struct ChatPane: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
                     .contentTransition(.symbolEffect(.replace))
-                Text(name).contentTransition(.opacity)
+                // The words go the way the glyph does (down and blurring out, the new ones up and blurring in, in the
+                // same spot) while the chip eases to their width; a plain cross-fade read as a cut.
+                ZStack(alignment: .leading) {
+                    ForEach([name], id: \.self) { Text($0).transition(.blurReplace(.downUp)) }
+                }
             }
         }
         // Anchored at its glyph, which stays put: the chip grows rightwards as its words change.
@@ -635,8 +639,13 @@ struct ChatPane: View {
         return true
     }
 
-    /// Signing in happens in a terminal: a shell in this folder, with the agent's sign-in command typed for you.
+    /// Signing in happens in a terminal: a shell in this folder, with the agent's sign-in command typed for you. A
+    /// slash command (Claude's /login) is the agent's own: this chat switches to its terminal, and loomd types it there.
     private func signIn(_ command: String) {
+        if command.hasPrefix("/") {
+            Task { if case let .error(m) = await daemon.request(.setView(session: session.id, chat: false)) { failure = m } }
+            return
+        }
         Task {
             guard case let .sessionChanged(shell) = await daemon.request(.newSession(folder: session.folder, agent: .shell, title: "Sign in", cols: 100, rows: 30)),
                   let t = shell.terminal else { failure = "Couldn’t open a terminal"; return }
@@ -958,10 +967,11 @@ private struct SignInCard: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Sign in to \(agent)").fontWeight(.semibold)
                 Text(command.isEmpty ? "Sign in from \(agent)’s own app, then send your message again."
+                     : command.hasPrefix("/") ? "This chat opens in its terminal and \(command) starts there. When you’re signed in, switch back to Chat and send your message again."
                      : "It signs in with your account, in a terminal. When it’s done, send your message again.").loomText(.footnote)
             }
             if !command.isEmpty {
-                Text(command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                if !command.hasPrefix("/") { Text(command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled) }
                 HStack(spacing: Space.s8) {
                     Spacer(minLength: 0)
                     Button("Sign In in a Terminal", action: open).prominentButton()
