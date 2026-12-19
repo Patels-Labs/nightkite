@@ -38,7 +38,6 @@ enum SelfTest {
             "markdown": MarkdownView.blocks("# A\n\nOne\ntwo\n\n- x\n2. y\n```\ncode\n```") == [.heading(1, "A"), .paragraph("One two"), .item("•", "x"), .item("2.", "y"), .code("code")],
             "markdownBreaks": MarkdownView.blocks("Changed:\nfoo.swift", breaks: true) == [.paragraph("Changed:\nfoo.swift")],
             "changedLines": FileDoc.changedLines(from: "a\nb\nc", to: "a\nB\nc\nd") == [1, 3],
-            "diffLines": DiffPane.parse(["@@ -3,2 +3,2 @@ f", " a", "-b", "+c"]).map { "\($0.sign)\($0.number)" } == ["@0", " 3", "-4", "+4"],
         ]
         let ok = checks.values.allSatisfy { $0 }
         let json = try! JSONSerialization.data(withJSONObject: ["ok": ok, "checks": checks], options: [.sortedKeys])

@@ -142,7 +142,7 @@ public struct ChatView: View {
                 withAnimation(P.smooth) { if open.remove(b.id) == nil { open.insert(b.id) } }
             }
         case let .edit(arg, diff, added, removed, failed):
-            EditCard(file: Self.inFolder(arg, folder?.path), diff: diff, added: added, removed: removed, failed: failed, open: !shut.contains(b.id)) {
+            EditCard(file: Block.inFolder(arg, folder?.path), diff: diff, added: added, removed: removed, failed: failed, open: !shut.contains(b.id)) {
                 withAnimation(P.smooth) { if shut.remove(b.id) == nil { shut.insert(b.id) } }
             }
         case let .ask(request, tool, title, arg):
@@ -292,7 +292,7 @@ public struct ChatView: View {
                 }
                 if !info.modes.isEmpty {
                     Button { modeOpen = true } label: {
-                        Image(systemName: ModeSheet.symbol(info.mode, info.modes.first { $0.id == info.mode }?.name ?? "")).font(.system(size: 16)).replyControl()
+                        Image(systemName: ChatChoice.symbol(info.mode, info.modes.first { $0.id == info.mode }?.name ?? "")).font(.system(size: 16)).replyControl()
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(P.secondary)
@@ -463,16 +463,6 @@ public struct ChatView: View {
         picked = []
     }
     #endif
-
-    static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
-    }
-
-    /// The path inside the folder, else the whole path.
-    static func inFolder(_ file: String, _ folder: String?) -> String {
-        guard let folder, file.hasPrefix(folder + "/") else { return file }
-        return String(file.dropFirst(folder.count + 1))
-    }
 }
 
 private extension View {
@@ -488,7 +478,7 @@ private struct Words: View {
     let text: String
 
     var body: some View {
-        Text(ChatView.markdown(text))
+        Text(inlineMarkdown(text))
             .font(P.body)
             .lineSpacing(3)
             .contentTransition(.identity)
@@ -583,7 +573,7 @@ private struct Steps: View {
             HStack(spacing: 8) {
                 Text(Block.toolName(t.tool)).font(P.sub.weight(.semibold)).frame(width: 52, alignment: .leading).lineLimit(1)
                 Group {
-                    if t.tool == "Bash", !t.note.isEmpty { Text(t.note).font(P.sub) } else { Text(ChatView.inFolder(t.arg, folder)).font(P.mono) }
+                    if t.tool == "Bash", !t.note.isEmpty { Text(t.note).font(P.sub) } else { Text(Block.inFolder(t.arg, folder)).font(P.mono) }
                 }
                 .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
@@ -674,13 +664,14 @@ private struct EditCard: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(diff.prefix(12).enumerated()), id: \.offset) { _, line in
                         let sign = line.first ?? " "
+                        let color = P.diff(sign)
                         HStack(spacing: 0) {
                             Text(sign == "-" ? "−" : String(sign)).foregroundStyle(P.secondary).frame(width: 24)
-                            Text(line.dropFirst()).foregroundStyle(sign == "+" ? P.added : sign == "-" ? P.removed : .primary).lineLimit(1)
+                            Text(line.dropFirst()).foregroundStyle(color.text).lineLimit(1)
                             Spacer(minLength: 0)
                         }
                         .frame(height: 18)
-                        .background(sign == "+" ? P.addedFill : sign == "-" ? P.removedFill : .clear)
+                        .background(color.fill)
                     }
                 }
                 .font(P.monoTiny)

@@ -212,15 +212,6 @@ final class Workspace {
 }
 
 extension Agent {
-    var name: String {
-        switch self {
-        case .shell: "Terminal"
-        case .claude: "Claude Code"
-        case .codex: "Codex"
-        case .acp: "Agent"
-        }
-    }
-
     var symbol: String {
         switch self {
         case .shell: "terminal"
@@ -257,6 +248,4 @@ extension SessionState {
         case .ended: "Ended"
         }
     }
-
-    var running: Bool { self == .starting || self == .working }
 }

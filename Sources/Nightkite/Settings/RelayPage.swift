@@ -30,10 +30,10 @@ struct RelayPage: View {
     @ViewBuilder private func content(_ relay: Daemon.Relay?, _ connect: Bool) -> some View {
         SettingsGroup(title: "Access", foot: [problem, listening(relay)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")) {
             SettingsRow(label: "Allow devices to connect", detail: "See your agents, terminals and changes from your iPhone") {
-                NightSwitch("Allow devices to connect", isOn: Binding(get: { connect }, set: { send(.relaySet(connect: $0)) }))
+                NightSwitch("Allow devices to connect", isOn: Binding(get: { connect }, set: { on in Task { problem = await daemon.failure(.relaySet(connect: on)) } }))
             }
             SettingsRow(label: "Let devices control agents", detail: "Chat, answer prompts, type into terminals and start agents") {
-                NightSwitch("Let devices control agents", isOn: Binding(get: { relay?.answer ?? false }, set: { send(.relaySet(answer: $0)) }))
+                NightSwitch("Let devices control agents", isOn: Binding(get: { relay?.answer ?? false }, set: { on in Task { problem = await daemon.failure(.relaySet(answer: on)) } }))
             }
             .disabled(!connect)
         }
@@ -64,17 +64,11 @@ struct RelayPage: View {
             }
             ForEach(devices, id: \.key) { device in
                 SettingsRow(label: device.name, detail: device.online ? "Connected now" : "Paired \(Self.date(device.added))") {
-                    Button("Remove") { send(.relayForget(key: device.key)) }
+                    Button("Remove") { Task { problem = await daemon.failure(.relayForget(key: device.key)) } }
                         .quietButton(small: true)
                         .accessibilityLabel("Remove \(device.name)")
                 }
             }
-        }
-    }
-
-    private func send(_ msg: ClientMsg) {
-        Task {
-            if case let .error(message) = await daemon.request(msg) { problem = message } else { problem = nil }
         }
     }
 

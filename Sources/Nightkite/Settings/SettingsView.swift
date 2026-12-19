@@ -598,18 +598,16 @@ private struct AcknowledgementsPage: View {
     }
 
     private func link(_ name: String, _ detail: String, _ url: String) -> some View {
-        let compact = false
-        return Button { if let u = URL(string: url) { NSWorkspace.shared.open(u) } } label: {
+        Button { if let u = URL(string: url) { NSWorkspace.shared.open(u) } } label: {
             HStack(spacing: Space.s12) {
                 Text(name)
-                if compact { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
                 Spacer(minLength: 0)
-                if !compact { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
+                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary)
                 Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
             }
             .lineLimit(1)
             .padding(.horizontal, Space.s12)
-            .frame(minHeight: compact ? 28 : 34)
+            .frame(minHeight: 34)
             .contentShape(Rectangle())
         }
         .buttonStyle(HoverButtonStyle(radius: Radius.sm))

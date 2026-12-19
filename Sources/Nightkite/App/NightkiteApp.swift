@@ -57,7 +57,7 @@ struct NightkiteApp: App {
         }
         .defaultSize(width: 1360, height: 820)
         .commands {
-            CommandGroup(replacing: .appSettings) { SettingsCommand() }
+            CommandGroup(replacing: .appSettings) { Button("Settings…") { SettingsView.show() }.keyboardShortcut(",") }
             CommandGroup(after: .appInfo) {
                 if Updates.isConfigured { Button("Check for Updates…") { Updates.checkNow() } }
             }
@@ -86,13 +86,6 @@ struct NightkiteApp: App {
                 .keyboardShortcut(.closeTab, in: shortcuts)
             }
         }
-    }
-}
-
-/// Nightkite ▸ Settings… (⌘,), opening Nightkite's own Settings window.
-private struct SettingsCommand: View {
-    var body: some View {
-        Button("Settings…") { SettingsView.show() }.keyboardShortcut(",")
     }
 }
 

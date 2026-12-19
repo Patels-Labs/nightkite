@@ -257,3 +257,17 @@ private final class Mutex: @unchecked Sendable {
     chat.add("x", to: 9, at: 0)
     #expect(chat.map(\.kind) == [.text("Héllo there"), .thinking("ab", took: 0)])
 }
+
+@Test func diffLinesAreNumberedFromTheirHunk() {
+    let lines = DiffLine.parse(["@@ -10,3 +12,4 @@ def x", " keep", "-gone", "\\ No newline at end of file", "+new", " tail", "@@ -, + @@", "+x", "Binary files a and b differ"])
+    #expect(lines.map { "\($0.sign)\($0.number)" } == ["@0", " 12", "-11", "@0", "+13", " 14", "@0", "+0", "@0"])
+    #expect(lines[2].text == "gone" && lines[3].text.hasPrefix("\\") && lines[8].text == "Binary files a and b differ")
+}
+
+@Test func asksAndModesReadTheSameOnBothApps() {
+    #expect(askWords(tool: "Bash", arg: "ls", folder: "api") == ("A command in api", "$ ls"))
+    #expect(askWords(tool: "Bash", arg: "", folder: nil) == ("A command in this folder", ""), "no lone $")
+    #expect(ChatChoice.symbol("default", "Ask before edits") == "hand.raised.fill")
+    #expect(ChatChoice.symbol("acceptEdits", "Accept edits") == "square.and.pencil")
+    #expect(Block.inFolder("/a/b/c.swift", "/a/b") == "c.swift" && Block.inFolder("/a/bc.swift", "/a/b") == "/a/bc.swift")
+}

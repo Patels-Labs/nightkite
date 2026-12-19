@@ -65,7 +65,7 @@ final class Daemon {
 
     private(set) var folders: [Folder] = []
     private(set) var sessions: [Session] = []
-    private(set) var connected = false
+    var connected: Bool { pid != nil }
     /// Counts connections, so views know to reattach after a reconnect.
     private(set) var connection = 0
     /// The first `state` has arrived: folders and sessions are real, not just empty.
@@ -176,7 +176,10 @@ final class Daemon {
     /// Waiting requests by `req`. A handler is registered on the reply's terminal before anyone resumes.
     @ObservationIgnored private var pending: [UInt32: (handler: Handler?, reply: CheckedContinuation<DaemonMsg, Never>)] = [:]
 
-    var daemonPID: Int32? { conn?.daemonPID }
+    /// What a request came back refused with, if it was.
+    func failure(_ msg: ClientMsg) async -> String? {
+        if case let .error(message) = await request(msg) { message } else { nil }
+    }
 
     /// Sends a request and waits for its reply. Without a daemon the reply is an `error`.
     /// `handler`: attach it to whatever terminal the reply names (opened, attached, or a session's).
@@ -268,7 +271,6 @@ final class Daemon {
             let c = try await connecting!.value
             if conn !== c {
                 conn = c
-                connected = true
                 if let old = lastPID, old != c.daemonPID { restarted = .now }
                 pid = c.daemonPID
                 lastPID = c.daemonPID
@@ -418,7 +420,6 @@ final class Daemon {
         conn = nil
         pid = nil
         connecting = nil
-        connected = false
         pending.values.forEach { $0.reply.resume(returning: .error("Nightkite’s core stopped")) }
         pending = [:]
         let gone = terminals

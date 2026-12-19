@@ -92,8 +92,3 @@ struct AskCard: View {
         }
     }
 }
-
-/// How an ask reads, the same on the Mac and the phone.
-func askWords(tool: String, arg: String, folder: String?) -> (why: String, arg: String) {
-    ("\(tool == "Bash" ? "A command" : tool) in \(folder ?? "this folder")", tool == "Bash" && !arg.isEmpty ? "$ \(arg)" : arg)
-}

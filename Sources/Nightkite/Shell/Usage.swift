@@ -12,61 +12,51 @@ struct UsageMeters: View {
     var body: some View {
         // Each minute, so a window that started over shows empty without waiting for Claude.
         TimelineView(.everyMinute) { t in
-            let rows = Self.rows(limits, at: t.date)
-            if let first = rows.first {
+            let limits = Limit.ordered(limits)
+            if let first = limits.first {
+                let used = first.used(at: t.date), reset = first.reset(at: t.date)
                 Button { shown.toggle() } label: {
                     VStack(alignment: .leading, spacing: Space.s4) {
                         HStack(spacing: Space.s4) {
                             Text("Claude")
                             Spacer(minLength: 0)
-                            Text("\(Int(first.used.rounded()))% · \(first.reset.lowercasedFirst)").foregroundStyle(.secondary)
+                            Text("\(Int(used.rounded()))% · \(reset.lowercasedFirst)").foregroundStyle(.secondary)
                         }
                         .font(.system(size: 11))
-                        Meter(first.used / 100)
+                        Meter(used / 100)
                     }
                     .padding(.horizontal, Space.s12)
                     .padding(.top, Space.s8)
                     .padding(.bottom, Space.s12)
                 }
                 .buttonStyle(RowButtonStyle(selected: shown))
-                .popover(isPresented: $shown, arrowEdge: .trailing) { UsagePopover(rows: rows) }
+                .popover(isPresented: $shown, arrowEdge: .trailing) { UsagePopover(limits: limits, now: t.date) }
                 .help("Claude’s usage")
-                .accessibilityLabel("Claude usage, \(first.label), \(Int(first.used.rounded())) percent, \(first.reset)")
+                .accessibilityLabel("Claude usage, \(first.label), \(Int(used.rounded())) percent, \(reset)")
             }
         }
-    }
-
-    struct Row: Identifiable {
-        let id: String
-        let label: String
-        let used: Double
-        let reset: String
-    }
-
-    /// Windows in the order the meters show them: the 5 hours, the week, then each model's week.
-    static func rows(_ limits: [Limit], at now: Date) -> [Row] {
-        Limit.ordered(limits).map { Row(id: $0.window, label: $0.label, used: $0.used(at: now), reset: $0.reset(at: now)) }
     }
 }
 
 /// Every window, with what's used and when it resets.
 private struct UsagePopover: View {
-    let rows: [UsageMeters.Row]
+    let limits: [Limit]
+    let now: Date
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s16) {
             VStack(alignment: .leading, spacing: Space.s8) {
                 Text("Claude").nightText(.headline)
-                ForEach(rows) { r in
+                ForEach(limits, id: \.window) { l in
                     VStack(alignment: .leading, spacing: Space.s4) {
                         HStack {
-                            Text(r.label)
+                            Text(l.label)
                             Spacer(minLength: Space.s8)
-                            Text("\(Int(r.used.rounded()))%").font(.system(size: 12, design: .monospaced))
+                            Text("\(Int(l.used(at: now).rounded()))%").font(.system(size: 12, design: .monospaced))
                         }
                         .font(.system(size: 12))
-                        Meter(r.used / 100)
-                        Text(r.reset).nightText(.footnote).foregroundStyle(.secondary)
+                        Meter(l.used(at: now) / 100)
+                        Text(l.reset(at: now)).nightText(.footnote).foregroundStyle(.secondary)
                     }
                     .accessibilityElement(children: .combine)
                 }

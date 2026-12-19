@@ -118,7 +118,7 @@ private struct ChatPreview: View {
         let quiet: Bool
 
         var body: some View {
-            Text(quiet ? AttributedString(text) : ChatPane.markdown(text)).foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)).lineSpacing(4)
+            Text(quiet ? AttributedString(text) : inlineMarkdown(text)).foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)).lineSpacing(4)
         }
     }
 

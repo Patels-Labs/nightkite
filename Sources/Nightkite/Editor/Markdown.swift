@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import NightKit
+import Shuttle
 import SwiftUI
 
 /// Markdown as native text: headings, paragraphs, lists, quotes, fenced code and rules; inline styles by Foundation.
@@ -32,19 +33,19 @@ struct MarkdownView: View {
         var body: some View {
             switch block {
             case let .heading(level, t):
-                Text(inline(t)).font(.system(size: level == 1 ? 20 : level == 2 ? 15 : 13, weight: .semibold))
+                Text(inlineMarkdown(t)).font(.system(size: level == 1 ? 20 : level == 2 ? 15 : 13, weight: .semibold))
                     .padding(.top, first || level == 1 ? 0 : Space.s12)
                     .accessibilityAddTraits(.isHeader)
             case let .paragraph(t):
-                Text(inline(t))
+                Text(inlineMarkdown(t))
             case let .item(mark, t):
                 HStack(alignment: .firstTextBaseline, spacing: Space.s8) {
                     Text(mark).foregroundStyle(.secondary).frame(minWidth: 12, alignment: .trailing)
-                    Text(inline(t))
+                    Text(inlineMarkdown(t))
                 }
                 .padding(.leading, Space.s16)
             case let .quote(t):
-                Text(inline(t)).foregroundStyle(.secondary).padding(.leading, Space.s12)
+                Text(inlineMarkdown(t)).foregroundStyle(.secondary).padding(.leading, Space.s12)
                     .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 3) }
             case let .code(t, lang) where chat:
                 CodeTile(code: t, language: lang)
@@ -54,10 +55,6 @@ struct MarkdownView: View {
                 Divider()
             }
         }
-    }
-
-    static func inline(_ t: String) -> AttributedString {
-        (try? AttributedString(markdown: t, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(t)
     }
 
     static func blocks(_ text: String, breaks: Bool = false) -> [Block] {

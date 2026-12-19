@@ -48,10 +48,10 @@ public enum Wire {
 
 // MARK: - Control messages (JSON, tagged by "type", camelCase like serde's output)
 
-public enum Agent: String, Codable, Sendable, CaseIterable { case shell, claude, codex, acp }
+public enum Agent: String, Decodable, Sendable, CaseIterable { case shell, claude, codex, acp }
 
 /// An ACP agent Nightkite can start (core/loom-proto `AcpAgent`): one it knows, or one you added.
-public struct AcpAgent: Codable, Sendable, Equatable, Hashable, Identifiable {
+public struct AcpAgent: Decodable, Sendable, Equatable, Hashable, Identifiable {
     public let id: String
     public let name: String
     /// The line that starts it in ACP mode.
@@ -80,14 +80,14 @@ public struct AcpAgent: Codable, Sendable, Equatable, Hashable, Identifiable {
     }
 }
 
-public struct Folder: Codable, Sendable, Equatable, Identifiable {
+public struct Folder: Decodable, Sendable, Equatable, Identifiable {
     public let id: UInt32
     public let path: String
     public let name: String
 }
 
 /// A session that mentions what was searched for: the words around the mention, all empty when only its title does.
-public struct SearchHit: Codable, Sendable, Equatable {
+public struct SearchHit: Decodable, Sendable, Equatable {
     public let session: String
     public let before: String
     public let hit: String
@@ -95,7 +95,7 @@ public struct SearchHit: Codable, Sendable, Equatable {
 }
 
 /// A path in a folder, relative and `/`-separated. `status`: git's one letter (M, A, D, U untracked, C conflict).
-public struct FileEntry: Codable, Sendable, Equatable {
+public struct FileEntry: Decodable, Sendable, Equatable {
     public let path: String
     public let dir: Bool
     public let status: String?
@@ -116,11 +116,13 @@ public struct FileEntry: Codable, Sendable, Equatable {
         status = try c.decodeIfPresent(String.self, forKey: .status)
         by = try c.decodeIfPresent([String].self, forKey: .by) ?? []
     }
+
+    private enum CodingKeys: String, CodingKey { case path, dir, status, by }
 }
 
-public enum SessionState: String, Codable, Sendable { case starting, working, needsYou, idle, ended }
+public enum SessionState: String, Decodable, Sendable { case starting, working, needsYou, idle, ended }
 
-public struct Session: Codable, Sendable, Equatable, Identifiable {
+public struct Session: Decodable, Sendable, Equatable, Identifiable {
     public let id: String
     public let folder: UInt32
     public let agent: Agent
@@ -155,15 +157,6 @@ public struct Session: Codable, Sendable, Equatable, Identifiable {
         chat = try c.decodeIfPresent(Bool.self, forKey: .chat) ?? false
         acp = try c.decodeIfPresent(String.self, forKey: .acp)
         acpSession = try c.decodeIfPresent(String.self, forKey: .acpSession)
-    }
-
-    public func encode(to encoder: any Encoder) throws {
-        var c = encoder.container(keyedBy: K.self)
-        try c.encode(id, forKey: .id); try c.encode(folder, forKey: .folder); try c.encode(agent, forKey: .agent)
-        try c.encode(title, forKey: .title); try c.encode(state, forKey: .state); try c.encode(detail, forKey: .detail)
-        try c.encodeIfPresent(terminal, forKey: .terminal); try c.encode(created, forKey: .created)
-        try c.encode(active, forKey: .active); try c.encode(archived, forKey: .archived); try c.encode(chat, forKey: .chat)
-        try c.encodeIfPresent(acp, forKey: .acp); try c.encodeIfPresent(acpSession, forKey: .acpSession)
     }
 }
 
