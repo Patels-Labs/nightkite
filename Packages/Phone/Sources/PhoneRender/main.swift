@@ -106,6 +106,8 @@ enum Render {
         var term = r.session("idx")!
         term.state = .needsYou
         term.detail = "Run bin/rails db:migrate?"
+        var over = csv
+        over.state = .ended
         return [
             ("agents", AnyView(AgentsView(remote: r, open: { _ in }, newAgent: {}))),
             ("folders", AnyView(FoldersView(remote: r))),
@@ -117,6 +119,7 @@ enum Render {
             ("model-sheet", AnyView(ModelSheet(info: choices, choose: { _, _ in true }, done: {}))),
             ("mode-sheet", AnyView(ModeSheet(modes: choices.modes, chosen: "default", pick: { _ in }, done: {}))),
             ("chat", AnyView(ChatView(remote: r, session: csv))),
+            ("chat-ended", AnyView(ChatView(remote: r, session: over))),
             ("chat-answered", AnyView(ChatView(remote: remote(answered: true), session: remote(answered: true).session("csv")!))),
             ("terminal", AnyView(TerminalPane(remote: r, session: term))),
             ("new-agent", AnyView(NewAgentSheet(remote: r, started: { _ in }, cancel: {}))),
