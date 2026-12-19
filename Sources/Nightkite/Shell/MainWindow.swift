@@ -273,7 +273,7 @@ private struct RestartNote: View {
 
     var body: some View {
         // Sessions don't survive a restart yet (no per-agent holders): it ends them, and they're resumable.
-        let stopped = daemon.sessions.count { $0.detail == "Nightkite’s core restarted" && !$0.archived }
+        let stopped = daemon.sessions.count { $0.detail.hasSuffix("core restarted") && !$0.archived }
         HStack(spacing: Space.s8) {
             Image(systemName: "arrow.clockwise").foregroundStyle(.secondary)
             Text("Nightkite’s core restarted.")

@@ -60,7 +60,7 @@ final class Paired {
     func pair(_ url: String) {
         guard waiting == nil else { return }
         if let ignored, ignored.code == url, Date() < ignored.until { return }
-        guard url.hasPrefix("nightkite://pair?") else { failure = "That isn’t a Nightkite pairing code."; return }
+        guard url.hasPrefix("nightkite://pair?") || url.hasPrefix("loom://pair?") else { failure = "That isn’t a Nightkite pairing code."; return }
         failure = nil
         lastScanned = url
         pairing = .reaching

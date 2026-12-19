@@ -1,6 +1,6 @@
 #!/bin/zsh
 # SPDX-License-Identifier: Apache-2.0
-# dmg.sh <Nightkite.app> <out.dmg>: the disk image, its window laid out (scripts/dmg-background.swift, dmg-layout.sh) and
+# dmg.sh <Nightkite.app> <out.dmg>: the disk image, its window laid out (scripts/icon/dmg.mjs, dmg-layout.sh) and
 # the volume wearing Nightkite's icon. Not signed: build.sh does that.
 set -euo pipefail
 cd "$(dirname "$0")/.."
