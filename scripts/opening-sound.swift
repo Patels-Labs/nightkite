@@ -40,7 +40,7 @@ func soft(_ f: Double, _ u: Double) -> Double {
     0.5 * (sin(2 * .pi * f * 0.9995 * u) + sin(2 * .pi * f * 1.0005 * u)) + 0.15 * sin(4 * .pi * f * u)
 }
 
-let land = 5.3
+let land = 5.3  // as the kite settles; the welcome's words follow at 5.4
 
 /// A soft chime: a round sine with a quiet octave and twelfth that fade first, a gentle attack and a long ring.
 func chime(_ f: Double, _ u: Double, ring: Double = 1.6) -> Double {

@@ -19,14 +19,21 @@ public enum Sky {
                  with: .radialGradient(Gradient(colors: [light.opacity(0.55), light.opacity(0)]), center: c, startRadius: 0, endRadius: r))
     }
 
-    /// A bank across `size`, its middle at `y`, of `count` puffs about `radius` wide.
-    public static func clouds(_ ctx: inout GraphicsContext, size: CGSize, y: Double, radius: Double, count: Int, phase: Double, color: Color) {
-        var bank = Path(CGRect(x: -20, y: y + radius * 0.4, width: size.width + 40, height: max(0, size.height - y) + 600))
+    /// A bank of cloud `width` across, its middle at 0, of `count` puffs about `radius` wide. Joining the puffs takes a
+    /// while, so make it once and move it (`translateBy`) as it drifts.
+    public static func bank(width: Double, radius: Double, count: Int, phase: Double) -> Path {
+        var bank = Path(CGRect(x: -20, y: radius * 0.4, width: width + 40, height: 12 * radius))
         for i in 0..<count {
             let n = Double(i), r = radius * (1 + 0.42 * sin(n * 2.3 + phase))
-            let x = -radius + n * (size.width + 2 * radius) / Double(count - 1), cy = y + radius * 0.35 * sin(n * 1.7 + phase)
-            bank = bank.union(Path(ellipseIn: CGRect(x: x - r, y: cy - r, width: 2 * r, height: 2 * r)))
+            let x = -radius + n * (width + 2 * radius) / Double(max(1, count - 1)), y = radius * 0.35 * sin(n * 1.7 + phase)
+            bank = bank.union(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)))
         }
+        return bank
+    }
+
+    public static func clouds(_ ctx: GraphicsContext, _ bank: Path, y: Double, color: Color) {
+        var ctx = ctx
+        ctx.translateBy(x: 0, y: y)
         ctx.fill(bank, with: .color(color))
     }
 }

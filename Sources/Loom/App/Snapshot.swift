@@ -124,7 +124,10 @@ enum Snapshot {
     }
 
     @MainActor private static func recordOpening(_ path: String) async throws {
+        let began = Date()
+        var frames = 0
         while Intro.shared.phase != .done {
+            if frames == 0, Date().timeIntervalSince(began) > 10 { break }
             let t = Intro.shared.time
             guard t > 0 else { try await Task.sleep(for: .milliseconds(20)); continue }
             let content = try await SCShareableContent.currentProcess
@@ -137,7 +140,9 @@ enum Snapshot {
             let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, including: content.windows.filter(\.isOnScreen)), configuration: config)
             let out = (path as NSString).deletingPathExtension + String(format: "-%05.3f.png", t)
             try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+            frames += 1
         }
+        guard frames > 0 else { throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "the opening didn't play (LOOM_INTRO=1?)"]) }
         print("snapshot: \(path)")
     }
 

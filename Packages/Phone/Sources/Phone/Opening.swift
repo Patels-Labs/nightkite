@@ -25,6 +25,10 @@ public enum Opening {
         .init(at: 2.68, x: 1150, y: -2900, size: 6.5, pull: 7),
     ], until: end, wind: .init(start: 0.4, rest: 0.42, gust: 0.8, calm: 1...1.6, x: -1500, y: 900, link: 17))
 
+    /// The two banks of cloud, on `canvas`.
+    static let far = Sky.bank(width: canvas.width, radius: 90, count: 6, phase: 0)
+    static let near = Sky.bank(width: canvas.width, radius: 100, count: 6, phase: 2)
+
     /// Whether to play it: not with Reduce Motion, not when it's turned off on this iPhone.
     public static func plays(reduceMotion: Bool) -> Bool {
         !reduceMotion && UserDefaults.standard.object(forKey: settingKey) as? Bool ?? true
@@ -74,13 +78,13 @@ public struct OpeningCurtain: View {
             Sky.stars(&night, size: Opening.canvas)
             Sky.glow(&night, at: CGPoint(x: (195 + kite.x) / 2, y: (400 + kite.y) / 2), radius: 330)
             night.opacity = sky * 0.6
-            Sky.clouds(&night, size: Opening.canvas, y: 790 + 60 * rise + 260 * rush, radius: 90, count: 6, phase: 0, color: Sky.far)
+            Sky.clouds(night, Opening.far, y: 790 + 60 * rise + 260 * rush, color: Sky.far)
         }
         kite.draw(in: &ctx)
         if sky > 0 {
             var front = ctx
             front.opacity = sky
-            Sky.clouds(&front, size: Opening.canvas, y: 850 + 150 * rise + 520 * rush, radius: 100, count: 6, phase: 2, color: Sky.near)
+            Sky.clouds(front, Opening.near, y: 850 + 150 * rise + 520 * rush, color: Sky.near)
         }
     }
 
@@ -101,13 +105,19 @@ public struct OpeningOverlay: View {
     public init(done: @escaping () -> Void) { self.done = done }
 
     public var body: some View {
+        GeometryReader { geo in overlay(upright: geo.size.height > geo.size.width) }.ignoresSafeArea()
+    }
+
+    /// It's composed for a phone held upright; launched on its side, the app just opens.
+    private func overlay(upright: Bool) -> some View {
         TimelineView(.animation) { tl in
             let t = start.map { tl.date.timeIntervalSince($0) } ?? 0
             OpeningCurtain(t: t)
                 .sensoryFeedback(.impact(weight: .medium, intensity: 0.8), trigger: haptics && t >= 2.5)
         }
         .task {
-            await Task.detached(priority: .userInitiated) { _ = Opening.flight }.value  // off the main thread: the app is starting too
+            guard upright else { done(); return }
+            await Task.detached(priority: .userInitiated) { _ = (Opening.flight, Opening.far, Opening.near) }.value  // off the main thread: the app is starting too
             start = .now
             try? await Task.sleep(for: .seconds(Opening.end))
             done()

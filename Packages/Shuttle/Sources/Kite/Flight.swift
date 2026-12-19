@@ -28,6 +28,7 @@ public struct Flight: Sendable {
     private var frames: [Kite] = []
 
     public init(_ tugs: [Tug], until end: Double, wind: Wind) {
+        precondition(!tugs.isEmpty && end > 0.05)
         func gust(_ t: Double, _ s: Double) -> Double { sin(t * 1.9 + s) * 0.5 + sin(t * 4.3 + s * 2.1) * 0.3 + sin(t * 7.7 + s * 0.7) * 0.2 }
         /// The same angle, the way round that's nearest `to`.
         func near(_ a: Double, to: Double) -> Double { a - 2 * .pi * ((a - to) / (2 * .pi)).rounded() }

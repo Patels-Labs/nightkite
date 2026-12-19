@@ -13,13 +13,14 @@ import SwiftUI
 /// The window is the destination: it's held clear from its first frame and shown through the light, never replaced.
 /// The light lives in a click-through carrier window around it, over a dimmer that covers the screen. Anything that
 /// could strand the window hidden (no first frame, losing focus, moving it, Escape) ends the opening at once.
-/// `LOOM_INTRO=1` plays it again; `0` never. Snapshots, the latency bench and Reduce Motion skip it.
+/// `LOOM_INTRO=1` plays it again; `0` never. Snapshots (but `--snapshot-opening`), the latency bench
+/// and Reduce Motion skip it.
 @MainActor @Observable final class Intro {
     static let shared = Intro()
 
     enum Phase { case idle, playing, done }
     private(set) var phase = Phase.idle
-    /// Seconds into the opening: the shader's clock.
+    /// Seconds into the opening.
     private(set) var time = 0.0
     /// The welcome's icon comes in as the kite lands on it.
     var icon: Double { phase == .playing ? smoothstep(5.3, 5.55, time) : 1 }
@@ -49,6 +50,15 @@ import SwiftUI
         ], until: Self.end, wind: .init(start: 0.9, rest: 0.56, gust: 1, calm: 4.3...5.2, x: -1300, y: 700, link: 19))
         flown = (mark, screen, flight)
         return flight
+    }
+    /// This screen's two banks of cloud, made once.
+    @ObservationIgnored private var sky: (screen: CGSize, far: Path, near: Path)?
+    func clouds(screen: CGSize) -> (screen: CGSize, far: Path, near: Path) {
+        if let sky, sky.screen == screen { return sky }
+        let radius = 130 * max(1, screen.height) / 900, count = max(5, Int(screen.width / radius))
+        let made = (screen, Sky.bank(width: screen.width, radius: radius, count: count, phase: 0), Sky.bank(width: screen.width, radius: radius, count: count, phase: 2))
+        sky = made
+        return made
     }
     /// Points per unit of the icon's 1024 canvas, in the welcome's 128 pt picture of it (its tile is 824 of 1024).
     static let iconUnit = 128 * 824 / (1024.0 * 1024)
@@ -164,6 +174,8 @@ import SwiftUI
             return nil
         }
 
+        // Worked out before the clock starts, so the first frames cost nothing.
+        _ = (flight(screen: screen.frame.size), clouds(screen: screen.frame.size))
         startedAt = CACurrentMediaTime()
         sound?.play()  // the wall clock leads; the sound just starts with it
         watchdog?.cancel()
@@ -192,11 +204,11 @@ import SwiftUI
         guard let startedAt, let window else { finish(); return }
         let t = CACurrentMediaTime() - startedAt
         time = t
-        let shown = Self.smooth(Self.revealStart, Self.revealStart + Self.revealLength, t)
+        let shown = smoothstep(Self.revealStart, Self.revealStart + Self.revealLength, t)
         window.alphaValue = shown
         if t > Self.landed, !shownYet { shownYet = true }  // it's home: the welcome writes itself in
         if t < 0.5 { place() }  // the welcome may still be laying out
-        dimmer?.alphaValue = 0.8 * Self.smooth(0, 0.9, t) * (1 - Self.smooth(5, Self.end - 0.1, t))
+        dimmer?.alphaValue = 0.8 * smoothstep(0, 0.9, t) * (1 - smoothstep(5, Self.end - 0.1, t))
         if t >= Self.end { finish(early: false) }
     }
 
@@ -246,7 +258,6 @@ import SwiftUI
         return w
     }
 
-    private static func smooth(_ a: Double, _ b: Double, _ t: Double) -> Double { smoothstep(a, b, t) }
 }
 
 /// The sky and the kite, drawn over the whole screen on the opening's clock.
@@ -258,7 +269,7 @@ private struct NightView: View {
         Canvas { ctx, size in
             // As it lands it eases into the icon's own pose, ribbon and all, so the real icon comes in exactly behind it.
             let kite = intro.flight(screen: size).at(t).eased(to: .icon(at: intro.mark, unit: Intro.iconUnit), by: smoothstep(4.85, 5.35, t))
-            let unit = size.height / 900
+            let unit = size.height / 900, banks = intro.clouds(screen: size)
             let rise = 1 - smoothstep(0.1, 1.5, t), go = smoothstep(Intro.home, Intro.home + 0.8, t), night = 1 - go
             // The carrier lies over the window, so the sky is away before the window is all in.
             if night > 0 {
@@ -268,7 +279,7 @@ private struct NightView: View {
                 sky.opacity = 0.8 * smoothstep(0.6, 1.6, t) * night
                 Sky.glow(&sky, at: CGPoint(x: kite.x, y: kite.y), radius: 460 * unit)
                 sky.opacity = 0.5 * night
-                Sky.clouds(&sky, size: size, y: size.height - (40 - 180 * rise - 260 * go) * unit, radius: 130 * unit, count: max(5, Int(size.width / (131 * unit))), phase: 0, color: Sky.far)
+                Sky.clouds(sky, banks.far, y: size.height - (40 - 180 * rise - 260 * go) * unit, color: Sky.far)
             }
             var flying = ctx
             flying.opacity = 1 - smoothstep(5.55, 5.75, t)
@@ -276,7 +287,7 @@ private struct NightView: View {
             if night > 0 {
                 var front = ctx
                 front.opacity = night
-                Sky.clouds(&front, size: size, y: size.height + (30 + 300 * rise + 340 * go) * unit, radius: 130 * unit, count: max(5, Int(size.width / (131 * unit))), phase: 2, color: Sky.near)
+                Sky.clouds(front, banks.near, y: size.height + (30 + 300 * rise + 340 * go) * unit, color: Sky.near)
             }
         }
         .ignoresSafeArea()
