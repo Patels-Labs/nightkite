@@ -82,7 +82,9 @@ try:
                 if k==0:
                     m=json.loads(m)
                     if m.get('req')==rid: return m
-            buf+=s.recv(65536)
+            got=s.recv(65536)
+            if not got: sys.exit('the core stopped')
+            buf+=got
     ask({"type":"hello","version":19})
     ids=[]
     for f,p in [(2,"Dark mode for the product page"),(1,"Fix the flaky upload test"),(1,"Add CSV export to the reports page")]:
@@ -95,6 +97,8 @@ try:
         time.sleep(.1)
     subprocess.run(['defaults','delete',B],stderr=subprocess.DEVNULL); subprocess.run(['defaults','write',B,'welcomed','-bool','true'])
     subprocess.run(['defaults','write',B,'workspace:'+SOCK,'-dict','tabs',f'("{ids[2]}","{ids[1]}")','selected',ids[2],'folder','1','query',''],check=True)
-    subprocess.run([C+'/Contents/MacOS/Nightkite','--snapshot',OUT,'--snapshot-after','4','--snapshot-appearance','dark','--snapshot-active'],env=env,timeout=60,check=True)
+    shot=subprocess.run([C+'/Contents/MacOS/Nightkite','--snapshot',H+'/shot.png','--snapshot-after','4','--snapshot-appearance','dark','--snapshot-active'],env=env,timeout=60,check=True,stdout=subprocess.PIPE)
+    if os.path.exists(H+'/shot.png.err') or b'drawn' in shot.stdout: sys.exit('no real capture: is Screen Recording allowed?')
+    shutil.move(H+'/shot.png',OUT)
 finally:
-    d.terminate(); d.wait(10); subprocess.run(['defaults','delete',B],stderr=subprocess.DEVNULL); shutil.rmtree(H,ignore_errors=True)
+    d.kill(); d.wait(); subprocess.run(['defaults','delete',B],stderr=subprocess.DEVNULL); shutil.rmtree(H,ignore_errors=True)
