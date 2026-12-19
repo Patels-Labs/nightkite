@@ -24,7 +24,7 @@ ${d.panels.map((p) => `<linearGradient id="p${p.id}" gradientUnits="userSpaceOnU
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dmg-'));
 for (const k of [1, 2]) execFileSync('rsvg-convert', ['-z', String(k), '-d', String(72 * k), '-p', String(72 * k), '-o', `${dir}/${k}.png`], { input: svg });
 for (const k of [1, 2]) {
-  execFileSync('sips', ['-s', 'format', 'tiff', `${dir}/${k}.png`, '--out', `${dir}/${k}.tiff`], { stdio: 'ignore' });
+  execFileSync('sips', ['-s', 'format', 'tiff', '-s', 'formatOptions', 'lzw', `${dir}/${k}.png`, '--out', `${dir}/${k}.tiff`], { stdio: 'ignore' });
   execFileSync('sips', ['-s', 'dpiWidth', String(72 * k), '-s', 'dpiHeight', String(72 * k), `${dir}/${k}.tiff`], { stdio: 'ignore' });  // 2x is marked so
 }
 execFileSync('tiffutil', ['-cat', `${dir}/1.tiff`, `${dir}/2.tiff`, '-out', out], { stdio: 'ignore' });
