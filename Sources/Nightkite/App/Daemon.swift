@@ -427,7 +427,8 @@ final class Daemon {
         // Replace a dev daemon older than the loomd just built, so Rust changes take effect.
         return try DaemonLauncher.connect(socket: socket, helper: helper) { isStale(pid: $0, helper: helper) }
         #else
-        return try DaemonLauncher.connect(socket: socket, helper: helper)
+        // One Loom.app left running goes too: it would be lost with that app (`Moved`).
+        return try DaemonLauncher.connect(socket: socket, helper: helper) { Moved.isLooms(pid: $0) }
         #endif
     }
 

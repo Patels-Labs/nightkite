@@ -46,6 +46,13 @@ enum Moved {
         }
     }
 
+    /// Whether a running core is the one inside Loom.app.
+    static func isLooms(pid: Int32) -> Bool {
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+        return String(cString: path).hasSuffix("/Loom.app/Contents/Helpers/loomd")
+    }
+
     /// For `--self-test`: moves a stand-in once, leaves it alone after, and never over a folder that's there.
     static func works() -> Bool {
         let fm = FileManager.default, base = fm.temporaryDirectory.appending(path: "nightkite-moved-\(getpid())")
