@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import SwiftUI
 
 /// Code in the code font, 20 pt lines, numbered in a gutter, never wrapped, coloured by `loomd highlight` (as

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -40,7 +40,7 @@ struct ReviewView: View {
                         ProgressView().controlSize(.small).frame(maxWidth: .infinity).accessibilityLabel("Reading changes")
                     } else if changed.isEmpty {
                         Text("Nothing to review: no changes in \(folder.name) since its last commit, or it isn’t a git repository.")
-                            .loomText(.footnote).lineSpacing(4).padding(.horizontal, Space.s12)
+                            .nightText(.footnote).lineSpacing(4).padding(.horizontal, Space.s12)
                     }
                     ForEach(groups, id: \.session?.id) { g in
                         GroupTile(group: g, daemon: daemon, workspace: workspace, folder: folder, chosen: $chosen)
@@ -94,7 +94,7 @@ private struct GroupTile: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: Space.s8) {
                 if let s = group.session { SessionGlyph(state: s.state) }
-                Text(group.session?.title ?? "Changed outside an agent").loomText(.headline).lineLimit(1)
+                Text(group.session?.title ?? "Changed outside an agent").nightText(.headline).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, Space.s12)
@@ -111,7 +111,7 @@ private struct GroupTile: View {
                     }
                     Button("Ask to Commit") { send(s, commitText, clearing: []) }
                         .quietButton(small: true)
-                    if let failure { Text(failure).loomText(.footnote).foregroundStyle(.red).lineLimit(1) }
+                    if let failure { Text(failure).nightText(.footnote).foregroundStyle(.red).lineLimit(1) }
                 }
                 .disabled(!canAsk(s))
                 .help(canAsk(s) ? "Tell \(s.title) in its chat" : s.chat ? "Once \(s.title) is done" : "Ask in its terminal: open it")
@@ -134,14 +134,14 @@ private struct GroupTile: View {
                     if notes > 0 { Image(systemName: "text.bubble").foregroundStyle(.secondary).help(notes == 1 ? "1 note" : "\(notes) notes") }
                 }
                 // Two agents in one file: Nightkite doesn't stop it, but says so.
-                if !others.isEmpty { Text("Also edited by \(others.joined(separator: ", "))").loomText(.footnote).padding(.leading, 20) }
+                if !others.isEmpty { Text("Also edited by \(others.joined(separator: ", "))").nightText(.footnote).padding(.leading, 20) }
             }
             .padding(.horizontal, Space.s8)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(RowButtonStyle(selected: chosen == f.path, radius: Radius.md - 2))
-        .loomText(.body)
+        .nightText(.body)
         .accessibilityLabel("\(f.path), \(FileTree.statusName(f.status ?? ""))\(others.isEmpty ? "" : ", also edited by \(others.joined(separator: ", "))")")
         .accessibilityAddTraits(chosen == f.path ? .isSelected : [])
     }
@@ -207,7 +207,7 @@ struct DiffPane: View {
             if shown == nil {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("Reading the diff")
             } else if lines.isEmpty, shown?.truncated != true {
-                Text("No changes to show.").loomText(.footnote).padding(Space.s12).frame(maxHeight: .infinity, alignment: .top)
+                Text("No changes to show.").nightText(.footnote).padding(Space.s12).frame(maxHeight: .infinity, alignment: .top)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -220,7 +220,7 @@ struct DiffPane: View {
                                 if noting == Self.key(line) { editor(line) }
                             }
                         }
-                        if shown?.truncated == true { Text("The rest of the diff is too long to show.").loomText(.footnote).padding(Space.s12) }
+                        if shown?.truncated == true { Text("The rest of the diff is too long to show.").nightText(.footnote).padding(Space.s12) }
                     }
                     .font(.system(size: 12, design: .monospaced))
                     .padding(.bottom, Space.s8)

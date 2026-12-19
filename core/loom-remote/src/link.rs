@@ -24,7 +24,7 @@ pub struct Mac {
     pub key: [u8; 32],
     pub port: Option<u16>,
     pub hosts: Vec<IpAddr>,
-    pub relay: Option<loom_relay::Server>,
+    pub relay: Option<nightkite_relay::Server>,
 }
 
 /// Reads a `nightkite://pair?key=…&secret=…&port=…&hosts=…&relay=…` link: the Mac, and the one-time secret if it has
@@ -40,7 +40,7 @@ pub fn parse(link: &str) -> Result<(Mac, Option<[u8; 32]>), String> {
             "secret" => secret = Some(bytes32(v)?),
             "port" => port = Some(v.parse::<u16>().ok().filter(|p| *p != 0).ok_or("a broken pairing link")?),
             "hosts" => hosts = v.split(',').filter(|h| !h.is_empty()).map(|h| h.parse::<IpAddr>().map_err(|_| "a broken pairing link")).collect::<Result<_, _>>()?,
-            "relay" => relay = Some(v.parse::<loom_relay::Server>()?),
+            "relay" => relay = Some(v.parse::<nightkite_relay::Server>()?),
             _ => {} // from a newer Nightkite
         }
     }
@@ -150,7 +150,7 @@ async fn reach(mac: &Mac) -> io::Result<Path> {
         }
     }
     if let Some(server) = &mac.relay {
-        match loom_relay::join(server, &mac.key).await {
+        match nightkite_relay::join(server, &mac.key).await {
             Ok(p) => return Ok((p.conn, p.tx, p.rx, Via::Relay, None)),
             Err(e) if e.to_string() == "offline" => return Err(io::Error::other("the Mac isn't connected to its relay: is it asleep, or is Relay off?")),
             Err(e) => return Err(io::Error::other(format!("can't reach the Mac's relay ({e})"))),

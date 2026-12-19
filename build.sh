@@ -18,10 +18,10 @@ MODE="${1:-}"
 cargo test --locked --workspace -q
 cargo build --locked -p loomd -q
 python3 scripts/acknowledgements.py --check   # Settings → Acknowledgements lists what loomd really ships
-# Every source file says its license: Nightkite's Apache-2.0, LoomKit's and loom-relay's (their own repos) MIT.
-spdx() { (cd "$1" && git ls-files '*.swift' '*.rs' '*.metal' '*.sh' '*.py' '*.h' ':!Packages/LoomKit' ':!core/loom-relay' | xargs grep -L "SPDX-License-Identifier: $2" | sed "s|^|$1/|") || true; }
-MISSING=$(spdx . Apache-2.0; spdx Packages/LoomKit MIT; spdx core/loom-relay MIT)
-[[ -z "$MISSING" ]] || { echo "Add a 'SPDX-License-Identifier' comment line (Apache-2.0, or MIT in LoomKit and loom-relay) to:"$'\n'"$MISSING" >&2; exit 1; }
+# Every source file says its license: Nightkite's Apache-2.0, NightKit's and nightkite-relay's (their own repos) MIT.
+spdx() { (cd "$1" && git ls-files '*.swift' '*.rs' '*.metal' '*.sh' '*.py' '*.h' ':!Packages/NightKit' ':!core/nightkite-relay' | xargs grep -L "SPDX-License-Identifier: $2" | sed "s|^|$1/|") || true; }
+MISSING=$(spdx . Apache-2.0; spdx Packages/NightKit MIT; spdx core/nightkite-relay MIT)
+[[ -z "$MISSING" ]] || { echo "Add a 'SPDX-License-Identifier' comment line (Apache-2.0, or MIT in NightKit and nightkite-relay) to:"$'\n'"$MISSING" >&2; exit 1; }
 swift test --package-path Packages/Shuttle -q 2>&1 | grep -E "error|failed|passed after" | tail -3
 swift test --package-path Packages/Phone -q 2>&1 | grep -E "error|failed|passed after" | tail -3   # the iPhone app's model, against a real loomd
 

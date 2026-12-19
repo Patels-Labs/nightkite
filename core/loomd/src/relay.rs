@@ -7,7 +7,7 @@
 //! `answer` (they may also act: answer prompts, type into terminals, message and stop chats). Saved beside the
 //! socket in `loomd.relay.json`, 0600: this Mac's private key, the paired devices, the switches and the relay server.
 //!
-//! Devices reach this Mac directly (same network, Tailscale) on UDP 7347, or through a loom-relay server the user
+//! Devices reach this Mac directly (same network, Tailscale) on UDP 7347, or through a nightkite-relay server the user
 //! hosts: while `connect` is on and a server is set, the Mac stays registered with it under its public key, and
 //! each device the relay joins to it arrives as a stream, handled exactly like a direct device. The relay only ever
 //! carries sealed bytes.
@@ -70,7 +70,7 @@ pub struct Relay {
     bound: Option<SocketAddr>,
     /// Connected devices, by their connection's id.
     pub live: HashMap<u64, Live>,
-    server: Option<loom_relay::Server>,
+    server: Option<nightkite_relay::Server>,
     /// Counts the times this Mac started reaching the relay; an older attempt that sees a newer number stops.
     reaching: u64,
     /// This Mac's registration with the relay, while it has one.
@@ -206,7 +206,7 @@ pub fn handle(msg: ClientMsg, daemon: &Shared) -> Result<DaemonMsg, String> {
             let server = match server.as_deref().map(str::trim) {
                 None => None,
                 Some("") => Some(None),
-                Some(s) => Some(Some(s.parse::<loom_relay::Server>()?)),
+                Some(s) => Some(Some(s.parse::<nightkite_relay::Server>()?)),
             };
             let (was, is, moved) = {
                 let mut d = daemon.borrow_mut();
@@ -580,7 +580,7 @@ fn reach(daemon: &Shared) {
         };
         let mut wait = Duration::from_secs(1);
         while current(&daemon) {
-            let reg = loom_relay::register(&server, &private).await;
+            let reg = nightkite_relay::register(&server, &private).await;
             if !current(&daemon) {
                 if let Ok(reg) = reg {
                     reg.conn.close(0u32.into(), b"off");

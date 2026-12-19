@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -30,10 +30,10 @@ struct RelayPage: View {
     @ViewBuilder private func content(_ relay: Daemon.Relay?, _ connect: Bool) -> some View {
         SettingsGroup(title: "Access", foot: [problem, listening(relay)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")) {
             SettingsRow(label: "Allow devices to connect", detail: "See your agents, terminals and changes from your iPhone") {
-                LoomSwitch("Allow devices to connect", isOn: Binding(get: { connect }, set: { send(.relaySet(connect: $0)) }))
+                NightSwitch("Allow devices to connect", isOn: Binding(get: { connect }, set: { send(.relaySet(connect: $0)) }))
             }
             SettingsRow(label: "Let devices control agents", detail: "Chat, answer prompts, type into terminals and start agents") {
-                LoomSwitch("Let devices control agents", isOn: Binding(get: { relay?.answer ?? false }, set: { send(.relaySet(answer: $0)) }))
+                NightSwitch("Let devices control agents", isOn: Binding(get: { relay?.answer ?? false }, set: { send(.relaySet(answer: $0)) }))
             }
             .disabled(!connect)
         }
@@ -89,7 +89,7 @@ struct RelayPage: View {
     }
 
     private func reach(_ relay: Daemon.Relay?) -> String {
-        let how = "Without Tailscale, devices away from home connect through loom-relay, run on a server you host. Paste what it prints."
+        let how = "Without Tailscale, devices away from home connect through nightkite-relay, run on a server you host. Paste what it prints."
         guard let relay, relay.server != nil else { return how }
         guard relay.connect else { return "Used while devices are allowed to connect." }
         if relay.reached { return "Connected. Devices can reach this Mac through it." }

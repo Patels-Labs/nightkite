@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -30,13 +30,13 @@ struct FilesPanel: View {
                         .accessibilityLabel("Branch \(branch)")
                 }
             }
-            .loomText(.body)
+            .nightText(.body)
             .padding(.horizontal, Space.s12)
             .frame(height: Height.h36)
             .padding(.top, Space.s8)
 
             Text(note(listing))
-                .loomText(.footnote)
+                .nightText(.footnote)
                 .lineLimit(1)
                 .padding(.horizontal, Space.s12)
                 .frame(height: Height.h28)
@@ -148,7 +148,7 @@ private struct FileRow: View {
                 .foregroundStyle(row.entry.status == "C" ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                 .frame(width: 12, alignment: .trailing)
         }
-        .loomText(.body)
+        .nightText(.body)
         .padding(.leading, Space.s8 + CGFloat(row.depth) * Space.s12)
         .padding(.trailing, Space.s8)
         .frame(height: Height.h28)

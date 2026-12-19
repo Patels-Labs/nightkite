@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import SwiftUI
 import ScreenCaptureKit
 
@@ -23,7 +23,7 @@ enum Snapshot {
     /// start to its end; each frame is named for its moment (out-1.234.png). Half size, as fast as it can.
     static var opening: Bool { CommandLine.arguments.contains("--snapshot-opening") }
     /// (`--snapshot-draft <text>`: see `runIfRequested`.)
-    /// `--snapshot-lab`: a window of LoomKit's selector and switches on throwaway state (nothing is saved), captured
+    /// `--snapshot-lab`: a window of NightKit's selector and switches on throwaway state (nothing is saved), captured
     /// instead of the main one.
     static var lab: Bool { CommandLine.arguments.contains("--snapshot-lab") }
     /// `--snapshot-drag x1,y1,x2,y2[,ms]`: as the frames start, presses at x1,y1 in the captured window (points from
@@ -241,8 +241,8 @@ enum Snapshot {
                 ChoiceTrack("Lab", options: [.init(id: "all", name: "All"), .init(id: "active", name: "Active"), .init(id: "archived", name: "Archived")],
                             chosen: choice) { id in Task { try? await Task.sleep(for: .milliseconds(60)); choice = id } }  // lands a beat later, as a saved setting or the agent's answer does
                 HStack(spacing: Space.s24) {
-                    LoomSwitch("A", isOn: Binding(get: { a }, set: { on in Task { try? await Task.sleep(for: .milliseconds(60)); a = on } }))
-                    LoomSwitch("B", isOn: $b)
+                    NightSwitch("A", isOn: Binding(get: { a }, set: { on in Task { try? await Task.sleep(for: .milliseconds(60)); a = on } }))
+                    NightSwitch("B", isOn: $b)
                 }
             }
             .padding(Space.s24)

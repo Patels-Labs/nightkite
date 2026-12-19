@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import SwiftUI
 
 /// A Jupyter notebook as cells: Markdown rendered, code in the code font with its outputs from the file (text,
@@ -27,7 +27,7 @@ struct NotebookView: View {
                     }
                     .padding(.horizontal, Space.s16)
                 } else if read != nil {
-                    Text("This notebook isn’t valid JSON. Open it as text to fix it.").loomText(.footnote).padding(Space.s16)
+                    Text("This notebook isn’t valid JSON. Open it as text to fix it.").nightText(.footnote).padding(Space.s16)
                 }
             }
             .frame(width: 760)
@@ -36,7 +36,7 @@ struct NotebookView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.never)
-        .loomText(.body)
+        .nightText(.body)
         .onChange(of: doc.text, initial: true) {
             guard doc.text != read else { return }
             read = doc.text

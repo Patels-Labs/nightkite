@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -42,8 +42,8 @@ struct FileView: View {
         Group {
             if let problem = doc.problem {
                 VStack(spacing: Space.s12) {
-                    Text("Can’t open \((path as NSString).lastPathComponent) here").loomText(.title)
-                    Text(problem).loomText(.body).foregroundStyle(.secondary)
+                    Text("Can’t open \((path as NSString).lastPathComponent) here").nightText(.title)
+                    Text(problem).nightText(.body).foregroundStyle(.secondary)
                     if FileManager.default.fileExists(atPath: doc.url.path) {
                         Button("Open in Default App") { NSWorkspace.shared.open(doc.url) }.prominentButton()
                     }
@@ -90,7 +90,7 @@ struct FileView: View {
             if mode != .source {
                 tile {
                     ScrollView {
-                        MarkdownView(text: doc.text).loomText(.body).padding(EdgeInsets(top: 20, leading: 24, bottom: 20, trailing: 24))
+                        MarkdownView(text: doc.text).nightText(.body).padding(EdgeInsets(top: 20, leading: 24, bottom: 20, trailing: 24))
                             .opacity(doc.loaded ? 1 : 0)
                     }
                     .scrollIndicators(.never)
@@ -112,14 +112,14 @@ struct FileView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(who.map { "\($0) also changed this file" } ?? "This file changed on disk").fontWeight(.semibold).lineLimit(1)
                 Text(theirs.isEmpty ? "It changed on disk while you had unsaved edits." : "\(FileDoc.span(theirs).capitalizedFirst) changed on disk while you had unsaved edits\(mine.isEmpty ? "" : " on \(FileDoc.span(mine))").")
-                    .loomText(.footnote).lineLimit(1)
+                    .nightText(.footnote).lineLimit(1)
             }
             Spacer(minLength: 0)
             Button("Keep Mine") { doc.keepMine() }.quietButton()
             Button(who == nil ? "Take Theirs" : "Take Agent’s") { doc.takeTheirs() }.quietButton()
             Button("Compare") { comparing = true }.prominentButton()
         }
-        .loomText(.body)
+        .nightText(.body)
         .padding(EdgeInsets(top: Space.s8, leading: Space.s16, bottom: Space.s8, trailing: Space.s8))
         .frame(minHeight: Height.h44)
         .glassSurface(radius: Radius.md)
@@ -191,7 +191,7 @@ private struct CompareSheet: View {
         let rows = Self.rows(doc.text, doc.disk ?? doc.text)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Yours against what’s on disk").loomText(.title)
+                Text("Yours against what’s on disk").nightText(.title)
                 Text(name).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 Spacer()
             }
@@ -219,7 +219,7 @@ private struct CompareSheet: View {
             }
             .padding(Space.s16)
         }
-        .loomText(.body)
+        .nightText(.body)
         .frame(width: 760, height: 540)
     }
 

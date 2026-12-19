@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import ServiceManagement
 import Shuttle
 import SwiftUI
 
-/// Settings (⌘,): LoomKit's settings window: pages on the left, on glass; each page's groups of rows on the right.
+/// Settings (⌘,): NightKit's settings window: pages on the left, on glass; each page's groups of rows on the right.
 struct SettingsView: View {
     @State private var daemon = Daemon.shared
     @State private var workspace = Workspace.shared
@@ -152,10 +152,10 @@ private struct GeneralPage: View {
                 if login == .requiresApproval {
                     Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.quietButton(small: true)
                 }
-                LoomSwitch("Open Nightkite at login", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
+                NightSwitch("Open Nightkite at login", isOn: Binding(get: { login == .enabled || login == .requiresApproval }, set: setLogin))
             }
             SettingsRow(label: "Opening sound", detail: "With the kite, when Nightkite opens for the first time") {
-                LoomSwitch("Opening sound", isOn: $introSound)
+                NightSwitch("Opening sound", isOn: $introSound)
             }
             SettingsRow(label: "Welcome", detail: "The opening and the first steps, as on first launch") {
                 Button("Show Again") { Welcome.shared.replay() }.quietButton(small: true)
@@ -292,8 +292,8 @@ private struct AcpRow: View {
                     .quietButton(small: true)
                     .popover(isPresented: $showing, arrowEdge: .trailing) {
                         VStack(alignment: .leading, spacing: Space.s8) {
-                            Text("Install \(agent.name)").loomText(.headline)
-                            Text("Run this in a terminal, then come back here:").loomText(.footnote).foregroundStyle(.secondary)
+                            Text("Install \(agent.name)").nightText(.headline)
+                            Text("Run this in a terminal, then come back here:").nightText(.footnote).foregroundStyle(.secondary)
                             Text(install).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                                 .padding(Space.s8)
                                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
@@ -324,11 +324,11 @@ private struct AddAgentSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s12) {
-            Text("Add an Agent").loomText(.headline)
-            Text("Any agent that speaks ACP. Nightkite starts it in your login shell, in the session’s folder.").loomText(.footnote).foregroundStyle(.secondary)
+            Text("Add an Agent").nightText(.headline)
+            Text("Any agent that speaks ACP. Nightkite starts it in your login shell, in the session’s folder.").nightText(.footnote).foregroundStyle(.secondary)
             TextField("Name", text: $name, prompt: Text(verbatim: "OpenCode"))
             TextField("Command", text: $command, prompt: Text(verbatim: "opencode acp")).font(.system(size: 12, design: .monospaced))
-            if let failure { Text(failure).loomText(.footnote).foregroundStyle(.red) }
+            if let failure { Text(failure).nightText(.footnote).foregroundStyle(.red) }
             HStack(spacing: Space.s8) {
                 Spacer()
                 Button("Cancel", action: done).quietButton().keyboardShortcut(.cancelAction)
@@ -337,7 +337,7 @@ private struct AddAgentSheet: View {
             }
         }
         .textFieldStyle(.roundedBorder)
-        .loomText(.body)
+        .nightText(.body)
         .padding(Space.s20)
         .frame(width: 420)
     }
@@ -518,21 +518,21 @@ private struct AboutPage: View {
         VStack(spacing: Space.s8) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
             Text("Nightkite").font(.system(size: 20, weight: .semibold))
-            Text(Self.version).loomText(.footnote)
+            Text(Self.version).nightText(.footnote)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, Space.s16)
 
         SettingsGroup(title: "Nightkite", foot: "© 2026 Heet Patel · Apache License 2.0. Nightkite is built on ideas from Orca (MIT) and Herdr (Apache-2.0).") {
             NavRow(label: "Acknowledgements", detail: "The open-source work inside Nightkite") { open(.acknowledgements) }
-            NavRow(label: "Made for Nightkite", detail: "Nightkite’s own core and libraries: loomd, Shuttle, LoomKit") { open(.ours) }
+            NavRow(label: "Made for Nightkite", detail: "Nightkite’s own core and libraries: loomd, Shuttle, NightKit") { open(.ours) }
             SettingsRow(label: "Core") { mono(daemon.pid.map { "loomd running · pid \($0)" } ?? "loomd not connected") }
         }
 
         if Updates.isConfigured {
             SettingsGroup(title: "Updates", foot: "Nightkite checks GitHub once a day. Updating keeps your agents running.") {
                 SettingsRow(label: "Check automatically") {
-                    LoomSwitch("Check for updates automatically", isOn: Binding(get: { autoUpdate }, set: { autoUpdate = $0; Updates.automaticallyChecks = $0 }))
+                    NightSwitch("Check for updates automatically", isOn: Binding(get: { autoUpdate }, set: { autoUpdate = $0; Updates.automaticallyChecks = $0 }))
                 }
                 SettingsRow(label: "Check now") {
                     Button("Check for Updates…") { Updates.checkNow() }.quietButton(small: true)
@@ -560,13 +560,13 @@ private struct AcknowledgementsPage: View {
 
     var body: some View {
         Text("Nightkite couldn’t exist without the people who wrote and shared these. Thank you.")
-            .loomText(.footnote).lineSpacing(3).padding(.horizontal, Space.s12)
+            .nightText(.footnote).lineSpacing(3).padding(.horizontal, Space.s12)
         SettingsGroup(title: "In Nightkite’s core", foot: "Rust crates loomd is built on directly.") {
             ForEach(Self.crates.filter(\.direct), id: \.name) { link($0.name, $0.license + " · " + $0.version, $0.url) }
         }
         let rest = Self.crates.filter { !$0.direct }
         VStack(alignment: .leading, spacing: 6) {
-            Text("What they use · \(rest.count)").loomText(.headline).padding(.horizontal, Space.s12)
+            Text("What they use · \(rest.count)").nightText(.headline).padding(.horizontal, Space.s12)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
                 ForEach(rest, id: \.name) { c in
                     Button(c.name) { if let u = URL(string: c.url) { NSWorkspace.shared.open(u) } }
@@ -581,7 +581,7 @@ private struct AcknowledgementsPage: View {
             .padding(Space.s12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .cardSurface()
-            Text("Built into loomd along with them. Each opens its page; hover one for its licence.").loomText(.footnote).padding(.horizontal, Space.s12)
+            Text("Built into loomd along with them. Each opens its page; hover one for its licence.").nightText(.footnote).padding(.horizontal, Space.s12)
         }
         SettingsGroup(title: "Resources") {
             link("SF Symbols", "Apple · symbols throughout the app", "https://developer.apple.com/sf-symbols/")
@@ -649,7 +649,7 @@ private struct OursPage: View {
         SettingsGroup(title: "Libraries", foot: "Each is Nightkite’s own, kept apart so the app, the core and other apps can share them.") {
             role("loom-proto", "Rust · the wire format: frames and messages, shared by loomd and its tests")
             role("Shuttle", "Swift · the app’s side of the protocol: connects to loomd, or starts it, and keeps screens")
-            role("LoomKit", "Swift · the Glass & Motion components: tabs, buttons, surfaces, motion. Its own repository")
+            role("NightKit", "Swift · the Glass & Motion components: tabs, buttons, surfaces, motion. Its own repository")
         }
     }
 

@@ -9,8 +9,8 @@ options:
 packages:
   Shuttle:
     path: Packages/Shuttle
-  LoomKit:
-    path: Packages/LoomKit   # git submodule: Patels-Labs/LoomKit
+  NightKit:
+    path: Packages/NightKit   # git submodule: Patels-Labs/NightKit
   Phone:
     path: Packages/Phone     # the iPhone app's model and screens
   Sparkle:
@@ -43,7 +43,7 @@ targets:
       - package: Shuttle
       - package: Shuttle
         product: Kite
-      - package: LoomKit
+      - package: NightKit
       - package: Sparkle
     preBuildScripts:
       # Each icon as a picture, for the icon picker and the Dock: drawn once from the .icon, so switching never

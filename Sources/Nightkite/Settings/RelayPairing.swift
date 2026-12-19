@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
 import CoreImage.CIFilterBuiltins
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -22,9 +22,9 @@ struct RelayPairing: View {
                 VStack(alignment: .leading, spacing: Space.s8) {
                     Text("\(pairing.name) wants to connect")
                     Text(pairing.digits.map(String.init).joined(separator: " "))
-                        .font(LoomFont.title.font.monospaced().weight(.semibold))
+                        .font(NightFont.title.font.monospaced().weight(.semibold))
                         .accessibilityLabel("Digits \(pairing.digits.map(String.init).joined(separator: " "))")
-                    Text("Accept only if it shows the same 4 digits.").loomText(.footnote)
+                    Text("Accept only if it shows the same 4 digits.").nightText(.footnote)
                     HStack(spacing: Space.s8) {
                         Spacer()
                         Button("Refuse") { confirm(pairing, false) }.quietButton()
@@ -38,8 +38,8 @@ struct RelayPairing: View {
                     Self.code(offer.url)
                     VStack(alignment: .leading, spacing: Space.s8) {
                         Text("Scan with Nightkite on your iPhone.")
-                        Text("Both screens then show 4 digits to match.").loomText(.footnote)
-                        Text("Works once, for 10 minutes.").loomText(.footnote)
+                        Text("Both screens then show 4 digits to match.").nightText(.footnote)
+                        Text("Works once, for 10 minutes.").nightText(.footnote)
                     }
                     Spacer(minLength: 0)
                 }

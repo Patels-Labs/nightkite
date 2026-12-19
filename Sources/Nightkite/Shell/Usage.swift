@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -56,7 +56,7 @@ private struct UsagePopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s16) {
             VStack(alignment: .leading, spacing: Space.s8) {
-                Text("Claude").loomText(.headline)
+                Text("Claude").nightText(.headline)
                 ForEach(rows) { r in
                     VStack(alignment: .leading, spacing: Space.s4) {
                         HStack {
@@ -66,13 +66,13 @@ private struct UsagePopover: View {
                         }
                         .font(.system(size: 12))
                         Meter(r.used / 100)
-                        Text(r.reset).loomText(.footnote).foregroundStyle(.secondary)
+                        Text(r.reset).nightText(.footnote).foregroundStyle(.secondary)
                     }
                     .accessibilityElement(children: .combine)
                 }
             }
             Text("Claude reports these after each turn in Nightkite, chat or terminal. Use outside Nightkite shows up after the next one here.")
-                .loomText(.footnote)
+                .nightText(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

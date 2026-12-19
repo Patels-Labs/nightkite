@@ -11,7 +11,7 @@ base64 = "0.22.1"
 ignore = "0.4.35"
 libc = "0.2.191"
 loom-proto = { version = "0.1.0", path = "../loom-proto" }
-loom-relay = { path = "../loom-relay" }
+nightkite-relay = { path = "../nightkite-relay" }
 loom-remote = { path = "../loom-remote" }
 notify = "9.0.0"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }

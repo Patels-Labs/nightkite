@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -97,8 +97,8 @@ struct MainWindow: View {
             EmptyState()
         } else if daemon.connected {
             VStack(spacing: Space.s12) {
-                Text("No session open").loomText(.title)
-                Text("Pick one on the left, or start a new agent.").loomText(.body).foregroundStyle(.secondary)
+                Text("No session open").nightText(.title)
+                Text("Pick one on the left, or start a new agent.").nightText(.body).foregroundStyle(.secondary)
                 Button("New Agent") { workspace.newAgentShown = true }.prominentButton()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -106,7 +106,7 @@ struct MainWindow: View {
             // Starting loomd, or retrying it: say so rather than show an empty window.
             VStack(spacing: Space.s12) {
                 ProgressView().controlSize(.small)
-                Text("Connecting to Nightkite’s core…").loomText(.body).foregroundStyle(.secondary)
+                Text("Connecting to Nightkite’s core…").nightText(.body).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .transition(.opacity)
@@ -258,7 +258,7 @@ private struct Breadcrumb: View {
                 RestartNote(daemon: daemon)
             }
         }
-        .loomText(.body)
+        .nightText(.body)
         .lineLimit(1)
         .frame(height: Height.h28)
         .animation(Motion.quick.animation, value: workspace.selected)
@@ -311,13 +311,13 @@ private struct EndedBar: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if missing, let chosen = daemon.agentPaths[session.agent] {
                         Text("\(session.agent.name) isn’t at \((chosen as NSString).abbreviatingWithTildeInPath)").fontWeight(.semibold)
-                        Text("It may have moved, or been uninstalled.").loomText(.footnote)
+                        Text("It may have moved, or been uninstalled.").nightText(.footnote)
                     } else if missing {
                         Text("\(session.agent.name) isn’t on your PATH").fontWeight(.semibold)
-                        Text(path.isEmpty ? "Looked where your login shell looks" : "Looked in " + looked).loomText(.footnote).lineLimit(1).truncationMode(.tail)
+                        Text(path.isEmpty ? "Looked where your login shell looks" : "Looked in " + looked).nightText(.footnote).lineLimit(1).truncationMode(.tail)
                     } else {
                         Text("\(session.agent.name) ended").fontWeight(.semibold)
-                        if !session.detail.isEmpty, session.detail != "Ended" { Text(session.detail).loomText(.footnote) }
+                        if !session.detail.isEmpty, session.detail != "Ended" { Text(session.detail).nightText(.footnote) }
                     }
                 }
                 Spacer(minLength: 0)
@@ -332,7 +332,7 @@ private struct EndedBar: View {
                     .keyboardShortcut(.defaultAction)
             }
             .task(id: missing) { if missing { path = await Recovery.loginPath() } }
-            .loomText(.body)
+            .nightText(.body)
             .padding(EdgeInsets(top: Space.s8, leading: Space.s16, bottom: Space.s8, trailing: Space.s8))
             .frame(minHeight: Height.h44)
             .frame(maxWidth: 680)
@@ -359,9 +359,9 @@ private struct EmptyState: View {
     var body: some View {
         VStack(spacing: Space.s12) {
             Image(systemName: "folder").font(.system(size: 36, weight: .regular)).foregroundStyle(.secondary)
-            Text("Open a folder to start").loomText(.title)
+            Text("Open a folder to start").nightText(.title)
             Text("Chat with Claude Code or Codex in any folder, or open their terminal. They create and switch branches themselves.")
-                .loomText(.body).foregroundStyle(.secondary)
+                .nightText(.body).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(width: 380)
             Button("Open Folder…") { Workspace.shared.openFolder() }.prominentButton()
@@ -382,7 +382,7 @@ private struct EmptyState: View {
                                 }
                                 .lineLimit(1)
                                 Spacer(minLength: 0)
-                                Text(r.date.loomDay).font(.system(size: 11)).foregroundStyle(.secondary)
+                                Text(r.date.nightDay).font(.system(size: 11)).foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, Space.s12)
                             .frame(height: 42)
@@ -392,7 +392,7 @@ private struct EmptyState: View {
                         .accessibilityLabel("Open \(r.name), \(r.path)")
                     }
                 }
-                .loomText(.body)
+                .nightText(.body)
                 .frame(width: 380)
                 .padding(.top, Space.s12)
             }

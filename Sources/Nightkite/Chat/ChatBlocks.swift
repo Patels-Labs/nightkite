@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
-/// An action under a message: LoomKit's small icon button, dimmed when it can't run.
+/// An action under a message: NightKit's small icon button, dimmed when it can't run.
 struct ActionButton: View {
     let symbol: String
     let help: String
@@ -24,8 +24,8 @@ struct TurnFooter: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            Text(text).loomText(.footnote).padding(.trailing, 6)
-            if copied { Text("Copied").font(LoomFont.footnote.font).foregroundStyle(Ink.ink.color).transition(.opacity) }
+            Text(text).nightText(.footnote).padding(.trailing, 6)
+            if copied { Text("Copied").font(NightFont.footnote.font).foregroundStyle(Ink.ink.color).transition(.opacity) }
             if !reply.isEmpty {
                 CopyButton(text: { reply }, copied: $copied, help: "Copy reply")
                     .opacity(latest || hovering || copied ? 1 : 0)
@@ -59,7 +59,7 @@ struct ThinkingBlock: View {
                 .foregroundStyle(.secondary)
                 .frame(height: Height.h24)
                 if let line = text.split(separator: "\n").last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
-                    Text(line).loomText(.footnote).lineLimit(1).truncationMode(.head).padding(.leading, Space.s24)
+                    Text(line).nightText(.footnote).lineLimit(1).truncationMode(.head).padding(.leading, Space.s24)
                         .contentTransition(.opacity)
                 }
             }
@@ -106,7 +106,7 @@ struct AnsweredRow: View {
     }
 }
 
-/// A code fence in a reply: LoomKit's code block, highlighted by the editor's highlighter once it answers.
+/// A code fence in a reply: NightKit's code block, highlighted by the editor's highlighter once it answers.
 struct CodeTile: View {
     let code: String
     let language: String
