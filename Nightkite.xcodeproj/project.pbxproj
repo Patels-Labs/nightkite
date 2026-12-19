@@ -280,7 +280,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\nI=\"$DEVELOPER_DIR/../Applications/Icon Composer.app/Contents/Executables/ictool\"\nO=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/IconPreviews\"\nrm -rf \"$O\"; mkdir -p \"$O\"   # nothing left from an older build ships\nfor n in Nightkite NightkitePreview NightkiteDev; do\n  \"$I\" \"$PROJECT_DIR/Resources/$n.icon\" --export-image --output-file \"$O/$n.png\" --platform macOS --rendition Default --width 256 --height 256 --scale 2 > /dev/null\n  # ictool writes 16 bits a channel; the app draws them at 8.\n  \"$DEVELOPER_DIR/usr/bin/pngcrush\" -q -save -bit_depth 8 \"$O/$n.png\" \"$O/$n.8.png\" > /dev/null\n  mv -f \"$O/$n.8.png\" \"$O/$n.png\"\ndone\n";
+			shellScript = "set -e\nI=\"$DEVELOPER_DIR/../Applications/Icon Composer.app/Contents/Executables/ictool\"\nO=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/IconPreviews\"\nrm -rf \"$O\"; mkdir -p \"$O\"   # nothing left from an older build ships\nfor n in Nightkite NightkitePreview NightkiteDev; do\n  \"$I\" \"$PROJECT_DIR/Resources/$n.icon\" --export-image --output-file \"$O/$n.png\" --platform macOS --rendition Default --width 256 --height 256 --scale 2 > /dev/null\n  # ictool writes 16 bits a channel; the app draws them at 8, which a BMP holds. (Xcode's pngcrush scrambles them.)\n  sips -s format bmp \"$O/$n.png\" --out \"$O/$n.bmp\" > /dev/null\n  sips -s format png \"$O/$n.bmp\" --out \"$O/$n.png\" > /dev/null\n  rm \"$O/$n.bmp\"\ndone\n";
 		};
 		A21BA2D59956121F4536AE4F /* Build loom-remote */ = {
 			isa = PBXShellScriptBuildPhase;

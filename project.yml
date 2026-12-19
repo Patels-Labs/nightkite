@@ -57,9 +57,10 @@ targets:
           rm -rf "$O"; mkdir -p "$O"   # nothing left from an older build ships
           for n in Nightkite NightkitePreview NightkiteDev; do
             "$I" "$PROJECT_DIR/Resources/$n.icon" --export-image --output-file "$O/$n.png" --platform macOS --rendition Default --width 256 --height 256 --scale 2 > /dev/null
-            # ictool writes 16 bits a channel; the app draws them at 8.
-            "$DEVELOPER_DIR/usr/bin/pngcrush" -q -save -bit_depth 8 "$O/$n.png" "$O/$n.8.png" > /dev/null
-            mv -f "$O/$n.8.png" "$O/$n.png"
+            # ictool writes 16 bits a channel; the app draws them at 8, which a BMP holds. (Xcode's pngcrush scrambles them.)
+            sips -s format bmp "$O/$n.png" --out "$O/$n.bmp" > /dev/null
+            sips -s format png "$O/$n.bmp" --out "$O/$n.png" > /dev/null
+            rm "$O/$n.bmp"
           done
     postCompileScripts:
       # The daemon ships inside the app. cargo is incremental, so this is ~free when Rust hasn't changed.

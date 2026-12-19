@@ -235,7 +235,7 @@ impl Terminal {
                     Some(Cmd::Park(give, resume)) => {
                         // Keys already typed reach the program before it changes hands (best effort: the fd is
                         // non-blocking, and what doesn't fit now waits here if the handover fails).
-                        if let Ok(n) = self.pty.file().write(to_pty.as_slices().0) { to_pty.drain(..n); }
+                        if let Ok(n) = self.pty.file().write(to_pty.make_contiguous()) { to_pty.drain(..n); }
                         let Ok(fd) = self.pty.file().try_clone().map(OwnedFd::from) else { continue };
                         let _ = give.send(Parked { fd, pid: self.pty.pid(), restore: restore(&self.term) });
                         let _ = resume.await;

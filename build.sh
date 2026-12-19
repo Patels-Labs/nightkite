@@ -49,7 +49,9 @@ fi
 # Inside out: helpers, then the app. Sparkle's XPC services are only for sandboxed apps, which Nightkite isn't.
 SPK="$APP/Contents/Frameworks/Sparkle.framework"
 rm -rf "$SPK/Versions/B/XPCServices" "$SPK/XPCServices"
-for f in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater; do lipo "$SPK/Versions/B/$f" -thin arm64 -output "$SPK/Versions/B/$f"; done   # as the app: no Intel half
+for f in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater; do   # as the app: no Intel half
+  [[ "$(lipo -archs "$SPK/Versions/B/$f")" == arm64 ]] || lipo "$SPK/Versions/B/$f" -thin arm64 -output "$SPK/Versions/B/$f"
+done
 "${SIGN[@]}" "$SPK/Versions/B/Autoupdate" "$SPK/Versions/B/Updater.app"
 "${SIGN[@]}" "$SPK"
 "${SIGN[@]}" "$APP/Contents/Helpers/loomd"

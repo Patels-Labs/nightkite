@@ -243,15 +243,20 @@ private struct WorkingArc: NSViewRepresentable {
         override var wantsUpdateLayer: Bool { true }
 
         override func updateLayer() {  // again when the appearance changes
-            for l in [ring, arc] { l.strokeColor = NSColor.secondaryLabelColor.cgColor }
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                for l in [ring, arc] { l.strokeColor = NSColor.secondaryLabelColor.cgColor }
+            }
         }
 
         override func layout() {
             super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)  // in place at once, not animated there
             for l in [ring, arc] {
                 l.frame = bounds
                 l.path = CGPath(ellipseIn: bounds, transform: nil)
             }
+            CATransaction.commit()
         }
 
         override func viewDidMoveToWindow() {

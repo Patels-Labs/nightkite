@@ -12,6 +12,7 @@ enum SelfTest {
             "bundleID": Bundle.main.bundleIdentifier == "com.heetpatel.nightkite",
             "version": info["CFBundleShortVersionString"] is String,
             "icon": ["Nightkite", "NightkiteDev", "NightkitePreview"].contains(info["CFBundleIconName"] as? String ?? ""),
+            "iconPreviews": MainActor.assumeIsolated { AppIcon.allCases.allSatisfy(showsKite) },
             "helper": FileManager.default.isExecutableFile(atPath: Bundle.main.bundleURL.appending(path: "Contents/Helpers/loomd").path),
             "render": MainActor.assumeIsolated { renders() },
             "underline": MainActor.assumeIsolated { underlines() },
@@ -43,6 +44,18 @@ enum SelfTest {
         let json = try! JSONSerialization.data(withJSONObject: ["ok": ok, "checks": checks], options: [.sortedKeys])
         print(String(decoding: json, as: UTF8.self))
         exit(ok ? 0 : 1)
+    }
+
+    /// Each icon's picture has the kite's orange where the kite is: a conversion in the build once scrambled them.
+    @MainActor private static func showsKite(_ icon: AppIcon) -> Bool {
+        guard let rep = icon.image?.representations.first as? NSBitmapImageRep else { return false }
+        func at(_ x: Double, _ y: Double) -> NSColor? {  // of the icon's 1024 canvas, which is 824 of the picture's
+            rep.colorAt(x: Int((100 + x * 824 / 1024) / 1024 * Double(rep.pixelsWide)), y: Int((100 + y * 824 / 1024) / 1024 * Double(rep.pixelsHigh)))?.usingColorSpace(.sRGB)
+        }
+        return [(500.0, 400.0), (520, 480)].allSatisfy { p in
+            guard let c = at(p.0, p.1) else { return false }
+            return c.redComponent > 0.75 && (0.2...0.75).contains(c.greenComponent) && c.blueComponent < 0.45
+        }
     }
 
     /// A notebook as Jupyter writes it comes back byte for byte after a parse and a save.
