@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
-trap 'hdiutil detach -quiet "$T/mnt" 2>/dev/null || true; rm -rf "$T"' EXIT
+trap 'hdiutil detach -quiet -force "$T/mnt" 2>/dev/null || true; rm -rf "$T"' EXIT
 mkdir "$T/files" "$T/mnt"
 cp -R "$1" "$T/files/Loom.app"
 ln -s /Applications "$T/files/Applications"
@@ -16,6 +16,8 @@ cp "$1/Contents/Resources/Loom.icns" "$T/files/.VolumeIcon.icns"
 hdiutil create -quiet -volname Loom -srcfolder "$T/files" -fs HFS+ -format UDRW "$T/rw.dmg"
 hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$T/mnt" "$T/rw.dmg"
 SetFile -a C "$T/mnt"
-hdiutil detach -quiet "$T/mnt"
+# A volume this new is often still busy (Spotlight looks at it).
+for _ in {1..5}; do hdiutil detach -quiet "$T/mnt" && break; sleep 1; done
+mount | grep -q "$T/mnt" && hdiutil detach -quiet -force "$T/mnt"
 rm -f "$2"
 hdiutil convert -quiet "$T/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$2"
