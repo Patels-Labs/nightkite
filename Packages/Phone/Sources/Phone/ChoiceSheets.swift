@@ -6,14 +6,15 @@ import SwiftUI
 /// what it costs. What's offered comes from the agent. Choosing changes it at once; the sheet stays for the other.
 public struct ModelSheet: View {
     let info: ChatInfo
-    let choose: (_ model: String?, _ effort: String?) -> Void
+    /// Asks the Mac; false if it refused.
+    let choose: (_ model: String?, _ effort: String?) async -> Bool
     let done: () -> Void
     /// What you chose, shown at once: the Mac's answer comes a moment later (or after the turn), and showing only that
     /// would send the lens back to the old choice first.
     @State private var model: String
     @State private var effort: String
 
-    public init(info: ChatInfo, choose: @escaping (_ model: String?, _ effort: String?) -> Void, done: @escaping () -> Void) {
+    public init(info: ChatInfo, choose: @escaping (_ model: String?, _ effort: String?) async -> Bool, done: @escaping () -> Void) {
         (self.info, self.choose, self.done) = (info, choose, done)
         (_model, _effort) = (State(initialValue: info.model), State(initialValue: info.effort))
     }
@@ -23,7 +24,7 @@ public struct ModelSheet: View {
             if !info.models.isEmpty {
                 RowGroup {
                     ForEach(info.models) { m in
-                        ChoiceRow(symbol: nil, title: m.name, detail: m.detail, chosen: m.id == model) { model = m.id; choose(m.id, nil) }
+                        ChoiceRow(symbol: nil, title: m.name, detail: m.detail, chosen: m.id == model) { pick(model: m.id) }
                     }
                 }
             }
@@ -31,7 +32,7 @@ public struct ModelSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("EFFORT").font(P.caption).foregroundStyle(P.secondary).padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
                     // ponytail: six segments fit a Pro Max; a smaller iPhone would truncate "Medium". Rows if that bites.
-                    Picker("Effort", selection: Binding(get: { effort }, set: { effort = $0; choose(nil, $0) })) {
+                    Picker("Effort", selection: Binding(get: { effort }, set: { pick(effort: $0) })) {
                         ForEach(info.efforts) { e in Text(e.name).tag(e.id) }
                     }
                     .pickerStyle(.segmented)
@@ -41,9 +42,17 @@ public struct ModelSheet: View {
                 }
             }
         }
-        // The Mac's word is final once it comes (or if it refused).
+        // The Mac's word is final once it comes. (Another model can have other levels, with the same one chosen.)
         .onChange(of: info.model) { _, m in model = m }
         .onChange(of: info.effort) { _, e in effort = e }
+        .onChange(of: info.efforts) { effort = info.effort }
+    }
+
+    private func pick(model m: String? = nil, effort e: String? = nil) {
+        let before = (model, effort)
+        if let m { model = m }
+        if let e { effort = e }
+        Task { if await !choose(m, e) { (model, effort) = before } }
     }
 }
 

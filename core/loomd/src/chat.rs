@@ -59,6 +59,8 @@ pub struct Chat {
     info_changed: bool,
     /// Choices made while the agent couldn't take them (ended, or mid-turn): applied when it can.
     wanted: Wanted,
+    /// Its own Claude has been started, so what it offers (and what you chose) comes from that one.
+    started: bool,
     /// The thinking block streaming in now, and when it started.
     thinking: Option<(u32, u64)>,
     /// The model's name as people know it ("Opus 5.5"), for the end of a turn.
@@ -406,6 +408,7 @@ impl Chat {
         }
         // A new process: nothing of the last one's is still to come, and it starts at its default effort.
         self.quiet = 0;
+        self.started = true;
         if self.wanted.effort.is_none() && !self.info.effort.is_empty() {
             self.wanted.effort = Some(self.info.effort.clone());
         }
@@ -552,10 +555,10 @@ impl Chat {
         });
     }
 
-    /// Claude's fresh answer, over what this chat adopted from the last run's. Not once its own Claude has told it.
+    /// Claude's fresh answer, over what this chat adopted from the last run's. Not once its own Claude has started.
     /// What you chose meanwhile stays, if it's still offered.
     pub fn refresh(&mut self, o: &ChatInfo) {
-        if self.acp.is_some() || !self.resolved.is_empty() {
+        if self.acp.is_some() || self.started {
             return;
         }
         let has = |list: &[ChatChoice], id: &Option<String>| id.as_ref().is_some_and(|id| list.iter().any(|c| &c.id == id));
@@ -570,6 +573,7 @@ impl Chat {
             i.images = o.images;
             i.model = model.unwrap_or_else(|| o.model.clone());
             if mode.is_none() && !has(&o.modes, &Some(i.mode.clone())) { i.mode = o.mode.clone() }
+            if !has(&o.efforts, &Some(i.effort.clone())) { i.effort.clear() }
         });
     }
 
@@ -1177,9 +1181,10 @@ mod tests {
         assert_eq!((c.info.model.as_str(), c.info.mode.as_str()), ("opus", "plan"), "what you chose stays");
         c.refresh(&offer(&["sonnet"]));
         assert_eq!((c.info.model.as_str(), c.wanted.model.as_deref()), ("sonnet", None), "unless it's gone");
-        c.resolved.push(("claude-x".into(), "x".into(), "X".into(), vec![]));
+        c.choose(Some("sonnet".into()), None, Some("plan".into()), false, false);
+        c.opening(); // takes the choices with it, before Claude has said anything
         c.refresh(&offer(&["other"]));
-        assert_eq!(c.info.model, "sonnet", "its own Claude knows better");
+        assert_eq!((c.info.model.as_str(), c.info.mode.as_str()), ("sonnet", "plan"), "started, its own Claude knows better");
     }
 
     #[test]

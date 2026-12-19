@@ -320,10 +320,9 @@ public struct ChatView: View {
                     .foregroundStyle(Color.primary)
                     .sheet(isPresented: $modelOpen) {
                         ModelSheet(info: info, choose: { model, effort in
-                            Task {
-                                if let model { failure = await remote.set(session.id, model: model) }
-                                if let effort { failure = await remote.set(session.id, effort: effort) }
-                            }
+                            if let model { failure = await remote.set(session.id, model: model) }
+                            if let effort { failure = await remote.set(session.id, effort: effort) }
+                            return failure == nil
                         }) { modelOpen = false }
                             .presentationDetents([.medium, .large])
                     }

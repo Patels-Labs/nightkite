@@ -114,7 +114,7 @@ enum Render {
             ("session-info", AnyView(SessionInfoSheet(remote: r, id: "csv", done: {}))),
             ("search", AnyView(SearchView(remote: r, query: "csv"))),
             ("mac", AnyView(MacView(remote: r, forget: {}))),
-            ("model-sheet", AnyView(ModelSheet(info: choices, choose: { _, _ in }, done: {}))),
+            ("model-sheet", AnyView(ModelSheet(info: choices, choose: { _, _ in true }, done: {}))),
             ("mode-sheet", AnyView(ModeSheet(modes: choices.modes, chosen: "default", pick: { _ in }, done: {}))),
             ("chat", AnyView(ChatView(remote: r, session: csv))),
             ("chat-answered", AnyView(ChatView(remote: remote(answered: true), session: remote(answered: true).session("csv")!))),

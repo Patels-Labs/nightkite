@@ -263,6 +263,7 @@ private struct Breadcrumb: View {
         .frame(height: Height.h28)
         .animation(Motion.quick.animation, value: workspace.selected)
         .onChange(of: workspace.selected) { refused = nil }
+        .onChange(of: daemon.sessions.first { $0.id == workspace.selected }?.state) { refused = nil }  // not busy any more, say
     }
 }
 
