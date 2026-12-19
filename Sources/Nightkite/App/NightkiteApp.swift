@@ -8,9 +8,9 @@ struct NightkiteApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var shortcuts: Shortcuts
     init() {
-        Moved.run()  // first: what follows reads settings
+        SelfTest.runIfRequested()  // exits: a check of the build never touches your folder
+        Moved.run()  // before anything reads a setting
         _shortcuts = State(initialValue: Shortcuts.shared)
-        SelfTest.runIfRequested()
     }
 
     /// Opens a new GitHub issue on the bug form, with Nightkite's and macOS's versions filled in. Nothing is sent from here:

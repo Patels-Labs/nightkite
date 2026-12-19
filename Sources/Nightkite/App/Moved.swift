@@ -9,9 +9,11 @@ enum Moved {
 
     /// Before anything reads a setting or looks for the core.
     static func run() {
+        guard !Bench.latencyRequested else { return }
         let support = Daemon.home.appending(path: "Library/Application Support")
         folder(in: support)
-        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        // A stand-in home (LOOM_HOME) isn't yours: your settings wait for a real run.
+        guard Daemon.home == FileManager.default.homeDirectoryForCurrentUser, !UserDefaults.standard.bool(forKey: key) else { return }
         let old = UserDefaults.standard.persistentDomain(forName: "com.heetpatel.loom") ?? [:]
         let mine = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "") ?? [:]
         for (k, v) in settings(old) where mine[k] == nil { UserDefaults.standard.set(v, forKey: k) }

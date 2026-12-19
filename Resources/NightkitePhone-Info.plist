@@ -25,7 +25,7 @@
 			<string>com.heetpatel.nightkite.pair</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>loom</string>
+				<string>nightkite</string>
 			</array>
 		</dict>
 	</array>

@@ -15,7 +15,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B5907A708C7F51698248EB32"
+               BlueprintIdentifier = "316483BE45FAE0506B0B40F7"
                BuildableName = "NightkitePhone.app"
                BlueprintName = "NightkitePhone"
                ReferencedContainer = "container:Nightkite.xcodeproj">
@@ -32,7 +32,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B5907A708C7F51698248EB32"
+            BlueprintIdentifier = "316483BE45FAE0506B0B40F7"
             BuildableName = "NightkitePhone.app"
             BlueprintName = "NightkitePhone"
             ReferencedContainer = "container:Nightkite.xcodeproj">
@@ -57,7 +57,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B5907A708C7F51698248EB32"
+            BlueprintIdentifier = "316483BE45FAE0506B0B40F7"
             BuildableName = "NightkitePhone.app"
             BlueprintName = "NightkitePhone"
             ReferencedContainer = "container:Nightkite.xcodeproj">
@@ -76,7 +76,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B5907A708C7F51698248EB32"
+            BlueprintIdentifier = "316483BE45FAE0506B0B40F7"
             BuildableName = "NightkitePhone.app"
             BlueprintName = "NightkitePhone"
             ReferencedContainer = "container:Nightkite.xcodeproj">
