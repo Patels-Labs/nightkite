@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -75,7 +75,7 @@ private struct NewAgentForm: View {
             .labelsHidden()
             if let path = daemon.folders.first(where: { $0.id == folder })?.path {
                 Text(failure ?? "Runs in \((path as NSString).abbreviatingWithTildeInPath)." + how)
-                    .loomText(.footnote)
+                    .nightText(.footnote)
                     .foregroundStyle(failure == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
             }
             HStack(spacing: Space.s8) {
@@ -90,7 +90,7 @@ private struct NewAgentForm: View {
                 .disabled(folder == nil || starting)
             }
         }
-        .loomText(.body)
+        .nightText(.body)
         .padding(Space.s16)
         .frame(width: 420)
         .onAppear {

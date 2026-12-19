@@ -51,12 +51,12 @@ xcodegen                   # writes Nightkite.xcodeproj from project.yml
 | --- | --- |
 | `Sources/Nightkite` | The Mac app (SwiftUI) |
 | `Sources/NightkitePhone`, `Packages/Phone` | The iPhone app |
-| `Packages/LoomKit` | The design system: [its own package](https://github.com/Patels-Labs/LoomKit) |
+| `Packages/NightKit` | The design system: [its own package](https://github.com/Patels-Labs/NightKit) |
 | `Packages/Shuttle` | The app's client for loomd's protocol |
 | `core/loomd` | The background service: sessions, terminals, chats, search, Relay (Rust) |
 | `core/loom-proto` | The protocol between app and service |
 | `core/loom-remote` | The phone's end of Relay |
-| `core/loom-relay` | The relay server: [its own repo](https://github.com/Patels-Labs/loom-relay) |
+| `core/nightkite-relay` | The relay server: [its own repo](https://github.com/Patels-Labs/nightkite-relay) |
 | `docs/architecture.md` | How it all fits together |
 
 Sessions live in loomd, not the app: quit Nightkite and your agents keep running, then pick up where they were when you reopen it.
@@ -65,4 +65,4 @@ Sessions live in loomd, not the app: quit Nightkite and your agents keep running
 
 Nightkite is licensed under the [Apache License 2.0](LICENSE). Fork it, change it, ship it, sell it. If you distribute it or a work based on it, open or closed, keep the [NOTICE](NOTICE) file with it so Nightkite stays credited. The license doesn't cover the Nightkite name or icon: a fork needs its own.
 
-LoomKit and loom-relay, in their own repos, are MIT.
+NightKit and nightkite-relay, in their own repos, are MIT.

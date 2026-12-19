@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import SwiftUI
 
 /// Nightkite's shortcuts, one table read by the menus and by Settings ▸ Shortcuts. A preset moves the few commands

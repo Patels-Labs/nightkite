@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import SwiftUI
 
 @main
@@ -34,7 +34,7 @@ struct NightkiteApp: App {
             if Bench.latencyRequested {
                 TerminalPane(session: nil).frame(minWidth: 480, minHeight: 280)
             } else {
-                MainWindow()  // the accent comes from LoomKit's controls (switches, the primary button), not a window-wide tint, which would fill every glass button
+                MainWindow()  // the accent comes from NightKit's controls (switches, the primary button), not a window-wide tint, which would fill every glass button
             }
         }
         .windowStyle(.hiddenTitleBar)

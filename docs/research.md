@@ -75,7 +75,7 @@ Everything else is extra.
 | Agents survive app quit, crash and update (separate daemon) | Orca and Herdr both treat this as essential |
 | Command palette, Settings, session restore | Table stakes |
 | Auto-update (Sparkle, as in Glint); keep the Mac awake while agents work | Both apps have them; both are small |
-| Relay (milestone 2, with an iOS companion): direct over LAN or Tailscale, or through `loom-relay`, a separate open-source server users host themselves | Your one must-keep from Orca, with no running costs for us |
+| Relay (milestone 2, with an iOS companion): direct over LAN or Tailscale, or through `nightkite-relay`, a separate open-source server users host themselves | Your one must-keep from Orca, with no running costs for us |
 | Tiny `loom` CLI (hooks, `loom new`, `loom open`) | Hooks need it; scripting comes almost free |
 
 **Later**
@@ -200,7 +200,7 @@ Two switches cover all devices: "Allow devices to connect" and "Let devices answ
 QUIC (`quinn`) carries both paths, so a phone moving from Wi-Fi to cellular migrates its connection instead of reconnecting.
 
 **The relay server is dumb**
-- A separate open-source project, `loom-relay`: one stateless Rust binary (estimated at 1–2k lines) that splices two QUIC streams by an opaque routing token.
+- A separate open-source project, `nightkite-relay`: one stateless Rust binary (estimated at 1–2k lines) that splices two QUIC streams by an opaque routing token.
 - No database and no accounts, unlike Orca's relay (Postgres, ~44 tables, hosted at `relay.onorca.dev`).
 - **Users host it themselves**: a single binary or `docker run loom/relay` on any small VPS, home server or Tailscale node. Nightkite has no default server, so Relay costs us nothing to run. Settings → Relay: "Direct only" or "Through a relay" plus the server URL and a Test button.
 - Because the relay only forwards sealed bytes, hosting a public one later is cheap (bandwidth only). We would do it only if usage shows it stays negligible.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -21,7 +21,7 @@ struct SearchView: View {
                     }
                     .fixedSize()
                     Spacer(minLength: 0)
-                    if answer != nil, !key.query.isEmpty { Text(results(groups)).loomText(.footnote) }
+                    if answer != nil, !key.query.isEmpty { Text(results(groups)).nightText(.footnote) }
                 }
                 if key.query.isEmpty {
                     note("Type in the sidebar’s search field to look through every session, archived ones too.")
@@ -97,7 +97,7 @@ private struct HitRow: View {
                 .lineLimit(1)
                 if !hit.hit.isEmpty { Text(snippet).lineSpacing(4).lineLimit(2) }
             }
-            .loomText(.body)
+            .nightText(.body)
             .padding(.horizontal, Space.s12)
             .padding(.vertical, Space.s8)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -108,7 +108,7 @@ private struct HitRow: View {
     }
 
     private var meta: String {
-        ([session.agentName, Date(timeIntervalSince1970: TimeInterval(session.active)).loomDay] + (session.archived ? ["archived"] : [])).joined(separator: " · ")
+        ([session.agentName, Date(timeIntervalSince1970: TimeInterval(session.active)).nightDay] + (session.archived ? ["archived"] : [])).joined(separator: " · ")
     }
 
     /// The words around the match, quiet; the match itself in ink on paper.
@@ -173,7 +173,7 @@ struct ArchiveView: View {
                 .quietButton(small: true)
                 .accessibilityLabel("Delete \(s.title)")
         }
-        .loomText(.body)
+        .nightText(.body)
         .padding(.leading, Space.s12)
         .padding(.trailing, Space.s8)
         .frame(height: 42)
@@ -181,7 +181,7 @@ struct ArchiveView: View {
 
     private func meta(_ s: Session) -> String {
         let folder = daemon.folders.first { $0.id == s.folder }?.name
-        return [folder, s.agentName, "last active " + Date(timeIntervalSince1970: TimeInterval(s.active)).loomDay].compactMap { $0 }.joined(separator: " · ")
+        return [folder, s.agentName, "last active " + Date(timeIntervalSince1970: TimeInterval(s.active)).nightDay].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var months: [(title: String, sessions: [Session])] {
@@ -198,12 +198,12 @@ struct ArchiveView: View {
 }
 
 @MainActor private func note(_ text: String) -> some View {
-    Text(text).loomText(.footnote).lineSpacing(4).padding(.horizontal, Space.s12)
+    Text(text).nightText(.footnote).lineSpacing(4).padding(.horizontal, Space.s12)
 }
 
 extension Date {
     /// "today", "yesterday", "Nov 30".
-    var loomDay: String {
+    var nightDay: String {
         if Calendar.current.isDateInToday(self) { return "today" }
         if Calendar.current.isDateInYesterday(self) { return "yesterday" }
         return formatted(.dateTime.month(.abbreviated).day())

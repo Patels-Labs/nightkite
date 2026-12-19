@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import LoomKit
+import NightKit
 import SwiftUI
 
 /// Markdown as native text: headings, paragraphs, lists, quotes, fenced code and rules; inline styles by Foundation.

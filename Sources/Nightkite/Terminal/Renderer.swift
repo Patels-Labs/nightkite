@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import LoomKit
+import NightKit
 import AppKit
 import CoreText
 import Shuttle

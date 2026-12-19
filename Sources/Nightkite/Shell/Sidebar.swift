@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -21,7 +21,7 @@ struct Sidebar: View {
                         .textFieldStyle(.plain)
                         .onSubmit { workspace.open(Workspace.search) }
                 }
-                .loomText(.body)
+                .nightText(.body)
                 .quietField()
                 Button { workspace.openFolder() } label: { Image(systemName: "folder.badge.plus") }
                     .buttonStyle(GlyphButtonStyle())
@@ -35,7 +35,7 @@ struct Sidebar: View {
                     ForEach(Array(daemon.folders.enumerated()), id: \.element.id) { i, folder in
                         HStack(spacing: Space.s8) {
                             Text(folder.name)
-                                .loomText(.headline)
+                                .nightText(.headline)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                             // Moved or renamed since it was opened: point Nightkite at it again, sessions and all.
@@ -113,7 +113,7 @@ struct Sidebar: View {
             Spacer(minLength: 0)
             Text("\(count)").font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
         }
-        .loomText(.body)
+        .nightText(.body)
         .padding(.horizontal, Space.s12)
         .frame(height: 34)
         .background(on ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: Radius.smMax, style: .continuous))
@@ -163,8 +163,8 @@ struct SessionRow: View {
         HStack(spacing: Space.s8) {
             SessionGlyph(state: session.state).accessibilityHidden(true)  // the summary says it
             VStack(alignment: .leading, spacing: 0) {
-                Text(session.title).loomText(.body).fontWeight(selected || session.state == .needsYou ? .semibold : .regular)
-                Text(session.summary).loomText(.footnote)
+                Text(session.title).nightText(.body).fontWeight(selected || session.state == .needsYou ? .semibold : .regular)
+                Text(session.summary).nightText(.footnote)
                     .foregroundStyle(session.state == .needsYou ? AnyShapeStyle(Ink.ink.color) : AnyShapeStyle(.secondary))
             }
             .lineLimit(1)

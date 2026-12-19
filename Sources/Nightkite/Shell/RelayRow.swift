@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -20,7 +20,7 @@ struct RelayRow: View {
                 Spacer(minLength: 0)
                 Text(Self.status(relay)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             }
-            .loomText(.body)
+            .nightText(.body)
             .padding(.horizontal, Space.s12)
             .frame(height: 34)
         }
@@ -55,16 +55,16 @@ private struct RelayPopover: View {
         let connect = relay?.connect ?? false
         VStack(alignment: .leading, spacing: Space.s12) {
             HStack {
-                Text("Relay").loomText(.headline)
+                Text("Relay").nightText(.headline)
                 Spacer(minLength: 0)
-                LoomSwitch("Relay", isOn: Binding(get: { connect }, set: { send(.relaySet(connect: $0)) }))
+                NightSwitch("Relay", isOn: Binding(get: { connect }, set: { send(.relaySet(connect: $0)) }))
             }
             if connect {
                 RelayPairing(daemon: daemon, problem: $problem)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                     .transition(.opacity)
             }
-            if let problem { Text(problem).loomText(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+            if let problem { Text(problem).nightText(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             let devices = relay?.devices ?? []
             if !devices.isEmpty {
                 VStack(alignment: .leading, spacing: Space.s4) {
@@ -74,8 +74,8 @@ private struct RelayPopover: View {
                             HStack(spacing: Space.s8) {
                                 VStack(alignment: .leading, spacing: 0) {
                                     Text(device.name)
-                                    Text(device.online ? "Connected now" : "Paired \(Date(timeIntervalSince1970: TimeInterval(device.added)).loomDay)")
-                                        .loomText(.footnote).foregroundStyle(.secondary)
+                                    Text(device.online ? "Connected now" : "Paired \(Date(timeIntervalSince1970: TimeInterval(device.added)).nightDay)")
+                                        .nightText(.footnote).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
                                 Button("Remove") { send(.relayForget(key: device.key)) }
@@ -91,12 +91,12 @@ private struct RelayPopover: View {
                 }
             }
             Text("Same network or Tailscale: devices connect directly. Elsewhere: through a relay you host yourself, set in Settings. Everything is end-to-end encrypted.")
-                .loomText(.footnote)
+                .nightText(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, Space.s12)
         }
-        .loomText(.body)
+        .nightText(.body)
         .padding(Space.s16)
         .frame(width: 380)
         .animation(Motion.smooth.animation, value: connect)

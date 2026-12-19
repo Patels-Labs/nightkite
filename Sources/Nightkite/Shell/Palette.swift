@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -50,7 +50,7 @@ struct CommandPalette: View {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                                 if i == 0 || items[i - 1].group != item.group {
-                                    Text(item.group).loomText(.headline).padding(EdgeInsets(top: Space.s12, leading: Space.s12, bottom: Space.s4, trailing: Space.s12))
+                                    Text(item.group).nightText(.headline).padding(EdgeInsets(top: Space.s12, leading: Space.s12, bottom: Space.s4, trailing: Space.s12))
                                 }
                                 row(item, on: i == chosen).id(i).onTapGesture { run(items, i) }.accessibilityAction { run(items, i) }
                             }
@@ -62,7 +62,7 @@ struct CommandPalette: View {
                     .onChange(of: chosen) { scroll.scrollTo(chosen) }
                 }
                 if items.isEmpty {
-                    Text("Nothing matches “\(query)”").loomText(.footnote).padding(Space.s12)
+                    Text("Nothing matches “\(query)”").nightText(.footnote).padding(Space.s12)
                 }
             }
             .padding(Space.s8)
@@ -71,7 +71,7 @@ struct CommandPalette: View {
             .padding(.top, 88)
             .accessibilityAddTraits(.isModal)
         }
-        .loomText(.body)
+        .nightText(.body)
         .onAppear { focused = true }
         .onChange(of: query) { self.chosen = 0 }
         // The keyboard stays in the field, so the row Return would run is said.

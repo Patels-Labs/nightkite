@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -18,8 +18,8 @@ struct Overview: View {
         let list = sessions
         if list.isEmpty {
             VStack(spacing: Space.s12) {
-                Text("No agents in \(folder.name) yet").loomText(.title)
-                Text("Start one, and it shows here with everything else running in this folder.").loomText(.body).foregroundStyle(.secondary)
+                Text("No agents in \(folder.name) yet").nightText(.title)
+                Text("Start one, and it shows here with everything else running in this folder.").nightText(.body).foregroundStyle(.secondary)
                 Button("New Agent") {
                     workspace.newAgentFolder = folder.id
                     workspace.newAgentShown = true
@@ -58,11 +58,11 @@ private struct Tile: View {
             HStack(spacing: Space.s8) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(session.title).fontWeight(.semibold)
-                    Text(session.summary).loomText(.footnote)
+                    Text(session.summary).nightText(.footnote)
                 }
                 .lineLimit(1)
                 Spacer(minLength: 0)
-                Text(session.chat ? "Chat" : "Terminal").loomText(.footnote)
+                Text(session.chat ? "Chat" : "Terminal").nightText(.footnote)
             }
             .padding(.leading, Space.s16)
             .padding(.trailing, Space.s12)
@@ -71,7 +71,7 @@ private struct Tile: View {
                 if session.chat {
                     ChatPreview(session: session, daemon: daemon)
                 } else if session.terminal == nil {
-                    Text(session.agent == .shell ? "Ended. Open it to start a new shell here." : "Ended. Open it to resume.").loomText(.footnote)
+                    Text(session.agent == .shell ? "Ended. Open it to start a new shell here." : "Ended. Open it to resume.").nightText(.footnote)
                 } else {
                     TerminalPreview(terminal: session.terminal, daemon: daemon)
                 }
@@ -84,7 +84,7 @@ private struct Tile: View {
                     .transition(.opacity.combined(with: .offset(y: 8)))
             }
         }
-        .loomText(.body)
+        .nightText(.body)
         .background(Surface.tile)
         .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
@@ -167,10 +167,10 @@ private struct AskBar: View {
             VStack(alignment: .leading, spacing: 0) {
                 if case let .ask(_, _, title, arg) = ask?.kind {
                     Text(arg.isEmpty ? title : arg).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
-                    Text(title).loomText(.footnote).lineLimit(1)
+                    Text(title).nightText(.footnote).lineLimit(1)
                 } else {
                     Text(session.detail.isEmpty ? "\(session.agentName) needs you" : session.detail).fontWeight(.semibold).lineLimit(1)
-                    Text(session.chat ? "Open it to answer" : "Answer it in the terminal").loomText(.footnote)
+                    Text(session.chat ? "Open it to answer" : "Answer it in the terminal").nightText(.footnote)
                 }
             }
             Spacer(minLength: 0)

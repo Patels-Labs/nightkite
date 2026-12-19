@@ -12,7 +12,7 @@
 		7220BF7B8245F25DACC167E6 /* Shuttle in Frameworks */ = {isa = PBXBuildFile; productRef = 40F2D3B95FAE29BB5F5641D7 /* Shuttle */; };
 		8666DE104BEDB3F1CD6226F9 /* Kite in Frameworks */ = {isa = PBXBuildFile; productRef = 87CCD5C25F0436D78F301DD9 /* Kite */; };
 		94A68DBC407A4C548D94A7EA /* NightkiteDev.icon in Resources */ = {isa = PBXBuildFile; fileRef = F27EFB656A72652DDE6CB85C /* NightkiteDev.icon */; };
-		A7651495275CEE0BEFDBFF5E /* LoomKit in Frameworks */ = {isa = PBXBuildFile; productRef = A6225E6D8D6A933527E276CD /* LoomKit */; };
+		A7651495275CEE0BEFDBFF5E /* NightKit in Frameworks */ = {isa = PBXBuildFile; productRef = 27CB018A65A1346E588E73A5 /* NightKit */; };
 		BBE1E719044C15126528CB4C /* Nightkite.icon in Resources */ = {isa = PBXBuildFile; fileRef = 7DF8B5C12045F6FDDFF40C38 /* Nightkite.icon */; };
 		CC34AB82F981B997BC68154D /* Phone in Frameworks */ = {isa = PBXBuildFile; productRef = 25EF39E487330E86CC07855E /* Phone */; };
 		D4932160DBFEFB436241F54D /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 03B593ADDDE0D74734C90F65 /* Sparkle */; };
@@ -20,11 +20,11 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		40570440D5A1D5CB544E099F /* NightKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = NightKit; path = Packages/NightKit; sourceTree = SOURCE_ROOT; };
 		472A7E38DBB86F0FF3FF918C /* NightkitePreview.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = NightkitePreview.icon; sourceTree = "<group>"; };
 		5AF0ED9F23E6D6BB6F2F0E55 /* Shuttle */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Shuttle; path = Packages/Shuttle; sourceTree = SOURCE_ROOT; };
 		5EF02E038A1880D4C2AE6FEE /* NightkitePhone.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NightkitePhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7DF8B5C12045F6FDDFF40C38 /* Nightkite.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Nightkite.icon; sourceTree = "<group>"; };
-		8F4EB34853882F14B449DCB1 /* LoomKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LoomKit; path = Packages/LoomKit; sourceTree = SOURCE_ROOT; };
 		D9E1D384F35F0789C28EB752 /* Phone */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Phone; path = Packages/Phone; sourceTree = SOURCE_ROOT; };
 		DC0B1BB058E48C83D11E71B3 /* Nightkite.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nightkite.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F27EFB656A72652DDE6CB85C /* NightkiteDev.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = NightkiteDev.icon; sourceTree = "<group>"; };
@@ -69,7 +69,7 @@
 			files = (
 				63327F0703C929C0FA17A1E3 /* Shuttle in Frameworks */,
 				8666DE104BEDB3F1CD6226F9 /* Kite in Frameworks */,
-				A7651495275CEE0BEFDBFF5E /* LoomKit in Frameworks */,
+				A7651495275CEE0BEFDBFF5E /* NightKit in Frameworks */,
 				D4932160DBFEFB436241F54D /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -99,7 +99,7 @@
 		70241913DEC215E940EC86C8 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				8F4EB34853882F14B449DCB1 /* LoomKit */,
+				40570440D5A1D5CB544E099F /* NightKit */,
 				D9E1D384F35F0789C28EB752 /* Phone */,
 				5AF0ED9F23E6D6BB6F2F0E55 /* Shuttle */,
 			);
@@ -174,7 +174,7 @@
 			packageProductDependencies = (
 				CF6AEED2FE1CF87AD48591F9 /* Shuttle */,
 				87CCD5C25F0436D78F301DD9 /* Kite */,
-				A6225E6D8D6A933527E276CD /* LoomKit */,
+				27CB018A65A1346E588E73A5 /* NightKit */,
 				03B593ADDDE0D74734C90F65 /* Sparkle */,
 			);
 			productName = Nightkite;
@@ -207,7 +207,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				1C981872C8B1DC8F28FAECF7 /* XCRemoteSwiftPackageReference "Sparkle" */,
-				93C58CCF090622611F458940 /* XCLocalSwiftPackageReference "Packages/LoomKit" */,
+				6A59E6083E55A449B798A380 /* XCLocalSwiftPackageReference "Packages/NightKit" */,
 				7A7C164BBA72AB0771036198 /* XCLocalSwiftPackageReference "Packages/Phone" */,
 				FFBA88EC30FEF7F5C35F196C /* XCLocalSwiftPackageReference "Packages/Shuttle" */,
 			);
@@ -600,13 +600,13 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		6A59E6083E55A449B798A380 /* XCLocalSwiftPackageReference "Packages/NightKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/NightKit;
+		};
 		7A7C164BBA72AB0771036198 /* XCLocalSwiftPackageReference "Packages/Phone" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/Phone;
-		};
-		93C58CCF090622611F458940 /* XCLocalSwiftPackageReference "Packages/LoomKit" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/LoomKit;
 		};
 		FFBA88EC30FEF7F5C35F196C /* XCLocalSwiftPackageReference "Packages/Shuttle" */ = {
 			isa = XCLocalSwiftPackageReference;
@@ -635,6 +635,10 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = Phone;
 		};
+		27CB018A65A1346E588E73A5 /* NightKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NightKit;
+		};
 		40F2D3B95FAE29BB5F5641D7 /* Shuttle */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Shuttle;
@@ -642,10 +646,6 @@
 		87CCD5C25F0436D78F301DD9 /* Kite */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Kite;
-		};
-		A6225E6D8D6A933527E276CD /* LoomKit */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = LoomKit;
 		};
 		CF6AEED2FE1CF87AD48591F9 /* Shuttle */ = {
 			isa = XCSwiftPackageProductDependency;

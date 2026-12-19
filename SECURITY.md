@@ -10,7 +10,7 @@ Please report security problems privately, through [GitHub's private vulnerabili
 
 - **Nightkite and loomd:** the app and its background service, including the local socket and the session store.
 - **Relay:** pairing (the QR code and the 4 digits), the Noise handshakes, what a paired device can do, and anything that lets someone reach your Mac without pairing.
-- **[loom-relay](https://github.com/Patels-Labs/loom-relay):** the self-hosted relay server.
+- **[nightkite-relay](https://github.com/Patels-Labs/nightkite-relay):** the self-hosted relay server.
 
 The agents themselves (Claude Code, ACP agents) are their makers' software: report their problems to them.
 

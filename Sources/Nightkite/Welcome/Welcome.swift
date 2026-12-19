@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 
@@ -131,7 +131,7 @@ struct WelcomeView: View {
                 footer
             }
         }
-        .loomText(.body)
+        .nightText(.body)
         .contentShape(Rectangle())  // nothing under it takes a click
         .onAppear { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }?.makeFirstResponder(nil) }
     }
@@ -249,7 +249,7 @@ private struct StepHead: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s8) {
-            WrittenText(title, shown: shown).loomText(.title)
+            WrittenText(title, shown: shown).nightText(.title)
             Text(line).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).arrive(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -278,7 +278,7 @@ private struct HelloPage: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { intro.iconFrame = $0 }
                 .accessibilityHidden(true)
             WrittenText("Welcome to Nightkite", shown: shown)
-                .font(LoomFont.title.font)
+                .font(NightFont.title.font)
             Text("Claude Code and Codex in every folder: chats, terminals, and the changes they make, side by side.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -334,7 +334,7 @@ private struct BringStep: View {
                 if let icon = source.bundleID.flatMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }) {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: icon.path)).resizable().frame(width: 16, height: 16)
                 }
-                Text(source.id).loomText(.headline)
+                Text(source.id).nightText(.headline)
             }
             .padding(.horizontal, Space.s12)
             VStack(spacing: 0) {
@@ -344,7 +344,7 @@ private struct BringStep: View {
                         if open {
                             Text("Open").foregroundStyle(.secondary)
                         } else {
-                            LoomSwitch("Open \((path as NSString).lastPathComponent) in Nightkite", isOn: Binding(
+                            NightSwitch("Open \((path as NSString).lastPathComponent) in Nightkite", isOn: Binding(
                                 get: { welcome.picked.contains(path) },
                                 set: { on in if on { welcome.picked.append(path) } else { welcome.picked.removeAll { $0 == path } } }))
                         }
@@ -429,7 +429,7 @@ private struct AgentsStep: View {
                         case .some(nil): Text("Not found").foregroundStyle(.secondary)
                         case let .some(f?):
                             HStack(spacing: Space.s4) {
-                                Text(f.version).font(LoomFont.mono.font).foregroundStyle(.secondary)
+                                Text(f.version).font(NightFont.mono.font).foregroundStyle(.secondary)
                                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.ink.color)
                             }
                         }

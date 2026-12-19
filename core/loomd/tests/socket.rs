@@ -829,9 +829,9 @@ fn a_device_reaches_the_mac_through_its_relay_server() {
     let token = "relay-test-token-0123";
     let relay_port = {
         let _in = rt.enter();
-        let endpoint = quinn::Endpoint::server(loom_relay::server_config().unwrap(), "127.0.0.1:0".parse().unwrap()).unwrap();
+        let endpoint = quinn::Endpoint::server(nightkite_relay::server_config().unwrap(), "127.0.0.1:0".parse().unwrap()).unwrap();
         let port = endpoint.local_addr().unwrap().port();
-        rt.spawn(loom_relay::serve(endpoint, token.into()));
+        rt.spawn(nightkite_relay::serve(endpoint, token.into()));
         port
     };
     let d = Daemon::start_with(&[("LOOM_RELAY_ADDR", std::path::Path::new("127.0.0.1:0"))]);

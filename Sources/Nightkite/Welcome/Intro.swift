@@ -2,7 +2,7 @@
 import AppKit
 import AVFoundation
 import Kite
-import LoomKit
+import NightKit
 import SwiftUI
 
 /// Nightkite's opening, once in the life of a Mac: the screen dims to night, clouds rise along its foot, and the icon's

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 import UniformTypeIdentifiers
@@ -97,7 +97,7 @@ struct PickList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).loomText(.headline).frame(height: Height.h24).padding(.horizontal, Space.s12)
+            Text(title).nightText(.headline).frame(height: Height.h24).padding(.horizontal, Space.s12)
             if rows.isEmpty {
                 Text("Nothing matches").foregroundStyle(.secondary).frame(height: 34).padding(.horizontal, Space.s12)
             }
@@ -118,7 +118,7 @@ struct PickList: View {
                 .onChange(of: selected) { _, i in proxy.scrollTo(i) }
             }
             HStack(spacing: Space.s12) { ForEach(hints, id: \.self) { Text($0) } }
-                .loomText(.footnote).frame(height: Height.h28).padding(.horizontal, Space.s12)
+                .nightText(.footnote).frame(height: Height.h28).padding(.horizontal, Space.s12)
         }
         .padding(6)
         .frame(width: 440, alignment: .leading)
@@ -137,7 +137,7 @@ struct PickList: View {
             .foregroundStyle(.secondary).frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
                 Text(Self.bold(row.title, row.match)).lineLimit(1)
-                if !row.detail.isEmpty { Text(row.detail).loomText(.footnote).lineLimit(1) }
+                if !row.detail.isEmpty { Text(row.detail).nightText(.footnote).lineLimit(1) }
             }
             Spacer(minLength: 0)
             if !row.trailing.isEmpty { Text(row.trailing).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary) }
@@ -172,7 +172,7 @@ struct ModelPopover: View {
         VStack(alignment: .leading, spacing: Space.s12) {
             if !info.models.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Model").loomText(.headline).padding(.horizontal, Space.s12).padding(.top, Space.s4)
+                    Text("Model").nightText(.headline).padding(.horizontal, Space.s12).padding(.top, Space.s4)
                     ChoiceCard {
                         ForEach(info.models) { m in
                             ChoiceRow(symbol: nil, title: m.name, detail: m.detail, chosen: m.id == info.model) { choose(m.id, nil) }
@@ -182,10 +182,10 @@ struct ModelPopover: View {
             }
             if !info.efforts.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Effort").loomText(.headline).padding(.horizontal, Space.s12)
+                    Text("Effort").nightText(.headline).padding(.horizontal, Space.s12)
                     ChoiceTrack("Effort", options: info.efforts.map { .init(id: $0.id, name: $0.name) }, chosen: info.effort, fill: true) { choose(nil, $0) }
                     Text("Higher effort thinks longer and uses more of your plan’s limits.")
-                        .loomText(.footnote).fixedSize(horizontal: false, vertical: true).padding(.horizontal, Space.s12)
+                        .nightText(.footnote).fixedSize(horizontal: false, vertical: true).padding(.horizontal, Space.s12)
                 }
             }
             if fast {
@@ -193,8 +193,8 @@ struct ModelPopover: View {
                     HStack(spacing: 10) {
                         Image(systemName: "bolt").font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 16)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Fast mode").loomText(.body)
-                            Text("In the terminal view").loomText(.footnote).lineLimit(1)
+                            Text("Fast mode").nightText(.body)
+                            Text("In the terminal view").nightText(.footnote).lineLimit(1)
                         }
                         .layoutPriority(1)
                         Spacer(minLength: Space.s8)
@@ -231,7 +231,7 @@ struct ModePopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Permission mode").loomText(.headline).padding(.horizontal, Space.s12).padding(.top, Space.s4)
+            Text("Permission mode").nightText(.headline).padding(.horizontal, Space.s12).padding(.top, Space.s4)
             ChoiceCard {
                 ForEach(modes) { m in
                     ChoiceRow(symbol: Self.symbol(m.id, m.name), title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
@@ -239,7 +239,7 @@ struct ModePopover: View {
             }
             HStack(spacing: Space.s8) {
                 KeycapRow(["⇧", "⇥"])
-                Text("Shift-Tab in the reply box moves to the next mode").loomText(.footnote).fixedSize(horizontal: false, vertical: true)
+                Text("Shift-Tab in the reply box moves to the next mode").nightText(.footnote).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, Space.s12)
             .padding(.top, 6)
@@ -258,10 +258,10 @@ struct ContextPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Context").loomText(.headline)
+                Text("Context").nightText(.headline)
                 Spacer()
                 Text("\(Block.tokens(context.used)) of \(Block.tokens(context.max)) · \(Int((context.fraction * 100).rounded()))%")
-                    .font(LoomFont.mono.font).foregroundStyle(.secondary)
+                    .font(NightFont.mono.font).foregroundStyle(.secondary)
             }
             .padding(.horizontal, Space.s12)
             ChoiceCard {
@@ -282,9 +282,9 @@ struct ContextPopover: View {
                     ForEach(Array(context.parts.prefix(6).enumerated()), id: \.offset) { i, p in
                         HStack(spacing: Space.s8) {
                             Circle().fill(Self.shade(i)).frame(width: 8, height: 8)
-                            Text(p.name).loomText(.body)
+                            Text(p.name).nightText(.body)
                             Spacer()
-                            Text(Block.tokens(p.tokens)).font(LoomFont.mono.font).foregroundStyle(.secondary)
+                            Text(Block.tokens(p.tokens)).font(NightFont.mono.font).foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, Space.s8)
                         .frame(height: 28)
@@ -292,7 +292,7 @@ struct ContextPopover: View {
                 }
             }
             HStack(alignment: .top, spacing: Space.s12) {
-                Text("The agent compacts on its own before the window fills.").loomText(.footnote).fixedSize(horizontal: false, vertical: true)
+                Text("The agent compacts on its own before the window fills.").nightText(.footnote).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if let compact { Button("Compact Now", action: compact).quietButton(small: true).fixedSize() }
             }

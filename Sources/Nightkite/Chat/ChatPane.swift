@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import AppKit
-import LoomKit
+import NightKit
 import Shuttle
 import SwiftUI
 import UniformTypeIdentifiers
@@ -206,7 +206,7 @@ struct ChatPane: View {
                         again: { send(text, []) })
         case let .text(text):
             MarkdownView(text: text, breaks: true, code: { code, lang in AnyView(CodeTile(code: code, language: lang)) })
-                .loomText(.body)
+                .nightText(.body)
                 .contentTransition(.identity)  // streamed words appear as they come; only the room for them eases
                 // Piece by piece, so headings, links and a code block's Copy can be reached.
                 .accessibilityElement(children: .contain)
@@ -232,7 +232,7 @@ struct ChatPane: View {
         case let .footer(text, reply):
             TurnFooter(text: text, reply: reply, latest: latestFooter)
         case let .meta(text):
-            Text(text).loomText(.footnote).textSelection(.enabled)
+            Text(text).nightText(.footnote).textSelection(.enabled)
         case let .error(text):
             InlineError(text, retry: lastSent.map { t in { send(t, []) } })
         case let .signIn(agent, command):
@@ -266,7 +266,7 @@ struct ChatPane: View {
             if let q = queued {
                 HStack(spacing: Space.s8) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("Queued · sends when \(who) finishes").loomText(.footnote)
+                        Text("Queued · sends when \(who) finishes").nightText(.footnote)
                         Text(q.text).lineLimit(1).truncationMode(.tail)
                     }
                     Spacer(minLength: 0)
@@ -305,7 +305,7 @@ struct ChatPane: View {
                     .padding(.leading, -Space.s8)
                     .keyboardShortcut("a", modifiers: [.command, .shift])
                 if !info.modes.isEmpty { modeMenu }
-                if let failure { Text(failure).font(LoomFont.footnote.font).foregroundStyle(.red).lineLimit(1) }
+                if let failure { Text(failure).font(NightFont.footnote.font).foregroundStyle(.red).lineLimit(1) }
                 Spacer(minLength: 0)
                 if !info.models.isEmpty || !info.efforts.isEmpty {
                     MenuChip(help: "Model and effort", accessibility: "Model, \(modelName)\(info.efforts.first { $0.id == info.effort }.map { ", effort \($0.name)" } ?? "")",
@@ -365,7 +365,7 @@ struct ChatPane: View {
             }
             .frame(height: Height.h28)
         }
-        .loomText(.body)
+        .nightText(.body)
         .padding(EdgeInsets(top: Space.s12, leading: Space.s16, bottom: Space.s8, trailing: Space.s8))
         .background(dropping ? Ink.ink.color.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: Radius.lgMax, style: .continuous))
         .glassSurface(radius: Radius.lgMax)
@@ -822,7 +822,7 @@ private struct PlanList: View {
     var body: some View {
         let done = todos.count { $0.state == .completed }
         VStack(alignment: .leading, spacing: 0) {
-            Text("Plan · \(done) of \(todos.count)").loomText(.headline)
+            Text("Plan · \(done) of \(todos.count)").nightText(.headline)
                 .frame(height: Height.h24)
             ForEach(Array(todos.enumerated()), id: \.offset) { _, t in
                 HStack(spacing: Space.s8) {
@@ -841,7 +841,7 @@ private struct PlanList: View {
                 .accessibilityValue(t.state == .completed ? "done" : t.state == .inProgress ? "in progress" : "to do")
             }
         }
-        .loomText(.body)
+        .nightText(.body)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -929,7 +929,7 @@ private struct YourMessage: View {
                 }
             }
             Text(text)
-                .loomText(.body)
+                .nightText(.body)
                 .lineSpacing(4)
                 .textSelection(.enabled)
                 .padding(.horizontal, Space.s12)
@@ -943,7 +943,7 @@ private struct YourMessage: View {
                         Text(when).foregroundStyle(.secondary)
                     }
                 }
-                .font(LoomFont.footnote.font)
+                .font(NightFont.footnote.font)
                 .padding(.trailing, 6)
                 .transition(.opacity)
                 .opacity(shown ? 1 : 0)
@@ -982,7 +982,7 @@ private struct SignInCard: View {
                 Text("Sign in to \(agent)").fontWeight(.semibold)
                 Text(command.isEmpty ? "Sign in from \(agent)’s own app, then send your message again."
                      : command.hasPrefix("/") ? "This chat opens in its terminal and \(command) starts there. When you’re signed in, switch back to Chat and send your message again."
-                     : "It signs in with your account, in a terminal. When it’s done, send your message again.").loomText(.footnote)
+                     : "It signs in with your account, in a terminal. When it’s done, send your message again.").nightText(.footnote)
             }
             if !command.isEmpty {
                 if !command.hasPrefix("/") { Text(command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled) }
@@ -992,7 +992,7 @@ private struct SignInCard: View {
                 }
             }
         }
-        .loomText(.body)
+        .nightText(.body)
         .padding(Space.s12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .tileSurface()
@@ -1022,7 +1022,7 @@ private struct AskCard: View {
         VStack(alignment: .leading, spacing: Space.s8) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(title).fontWeight(.semibold)
-                Text(why).loomText(.footnote)
+                Text(why).nightText(.footnote)
             }
             if !arg.isEmpty {
                 Text(arg).font(.system(size: 12, design: .monospaced)).lineSpacing(8).textSelection(.enabled).lineLimit(6)
@@ -1035,7 +1035,7 @@ private struct AskCard: View {
             }
             .disabled(answering)
         }
-        .loomText(.body)
+        .nightText(.body)
         .padding(Space.s12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .tileSurface()
