@@ -41,3 +41,11 @@ private func flight(_ x: Double, _ y: Double) -> Flight {
     #expect(hypot(k.foot.x - k.tail[0].x, k.foot.y - k.tail[0].y) < 0.01, "the ribbon is still tied on")
     #expect(abs((k.turn - icon.turn).remainder(dividingBy: 2 * .pi)) < 0.0001)
 }
+
+@Test func itNeverJumps() {
+    // The Mac's landing: flown, then eased into the icon. No step of 1/120 s is far from the ones either side of it.
+    let f = flight(728.8, 280.3), icon = Kite.icon(at: CGPoint(x: 720, y: 290), unit: 0.1)
+    let path = (0...480).map { i in f.at(Double(i) / 120).eased(to: icon, by: smoothstep(2.4, 2.9, Double(i) / 120)) }
+    let steps = zip(path, path.dropFirst()).map { hypot($1.x - $0.x, $1.y - $0.y) }
+    for (a, b) in zip(steps, steps.dropFirst()) { #expect(abs(a - b) < 6) }
+}
