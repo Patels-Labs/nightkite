@@ -16,7 +16,7 @@ struct Sidebar: View {
         VStack(spacing: 0) {
             HStack(spacing: Space.s4) {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                     TextField("Search sessions", text: Binding(get: { workspace.query }, set: { workspace.query = $0 }))
                         .textFieldStyle(.plain)
                         .onSubmit { workspace.open(Workspace.search) }
@@ -59,6 +59,10 @@ struct Sidebar: View {
                             }
                             .accessibilityAddTraits(.isButton)
                             .accessibilityHint("Shows every agent in \(folder.name)")
+                            .accessibilityAction {
+                                workspace.folder = folder.id
+                                workspace.selected = Workspace.overview
+                            }
                             .contextMenu {
                                 Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder.path)]) }
                                 Divider()
@@ -157,7 +161,7 @@ struct SessionRow: View {
 
     var body: some View {
         HStack(spacing: Space.s8) {
-            SessionGlyph(state: session.state)
+            SessionGlyph(state: session.state).accessibilityHidden(true)  // the summary says it
             VStack(alignment: .leading, spacing: 0) {
                 Text(session.title).loomText(.body).fontWeight(selected || session.state == .needsYou ? .semibold : .regular)
                 Text(session.summary).loomText(.footnote)

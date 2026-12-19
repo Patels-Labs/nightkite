@@ -23,6 +23,7 @@ struct MarkdownView: View {
                 case let .heading(level, t):
                     Text(Self.inline(t)).font(.system(size: level == 1 ? 20 : level == 2 ? 15 : 13, weight: .semibold))
                         .padding(.top, i == 0 || level == 1 ? 0 : Space.s12)
+                        .accessibilityAddTraits(.isHeader)
                 case let .paragraph(t):
                     Text(Self.inline(t))
                 case let .item(mark, t):

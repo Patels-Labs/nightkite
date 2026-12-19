@@ -168,12 +168,42 @@ final class TerminalView: NSView {
             lastFrameAt = appliedAt
             draw(onPresented: onPresent)
             onPresent = nil
+            sayChanged()
         case .exited:
             id = nil  // the session turns ended; the window offers to resume it
         case .disconnected:
             // The daemon died or was replaced. Daemon reconnects; `follow` reattaches if the terminal survived.
             id = nil
             if session == nil { Task { try? await Task.sleep(for: .milliseconds(500)); await start() } }
+        }
+    }
+
+    // MARK: VoiceOver
+
+    /// Metal has nothing to read, so the screen is offered as text.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
+    override func accessibilityLabel() -> String? {
+        ["Terminal", Daemon.shared.sessions.first { $0.id == session }?.title].compactMap { $0 }.joined(separator: ", ")
+    }
+    override func accessibilityValue() -> Any? { Self.words(grid) }
+
+    /// The screen's lines, without the blank ones under the last.
+    static func words(_ grid: Shuttle.Grid) -> String {
+        var lines = (0..<grid.rows).map { grid.text(row: $0).replacingOccurrences(of: "\0", with: "").replacingOccurrences(of: " +$", with: "", options: .regularExpression) }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        return lines.joined(separator: "\n")
+    }
+
+    private var changeTold = true
+    /// At most once a second: output can redraw the screen hundreds of times in one.
+    private func sayChanged() {
+        guard changeTold, NSWorkspace.shared.isVoiceOverEnabled else { return }
+        changeTold = false
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            changeTold = true
+            NSAccessibility.post(element: self, notification: .valueChanged)
         }
     }
 

@@ -195,13 +195,13 @@ private struct Breadcrumb: View {
             } else if workspace.selected == Workspace.review, let f = daemon.folders.first(where: { $0.id == workspace.folder }) ?? daemon.folders.first {
                 let changed = daemon.files[f.id]?.tree.entries.count { !$0.dir && $0.status != nil } ?? 0
                 Text(f.name).foregroundStyle(.secondary).padding(.horizontal, 6).help(f.path)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text("Changes").fontWeight(.semibold).padding(.horizontal, 6)
                 Text([daemon.files[f.id]?.branch, changed == 1 ? "1 changed file" : "\(changed) changed files"].compactMap { $0 }.joined(separator: " · "))
                     .font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
             } else if workspace.selected == Workspace.search {
                 Text("All sessions").foregroundStyle(.secondary).padding(.horizontal, 6)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                 let key = workspace.searchKey
                 Text("“\(key.query)”").fontWeight(.semibold).truncationMode(.middle).padding(.horizontal, 6)
                 if let found = daemon.found, found.key == key, !key.query.isEmpty {
@@ -210,7 +210,7 @@ private struct Breadcrumb: View {
                 }
             } else if let id = workspace.selected, let (f, path) = Workspace.parseFile(id), let folder = daemon.folders.first(where: { $0.id == f }) {
                 Text(folder.name).foregroundStyle(.secondary).padding(.horizontal, 6).help(folder.path)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(path).fontWeight(.semibold).truncationMode(.head).padding(.horizontal, 6)
                 if let by = daemon.files[f]?.tree.entries.first(where: { $0.path == path })?.by.last, let s = daemon.sessions.first(where: { $0.id == by }) {
                     Text("changed by \(s.title)").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
@@ -230,9 +230,9 @@ private struct Breadcrumb: View {
             } else if let s = daemon.sessions.first(where: { $0.id == workspace.selected }) {
                 let folder = daemon.folders.first { $0.id == s.folder }
                 Text(folder?.name ?? "").foregroundStyle(.secondary).padding(.horizontal, 6).help(folder?.path ?? "")
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                 HStack(spacing: 6) {
-                    Image(systemName: s.agent.symbol).foregroundStyle(.secondary)
+                    Image(systemName: s.agent.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
                     Text(s.title).fontWeight(.semibold)
                 }
                 .padding(.horizontal, 6)

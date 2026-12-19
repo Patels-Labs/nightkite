@@ -26,6 +26,8 @@ enum Snapshot {
     /// `--snapshot-drag x1,y1,x2,y2[,ms]`: as the frames start, presses at x1,y1 in the captured window (points from
     /// its content's top left), holds a beat, drags to x2,y2 over ms (600), and lets go. Same point twice: a click (70 ms down).
     /// `--snapshot-scroll x,y,dy,ms`: ms after the frames start, a trackpad's scroll of dy points (up is positive) at x,y.
+    /// `--snapshot-active`: in front for the capture, so its buttons and lights have their colours. Takes focus briefly.
+    /// `--snapshot-ax`: also writes what VoiceOver is given, as an indented list, beside the picture (out.ax.txt).
     /// `--snapshot-search`: with Search open; as the frames start its selector moves from All to Active (for motion).
     static var search: Bool { CommandLine.arguments.contains("--snapshot-search") }
     /// `--snapshot-settings-to <page>`: with `--snapshot-settings`, moves Settings to that page as the frames start.
@@ -56,10 +58,19 @@ enum Snapshot {
                 guard let window = target,
                       let sc = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) })
                 else { throw CocoaError(.fileNoSuchFile) }
+                if CommandLine.arguments.contains("--snapshot-active") {
+                    NSApp.activate(ignoringOtherApps: true)
+                    window.makeKeyAndOrderFront(nil)
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+                if CommandLine.arguments.contains("--snapshot-ax") {
+                    try axTree().write(toFile: (path as NSString).deletingPathExtension + ".ax.txt", atomically: true, encoding: .utf8)
+                }
                 let config = SCStreamConfiguration()
                 config.width = Int(sc.frame.width * window.backingScaleFactor)
                 config.height = Int(sc.frame.height * window.backingScaleFactor)
                 config.ignoreShadowsSingleWindow = true
+                config.showsCursor = false
                 var filter = SCContentFilter(desktopIndependentWindow: sc)
                 // A chat popover: the main window with every window of this app over it, cropped to the main one.
                 if popover != nil, let main = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
@@ -136,6 +147,33 @@ enum Snapshot {
             }
             send(.leftMouseUp, d[2], d[3])
         }
+    }
+
+    /// What VoiceOver gets from this app: each thing's role, name, value and the actions it takes. Asked for through the
+    /// accessibility API (an app may ask about itself), which is also what makes SwiftUI build its tree.
+    @MainActor private static func axTree() -> String {
+        var out = ""
+        func get(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+            var v: CFTypeRef?
+            return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+        }
+        func walk(_ e: AXUIElement, _ depth: Int) {
+            guard depth < 60, get(e, kAXHiddenAttribute) as? Bool != true else { return }
+            let role = get(e, kAXRoleAttribute) as? String ?? "?"
+            var actions: CFArray?
+            AXUIElementCopyActionNames(e, &actions)
+            let own = (actions as? [String] ?? []).filter { $0 != "AXScrollToVisible" && $0 != "AXShowMenu" }
+                .map { $0.hasPrefix("Name:") ? String($0.dropFirst(5).prefix { $0 != "\n" }) : $0 }
+            let words = [get(e, kAXDescriptionAttribute) as? String, get(e, kAXTitleAttribute) as? String, (get(e, kAXValueAttribute) as? String).map { "= \($0)" },
+                         (get(e, kAXPlaceholderValueAttribute) as? String).map { "“\($0)”" }, (get(e, kAXHelpAttribute) as? String).map { "(\($0))" }, get(e, kAXSelectedAttribute) as? Bool == true ? "[selected]" : nil,
+                         own.isEmpty ? nil : "{\(own.joined(separator: ", "))}"].compactMap { $0 }.filter { !$0.isEmpty && $0 != "= " && $0 != "()" }
+            if !words.isEmpty || role == "AXButton" || role == "AXImage" {
+                out += String(repeating: " ", count: depth) + role + " " + words.joined(separator: " ").replacingOccurrences(of: "\n", with: " ⏎ ") + "\n"
+            }
+            for c in get(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] where get(c, kAXRoleAttribute) as? String != "AXMenuBar" { walk(c, depth + 1) }
+        }
+        walk(AXUIElementCreateApplication(getpid()), 0)
+        return out
     }
 
     /// A trackpad's scroll, sent to the view under the point: began, 20 moves, ended.

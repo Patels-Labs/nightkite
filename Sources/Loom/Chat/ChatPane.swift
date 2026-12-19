@@ -124,6 +124,8 @@ struct ChatPane: View {
                 withAnimation(Motion.quick.animation) { following = atEnd }
             }
         }
+        .onChange(of: session.state) { old, now in tell(old, now) }
+        .onChange(of: failure) { if let failure { announce(failure, urgent: true) } }
         .onChange(of: session.state, initial: true) { _, now in
             if now == .working || now == .starting { since = since ?? .now } else { since = nil }
             // Between turns (or after it stopped): what you queued goes now.
@@ -179,6 +181,22 @@ struct ChatPane: View {
         }
     }
 
+    /// The turn is over, or stuck until you sign in: for VoiceOver, as nothing else says so. (An ask says itself.)
+    private func tell(_ old: SessionState, _ now: SessionState) {
+        guard now != old, now == .needsYou || (old == .working && (now == .idle || now == .ended)) else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))  // the chat's last words arrive just after its state
+            switch items.last?.kind {
+            case let .error(text) where now != .needsYou: announce(text, urgent: true)
+            case let .signIn(agent, _): announce("Sign in to \(agent) to go on", urgent: true)
+            case let .meta(text) where now != .needsYou && text.hasPrefix("Stopped"): announce(text)  // by you
+            case _ where now == .ended: announce("\(who) stopped")
+            case _ where now == .idle: announce("\(who) finished")
+            default: break
+            }
+        }
+    }
+
     // ponytail: every delta rebuilds the blocks and re-parses visible Markdown; cache per item if long chats lag.
     @ViewBuilder private func block(for b: Block, last: Bool, primaryAsk: Bool, yours: Bool, latestFooter: Bool) -> some View {
         switch b.kind {
@@ -190,8 +208,9 @@ struct ChatPane: View {
             MarkdownView(text: text, breaks: true, code: { code, lang in AnyView(CodeTile(code: code, language: lang)) })
                 .loomText(.body)
                 .contentTransition(.identity)  // streamed words appear as they come; only the room for them eases
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(who): \(text)")
+                // Piece by piece, so headings, links and a code block's Copy can be reached.
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(who)
         case let .thinking(text, took):
             ThinkingBlock(text: text, took: took, live: last && took == 0 && session.state == .working)
         case let .tools(tools):
@@ -753,7 +772,8 @@ private struct ToolsFold: View {
                 .onTapGesture { if opens { toggle() } }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(opens ? .isButton : [])
-                .accessibilityValue(opens ? (shown ? "expanded" : "collapsed") : "")
+                .accessibilityValue([tool.failed ? "failed" : nil, opens ? (shown ? "expanded" : "collapsed") : nil].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityAction { if opens { toggle() } }
                 if shown {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("$ \(tool.arg)").foregroundStyle(.secondary)
@@ -838,12 +858,14 @@ private struct EditCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.s8) {
-                Image(systemName: "doc").foregroundStyle(.secondary)
+                Image(systemName: "doc").foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(shown).font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                 Text("+\(added) −\(removed)").font(.system(size: 11, design: .monospaced)).foregroundStyle(failed ? Diff.removed : Diff.added)
+                    .accessibilityLabel("\(added) added, \(removed) removed\(failed ? ", the edit failed" : "")")
                 Spacer(minLength: 0)
                 Button("Open in Editor") { Workspace.shared.openFile(at: file) }
                     .quietButton(small: true)
+                    .accessibilityLabel("Open \((file as NSString).lastPathComponent) in Editor")
                     .font(.system(size: 12))
             }
             .padding(.leading, Space.s12)
@@ -863,6 +885,10 @@ private struct EditCard: View {
             }
             .font(.system(size: 12, design: .monospaced))
             .padding(.bottom, Space.s4)
+            // One thing to read or skip, with each line's sign in words rather than colour.
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel("Changes: " + diff.map { ($0.first == "+" ? "added " : $0.first == "-" ? "removed " : "") + $0.dropFirst() }.joined(separator: "\n"))
         }
         .tileSurface()
     }
@@ -936,7 +962,8 @@ private struct YourMessage: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("You\(Block.when(sent).map { ", \($0)" } ?? ""): \(text)")
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel("You\(Block.when(sent).map { ", \($0)" } ?? ""): \(text)\(images.isEmpty ? "" : images.count == 1 ? ", with an image" : ", with \(images.count) images")")
         .accessibilityAction(named: "Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
         .accessibilityAction(named: "Edit", edit)
         .accessibilityAction(named: "Send Again") { if canSend { again() } }
@@ -1012,5 +1039,9 @@ private struct AskCard: View {
         .padding(Space.s12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .tileSurface()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Permission request")
+        // The agent waits on this, and your reply box keeps the keyboard.
+        .onAppear { announce([title, arg, primary ? "Command Return allows it" : ""].filter { !$0.isEmpty }.joined(separator: ". "), urgent: true) }
     }
 }

@@ -105,26 +105,30 @@ public struct Block: Identifiable, Equatable, Sendable {
     }
 
     /// A run of steps in a line, in the order they first happened: "Ran 2 commands, read a file, searched".
+    /// Only what's done: a step still running, waiting for you to allow it, or cut off hasn't happened. When that's all
+    /// there is, the steps are just named: "A command".
     public static func summary(_ run: [ChatItem.Tool]) -> String {
+        let finished = run.filter { $0.result != nil }, did = !finished.isEmpty
         var order: [String] = []
         var groups: [String: [ChatItem.Tool]] = [:]
-        for t in run {
+        for t in did ? finished : run {
             let g = group(t.tool)
             if groups[g] == nil { order.append(g) }
             groups[g, default: []].append(t)
         }
+        func some(_ n: Int, _ one: String, _ many: String, _ verb: String) -> String { (did ? verb + " " : "") + (n == 1 ? one : "\(n) \(many)") }
         let parts = order.map { g -> String in
             let ts = groups[g] ?? []
             let n = ts.count
-            switch g {
-            case "Bash": return n == 1 ? "ran a command" : "ran \(n) commands"
-            case "Read": return n == 1 ? "read a file" : "read \(n) files"
-            case "Edit": return n == 1 ? "edited \((ts[0].arg as NSString).lastPathComponent)" : "edited \(n) files"
-            case "Search": return "searched"
-            case "WebSearch": return "searched the web"
-            case "WebFetch": return n == 1 ? "read a web page" : "read \(n) web pages"
-            case "Agent": return n == 1 ? "asked an agent" : "asked \(n) agents"
-            default: return n == 1 ? "used \(g)" : "used \(g) \(n) times"
+            return switch g {
+            case "Bash": some(n, "a command", "commands", "ran")
+            case "Read": some(n, "a file", "files", "read")
+            case "Edit": some(n, (ts[0].arg as NSString).lastPathComponent, "files", "edited")
+            case "Search": did ? "searched" : "a search"
+            case "WebSearch": did ? "searched the web" : "a web search"
+            case "WebFetch": some(n, "a web page", "web pages", "read")
+            case "Agent": some(n, "an agent", "agents", "asked")
+            default: did ? "used \(g)" + (n == 1 ? "" : " \(n) times") : g
             }
         }
         let line = parts.joined(separator: ", ")
