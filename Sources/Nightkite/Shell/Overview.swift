@@ -105,11 +105,21 @@ private struct ChatPreview: View {
         let lines = Array(Self.lines(Block.from(daemon.chats[session.id] ?? []), working: session.state == .working).suffix(3))
         VStack(alignment: .leading, spacing: Space.s8) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                Text(line.quiet ? AttributedString(line.text) : ChatPane.markdown(line.text)).foregroundStyle(line.quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)).lineSpacing(4)
+                Line(text: line.text, quiet: line.quiet)
             }
         }
         .onAppear { daemon.follow(session.id) }
         .onDisappear { daemon.unfollow(session.id) }
+    }
+
+    /// Its own view, so a line that hasn't changed isn't parsed again for every word of the next.
+    private struct Line: View {
+        let text: String
+        let quiet: Bool
+
+        var body: some View {
+            Text(quiet ? AttributedString(text) : ChatPane.markdown(text)).foregroundStyle(quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)).lineSpacing(4)
+        }
     }
 
     static func lines(_ blocks: [Block], working: Bool) -> [(text: String, quiet: Bool)] {

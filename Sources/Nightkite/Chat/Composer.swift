@@ -33,7 +33,7 @@ struct Attachment: Identifiable, Equatable {
         let tries: [(CGFloat, CGFloat)] = [(1568, 0.8), (1568, 0.6), (1200, 0.6), (900, 0.55), (700, 0.5)]
         guard let data = tries.lazy.compactMap({ encode(image, max: $0.0, quality: $0.1) }).first(where: { $0.count <= maxBytes }),
               let preview = encode(image, max: 160, quality: 0.7) else { return nil }
-        return Attachment(kind: .image(ChatImage(mediaType: "image/jpeg", data: data.base64EncodedString(), preview: preview.base64EncodedString()), image))
+        return Attachment(kind: .image(ChatImage(mediaType: "image/jpeg", data: data.base64EncodedString(), preview: preview.base64EncodedString()), NSImage(data: data) ?? image))  // as sent: the original can be 50 MB decoded
     }
 
     private static func encode(_ image: NSImage, max: CGFloat, quality: CGFloat) -> Data? {

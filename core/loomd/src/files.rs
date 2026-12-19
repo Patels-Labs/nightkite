@@ -160,7 +160,7 @@ fn git_status(root: &Path) -> (Option<String>, HashMap<String, String>) {
         return (None, HashMap::new());
     };
     // Status paths are relative to the repository; the folder may be inside it.
-    let prefix = git(&["rev-parse", "--show-prefix"]).map(|p| String::from_utf8_lossy(&p).trim().to_string()).unwrap_or_default();
+    let prefix = if root.join(".git").exists() { String::new() } else { git(&["rev-parse", "--show-prefix"]).map(|p| String::from_utf8_lossy(&p).trim().to_string()).unwrap_or_default() };
     parse_status(&out, &prefix)
 }
 

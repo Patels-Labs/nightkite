@@ -13,7 +13,7 @@ struct Glyph: View {
             if ring { Circle().stroke(P.secondary, lineWidth: 1.4) }
             mark.stroke(P.secondary, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
                 .rotationEffect(.degrees(spins && turn ? 360 : 0))
-                .animation(spins && !still ? .linear(duration: 1.1).repeatForever(autoreverses: false) : nil, value: turn)
+                .animation(spins && !still ? .linear(duration: 1.1).repeatForever(autoreverses: false) : nil, value: spins && turn)  // also when it starts working later
         }
         .padding(2.5)  // the 16-point glyph's 2-point margin, at 20 points
         .frame(width: 20, height: 20)

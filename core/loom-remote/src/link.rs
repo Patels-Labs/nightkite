@@ -258,6 +258,8 @@ fn client_config() -> io::Result<quinn::ClientConfig> {
     let mut transport = quinn::TransportConfig::default();
     transport.keep_alive_interval(Some(Duration::from_secs(10)));
     transport.max_idle_timeout(Some(Duration::from_secs(25).try_into().expect("in range")));
+    // How much the Mac may have on its way to here: more would be old screens a slow link has yet to show.
+    transport.stream_receive_window((256u32 << 10).into());
     config.transport_config(Arc::new(transport));
     Ok(config)
 }

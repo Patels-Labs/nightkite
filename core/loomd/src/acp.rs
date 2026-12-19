@@ -406,11 +406,7 @@ impl Chat {
                 let same = self.acp.as_ref().and_then(|a| a.message.clone()) == Some(msg.clone());
                 match self.streaming.filter(|_| same) {
                     Some(id) => {
-                        if let Some(ChatKind::Text { text: t }) = self.item(id)
-                            && t.len() < MAX_TEXT
-                        {
-                            t.push_str(&cap(text, MAX_TEXT));
-                        }
+                        self.grow(id, text);
                     }
                     None => {
                         self.streaming = Some(self.push(ChatKind::Text { text: cap(text, MAX_TEXT) }));
@@ -466,11 +462,7 @@ impl Chat {
                 self.streaming = None;
                 match self.thinking {
                     Some((id, _)) => {
-                        if let Some(ChatKind::Thinking { text: t, .. }) = self.item(id)
-                            && t.len() < MAX_TEXT
-                        {
-                            t.push_str(&cap(text, MAX_TEXT));
-                        }
+                        self.grow(id, text);
                     }
                     None => {
                         let at = if self.replaying { 0 } else { now_ms() };

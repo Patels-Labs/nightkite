@@ -254,13 +254,13 @@ impl Terminal {
                         dirty = false;
                         last_flush = tokio::time::Instant::now();
                     }
-                    self.flush(&mut subs); // retries subscribers that were full last time
+                    self.flush(&mut subs, false); // retries subscribers that were full last time
                 }
             }
             if dirty && last_flush.elapsed() >= TICK {
                 self.collect_damage(&mut subs);
                 dirty = false;
-                self.flush(&mut subs);
+                self.flush(&mut subs, false);
                 last_flush = tokio::time::Instant::now();
             }
         }
@@ -269,7 +269,7 @@ impl Terminal {
         if dirty {
             self.collect_damage(&mut subs);
         }
-        self.flush(&mut subs);
+        self.flush(&mut subs, true);
         let exited = loom_proto::control(&DaemonMsg::Exited { id: self.id });
         for s in &subs {
             let _ = tokio::time::timeout(Duration::from_secs(1), s.out.send(exited.clone())).await;
@@ -300,9 +300,14 @@ impl Terminal {
     }
 
     /// Encode only for clients with room; the others keep their pending rows for the next tick.
-    fn flush(&self, subs: &mut Vec<Sub>) {
+    /// `last`: the program has ended, so there's no later tick to send its final screen.
+    fn flush(&self, subs: &mut Vec<Sub>, last: bool) {
         subs.retain_mut(|s| {
             if !s.full && s.lines.is_empty() {
+                return true;
+            }
+            // Two on their way at most: a slow client skips to the latest screen rather than watch the old ones.
+            if !last && s.out.max_capacity() - s.out.capacity() >= 2 {
                 return true;
             }
             match s.out.try_reserve() {

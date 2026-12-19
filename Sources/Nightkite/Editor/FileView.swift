@@ -167,7 +167,7 @@ struct FileView: View {
     /// How the file indents: by its indented lines' smallest step.
     static func indent(_ text: String) -> String {
         var smallest = Int.max, tabs = 0, spaces = 0
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true).prefix(2000) {
+        for line in text.split(separator: "\n", maxSplits: 2000, omittingEmptySubsequences: true).prefix(2000) {
             if line.first == "\t" { tabs += 1; continue }
             let n = line.prefix { $0 == " " }.count
             if n > 0, n < line.count { spaces += 1; smallest = min(smallest, n) }

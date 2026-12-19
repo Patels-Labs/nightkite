@@ -136,12 +136,7 @@ public struct ChatView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityLabel("You\(Block.when(sent).map { ", \($0)" } ?? ""): \(text)")
         case let .text(text):
-            Text(Self.markdown(text))
-                .font(P.body)
-                .lineSpacing(3)
-                .contentTransition(.identity)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Words(text: text)
         case let .tools(tools):
             Steps(tools: tools, folder: folder?.path, open: open.contains(b.id), running: last && session.state == .working) {
                 withAnimation(P.smooth) { if open.remove(b.id) == nil { open.insert(b.id) } }
@@ -158,11 +153,8 @@ public struct ChatView: View {
         case let .meta(text):
             Text(text).font(P.foot).foregroundStyle(P.secondary)
         case let .thinking(text, took):
-            if last && took == 0 && session.state == .working {
-                HStack(spacing: 8) { ProgressView().controlSize(.small).frame(width: 20, height: 20); Text("Thinking") }.font(P.sub).foregroundStyle(P.secondary)
-            } else {
-                PhoneThinking(text: text, took: took)
-            }
+            // Still going: the row under the chat says so, with its time.
+            if !(last && took == 0 && session.state == .working) { PhoneThinking(text: text, took: took) }
         case let .error(text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(P.removed)
@@ -491,6 +483,20 @@ private extension View {
 }
 
 /// Claude's thinking, folded to one line that says how long; it opens to the thinking, in secondary text.
+/// A reply's words. A view of its own, so replies that haven't changed aren't parsed again for each key or streamed word.
+private struct Words: View {
+    let text: String
+
+    var body: some View {
+        Text(ChatView.markdown(text))
+            .font(P.body)
+            .lineSpacing(3)
+            .contentTransition(.identity)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 private struct PhoneThinking: View {
     let text: String
     let took: UInt32

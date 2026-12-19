@@ -80,14 +80,31 @@ public struct TerminalPane: View {
         let last = max(grid.cursor.row, (0..<grid.rows).last { !grid.text(row: $0).allSatisfy { $0 == " " || $0 == "\0" } } ?? 0)
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(0...last, id: \.self) { r in
-                Text(Self.row(grid, r))
-                    .font(.system(size: size, design: .monospaced))
-                    .lineLimit(1)
-                    .fixedSize()
+                Line(grid: grid, r: r, size: size).equatable()
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel((0...last).map { grid.text(row: $0) }.joined(separator: "\n"))
+    }
+
+    /// A row, drawn again only when its cells or the cursor on it change: most frames change a few.
+    private struct Line: View, Equatable {
+        let grid: Shuttle.Grid
+        let r: Int
+        let size: CGFloat
+
+        private nonisolated var cells: ArraySlice<Cell> { grid.cells[r * grid.cols..<(r + 1) * grid.cols] }
+        private nonisolated var cursor: Int? { grid.cursorVisible && grid.cursor.row == r ? grid.cursor.col : nil }
+        nonisolated static func == (a: Line, b: Line) -> Bool {
+            a.r == b.r && a.size == b.size && a.grid.cols == b.grid.cols && a.cursor == b.cursor && a.cells == b.cells
+        }
+
+        var body: some View {
+            Text(TerminalPane.row(grid, r))
+                .font(.system(size: size, design: .monospaced))
+                .lineLimit(1)
+                .fixedSize()
+        }
     }
 
     /// One row as attributed runs: its colours (the program's slots, resolved like the Mac's), bold, the cursor.

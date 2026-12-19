@@ -48,6 +48,7 @@ struct CodeEditor: NSViewRepresentable {
         tv.textContainer?.widthTracksTextView = false
         tv.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         tv.string = text
+        context.coordinator.shown = text
         tv.isEditable = editable
         tv.delegate = context.coordinator
         let gutter = Gutter(textView: tv)
@@ -69,10 +70,11 @@ struct CodeEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         let tv = scroll.documentView as! NSTextView
-        if tv.string != text {
+        if context.coordinator.shown != text {
             // Replaced from outside (reloaded from disk): keep the caret about where it was.
             let at = min(tv.selectedRange().location, (text as NSString).length)
             tv.string = text
+            context.coordinator.shown = text
             tv.undoManager?.removeAllActions()  // its ranges were for the old text
             tv.setSelectedRange(NSRange(location: at, length: 0))
             context.coordinator.gutter?.reindex()
@@ -90,6 +92,9 @@ struct CodeEditor: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: CodeEditor
         weak var gutter: Gutter?
+        /// The text on screen, sharing its storage with the document's, so comparing them costs nothing: asking the text
+        /// view for its string copies the file, and this is asked on every move of the caret.
+        var shown = ""
         /// Bumped for every change, so only the reply for the text on screen is applied.
         private var rev = 0
         private var pending: DispatchWorkItem?
@@ -97,7 +102,9 @@ struct CodeEditor: NSViewRepresentable {
 
         func textDidChange(_ note: Notification) {
             guard let tv = note.object as? NSTextView else { return }
-            parent.text = tv.string
+            shown = tv.string
+            shown.makeContiguousUTF8()
+            parent.text = shown
             gutter?.reindex()
             highlight(tv, after: 0.15)
         }

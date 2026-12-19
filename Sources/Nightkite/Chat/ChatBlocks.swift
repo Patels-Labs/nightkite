@@ -51,13 +51,7 @@ struct ThinkingBlock: View {
     var body: some View {
         if live {
             VStack(alignment: .leading, spacing: Space.s4) {
-                HStack(spacing: Space.s8) {
-                    ProgressView().controlSize(.small).frame(width: 16, height: 16).accessibilityHidden(true)
-                    Text("Thinking")
-                    TimelineView(.periodic(from: .now, by: 1)) { ctx in Text(Block.took(ctx.date.timeIntervalSince(since))).monospacedDigit() }
-                }
-                .foregroundStyle(.secondary)
-                .frame(height: Height.h24)
+                Thinking(since: since)
                 if let line = text.split(separator: "\n").last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
                     Text(line).nightText(.footnote).lineLimit(1).truncationMode(.head).padding(.leading, Space.s24)
                         .contentTransition(.opacity)

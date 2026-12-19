@@ -313,6 +313,8 @@ public final class Remote {
                 if let i = all.firstIndex(where: { $0.id == it.id }) { all[i] = it } else { all.append(it) }
             }
             chats[session] = all.sorted { $0.id < $1.id }
+        case let .chatAppend(session, item, at, text):
+            if followed[session] != nil { chats[session]?.add(text, to: item, at: at) }
         case let .chatInfo(session, info):
             if followed[session] != nil, chatInfo[session] != info { chatInfo[session] = info }
         case let .agents(a):
