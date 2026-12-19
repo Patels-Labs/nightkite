@@ -192,23 +192,13 @@ struct SessionRow: View {
 struct SessionGlyph: View {
     let state: SessionState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var turning = false
 
     var body: some View {
         Group {
             switch state {
             case .starting, .working:
-                ZStack {
-                    Circle().stroke(.secondary.opacity(0.3), lineWidth: 1.5)
-                    Circle().trim(from: 0, to: 0.28)
-                        .stroke(.secondary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                        .rotationEffect(.degrees(turning ? 360 : 0))
-                }
-                .padding(2)
-                .onAppear {
-                    guard !reduceMotion else { return }
-                    withAnimation(.linear(duration: 1.1).repeatForever(autoreverses: false)) { turning = true }
-                }
+                // A plain view: no clicks of its own, and an element for the label below.
+                WorkingArc(still: reduceMotion).padding(2).allowsHitTesting(false).accessibilityElement()
             case .needsYou:
                 Image(systemName: "exclamationmark.circle").foregroundStyle(Ink.ink.color)
             case .idle:
@@ -220,5 +210,78 @@ struct SessionGlyph: View {
         .font(.system(size: 13))
         .frame(width: 16, height: 16)
         .accessibilityLabel(state.label)
+    }
+}
+
+/// The turning arc, in Core Animation: macOS turns it without the app drawing a frame. As a SwiftUI animation it had the
+/// whole window laid out again for every frame, a quarter of a core for as long as an agent worked.
+private struct WorkingArc: NSViewRepresentable {
+    let still: Bool
+
+    func makeNSView(context: Context) -> Arc { Arc() }
+    func updateNSView(_ view: Arc, context: Context) { view.still = still }
+
+    final class Arc: NSView {
+        private let ring = CAShapeLayer(), arc = CAShapeLayer()
+        var still = false { didSet { if still != oldValue { turn() } } }
+
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            for l in [ring, arc] {
+                l.fillColor = nil
+                l.lineWidth = 1.5
+                layer?.addSublayer(l)
+            }
+            ring.opacity = 0.3
+            arc.strokeEnd = 0.28
+            arc.lineCap = .round
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override var isFlipped: Bool { true }
+        override var wantsUpdateLayer: Bool { true }
+
+        override func updateLayer() {  // again when the appearance changes
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                for l in [ring, arc] { l.strokeColor = NSColor.secondaryLabelColor.cgColor }
+            }
+        }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)  // in place at once, not animated there
+            for l in [ring, arc] {
+                l.frame = bounds
+                l.path = CGPath(ellipseIn: bounds, transform: nil)
+            }
+            CATransaction.commit()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            viewDidChangeBackingProperties()
+            turn()
+        }
+
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            for l in [ring, arc] { l.contentsScale = window?.backingScaleFactor ?? 2 }
+        }
+
+        private func turn() {
+            arc.removeAnimation(forKey: "turn")
+            guard window != nil, !still else { return }
+            let a = CABasicAnimation(keyPath: "transform.rotation.z")
+            a.fromValue = 0
+            a.toValue = 2 * Double.pi
+            a.duration = 1.1
+            a.repeatCount = .infinity
+            a.isRemovedOnCompletion = false  // it goes on through hiding the window
+            // At a 120 Hz display's own rate, drawing the glass again for each frame cost macOS half a core; at 30, a tenth.
+            a.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 30, preferred: 30)
+            arc.add(a, forKey: "turn")
+        }
     }
 }

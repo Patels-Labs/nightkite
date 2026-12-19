@@ -31,6 +31,7 @@ xcodebuild -project Nightkite.xcodeproj -scheme Nightkite -configuration Release
 APP=build/Nightkite.app
 rm -rf "$APP"
 cp -R build/DerivedData/Build/Products/Release/Nightkite.app "$APP"
+strip "$APP/Contents/MacOS/Nightkite" "$APP/Contents/Helpers/loomd"   # before signing; the symbols stay in the dSYM and target/release/loomd
 # The iPhone app, built for a device (it links the Rust core, built for the phone first). Running it on a phone is
 # Xcode's job: pick the NightkitePhone scheme and your iPhone.
 xcodebuild -project Nightkite.xcodeproj -scheme NightkitePhone -configuration Release -derivedDataPath build/PhoneData -destination 'generic/platform=iOS' \
@@ -48,6 +49,9 @@ fi
 # Inside out: helpers, then the app. Sparkle's XPC services are only for sandboxed apps, which Nightkite isn't.
 SPK="$APP/Contents/Frameworks/Sparkle.framework"
 rm -rf "$SPK/Versions/B/XPCServices" "$SPK/XPCServices"
+for f in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater; do   # as the app: no Intel half
+  [[ "$(lipo -archs "$SPK/Versions/B/$f")" == arm64 ]] || lipo "$SPK/Versions/B/$f" -thin arm64 -output "$SPK/Versions/B/$f"
+done
 "${SIGN[@]}" "$SPK/Versions/B/Autoupdate" "$SPK/Versions/B/Updater.app"
 "${SIGN[@]}" "$SPK"
 "${SIGN[@]}" "$APP/Contents/Helpers/loomd"
@@ -65,6 +69,8 @@ fi
 if [[ "$MODE" == release ]]; then
   VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")
   DMG="build/Nightkite-$VERSION.dmg"
+  SYMS="$PWD/build/Nightkite-$VERSION-symbols.zip"; rm -f "$SYMS"   # keep it: this release's crash reports need it
+  (cd build/DerivedData/Build/Products/Release && zip -qry "$SYMS" Nightkite.app.dSYM); zip -qj "$SYMS" target/release/loomd
   scripts/dmg.sh "$APP" "$DMG"
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 

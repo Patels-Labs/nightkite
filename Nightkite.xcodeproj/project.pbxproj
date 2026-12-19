@@ -280,7 +280,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\nI=\"$DEVELOPER_DIR/../Applications/Icon Composer.app/Contents/Executables/ictool\"\nO=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/IconPreviews\"\nrm -rf \"$O\"; mkdir -p \"$O\"   # nothing left from an older build ships\nfor n in Nightkite NightkitePreview NightkiteDev; do\n  \"$I\" \"$PROJECT_DIR/Resources/$n.icon\" --export-image --output-file \"$O/$n.png\" --platform macOS --rendition Default --width 256 --height 256 --scale 2 > /dev/null\ndone\n";
+			shellScript = "set -e\nI=\"$DEVELOPER_DIR/../Applications/Icon Composer.app/Contents/Executables/ictool\"\nO=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/IconPreviews\"\nrm -rf \"$O\"; mkdir -p \"$O\"   # nothing left from an older build ships\nfor n in Nightkite NightkitePreview NightkiteDev; do\n  \"$I\" \"$PROJECT_DIR/Resources/$n.icon\" --export-image --output-file \"$O/$n.png\" --platform macOS --rendition Default --width 256 --height 256 --scale 2 > /dev/null\n  # ictool writes 16 bits a channel; the app draws them at 8, which a BMP holds. (Xcode's pngcrush scrambles them.)\n  sips -s format bmp \"$O/$n.png\" --out \"$O/$n.bmp\" > /dev/null\n  sips -s format png \"$O/$n.bmp\" --out \"$O/$n.png\" > /dev/null\n  rm \"$O/$n.bmp\"\ndone\n";
 		};
 		A21BA2D59956121F4536AE4F /* Build loom-remote */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -386,9 +386,7 @@
 		51AA891C61185AD22B66A10F /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "Nightkite NightkitePreview NightkiteDev";
 				ASSETCATALOG_COMPILER_APPICON_NAME = NightkiteDev;
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -514,9 +512,7 @@
 		8963627C961B15B7DEFA3535 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "Nightkite NightkitePreview NightkiteDev";
 				ASSETCATALOG_COMPILER_APPICON_NAME = Nightkite;
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;

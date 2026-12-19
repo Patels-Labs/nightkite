@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use loom_proto::{AcpAgent, Agent, Folder, Limit, Session, SessionState};
 use serde::{Deserialize, Serialize};
@@ -56,6 +56,8 @@ pub struct Store {
     pub limits_updated: u64,
     /// ACP agents you added.
     pub acp_agents: Vec<AcpAgent>,
+    /// When a running session's progress was last written (`update`).
+    progress: Instant,
 }
 
 impl Store {
@@ -79,7 +81,7 @@ impl Store {
         };
         // A store from before `next_folder`: start past every id it has.
         let next_folder = saved.next_folder.max(saved.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1);
-        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect(), next_folder, limits: saved.limits, limits_updated: saved.limits_updated, acp_agents: saved.acp_agents };
+        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect(), next_folder, limits: saved.limits, limits_updated: saved.limits_updated, acp_agents: saved.acp_agents, progress: Instant::now() };
         for s in &mut store.sessions {
             if s.terminal.is_some_and(|t| adopted.contains(&t)) {
                 continue;
@@ -197,6 +199,8 @@ impl Store {
 
     /// Changes a session and saves it, returning the new value; None if it's missing or nothing changed.
     /// A change of state stamps it active (what ⌘J and the sidebar order by).
+    /// What a running session is doing changes twice a tool call, and the agent waits for it, so that alone is written
+    /// once a minute: a restart ends every running session anyway, and a handover saves first.
     pub fn update(&mut self, id: &str, change: impl FnOnce(&mut Session)) -> Option<Session> {
         let s = self.sessions.iter_mut().find(|s| s.id == id)?;
         let before = s.clone();
@@ -207,8 +211,12 @@ impl Store {
         if s.state != before.state {
             s.active = now();
         }
+        let progress = s.terminal.is_some() && *s == Session { state: s.state, detail: s.detail.clone(), active: s.active, ..before };
         let s = s.clone();
-        self.save();
+        if !progress || self.progress.elapsed() > Duration::from_secs(60) {
+            self.progress = Instant::now();
+            self.save();
+        }
         Some(s)
     }
 }
@@ -253,6 +261,12 @@ mod tests {
         assert_eq!(s.add_folder(dir.to_str().unwrap()).unwrap().id, f.id, "same path, same folder");
         let id = s.new_session(f.id, Agent::Claude, None, None).id;
         s.update(&id, |x| { x.terminal = Some(3); x.state = SessionState::Working });
+        let on_disk = fs::read(&path).unwrap();
+        assert!(s.update(&id, |x| x.detail = "Running ls".into()).is_some(), "clients are still told");
+        assert_eq!(fs::read(&path).unwrap(), on_disk, "what it's doing isn't worth a write");
+        s.update(&id, |x| x.title = "Claude Code 2".into());
+        assert_ne!(fs::read(&path).unwrap(), on_disk, "its title is");
+        s.update(&id, |x| x.title = "Claude Code".into());
         let again = Store::load(path);
         assert_eq!(again.folders, vec![f]);
         let x = again.session(&id).unwrap();

@@ -216,7 +216,7 @@ enum AppIcon: String, CaseIterable {
         let key = rawValue
         if let cached = Self.cache[key] { return cached }
         guard let url = Bundle.main.url(forResource: key, withExtension: "png", subdirectory: "IconPreviews"),
-              let art = NSImage(contentsOf: url) else { return Bundle.main.image(forResource: rawValue) }
+              let art = NSImage(contentsOf: url) else { return nil }
         let side = 512.0, inset = side * 100 / 1024
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(side), pixelsHigh: Int(side), bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
