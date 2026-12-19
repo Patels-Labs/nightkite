@@ -70,6 +70,7 @@ enum Snapshot {
                 config.width = Int(sc.frame.width * window.backingScaleFactor)
                 config.height = Int(sc.frame.height * window.backingScaleFactor)
                 config.ignoreShadowsSingleWindow = true
+                config.showsCursor = false
                 var filter = SCContentFilter(desktopIndependentWindow: sc)
                 // A chat popover: the main window with every window of this app over it, cropped to the main one.
                 if popover != nil, let main = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),

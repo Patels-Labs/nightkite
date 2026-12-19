@@ -26,6 +26,7 @@ struct FilesPanel: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .accessibilityElement(children: .ignore)
+                        .accessibilityAddTraits(.isStaticText)
                         .accessibilityLabel("Branch \(branch)")
                 }
             }

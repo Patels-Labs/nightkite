@@ -2,7 +2,7 @@
 
 **A Mac app for working with coding agents.** Open a project folder and run Claude Code, or any agent that speaks ACP, side by side in it, as a chat or in its terminal. Review what they changed, answer what they ask, and pick it up again from your phone.
 
-<!-- A screenshot goes here at launch. -->
+![Loom: Claude asks to run a command in a chat, beside the project’s other agents and the files they changed](docs/screenshot.png)
 
 ## What it does
 

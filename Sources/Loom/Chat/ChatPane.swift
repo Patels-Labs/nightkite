@@ -189,7 +189,9 @@ struct ChatPane: View {
             switch items.last?.kind {
             case let .error(text) where now != .needsYou: announce(text, urgent: true)
             case let .signIn(agent, _): announce("Sign in to \(agent) to go on", urgent: true)
-            case _ where now != .needsYou: announce("\(who) finished")
+            case let .meta(text) where now != .needsYou && text.hasPrefix("Stopped"): announce(text)  // by you
+            case _ where now == .ended: announce("\(who) stopped")
+            case _ where now == .idle: announce("\(who) finished")
             default: break
             }
         }
