@@ -19,8 +19,8 @@ struct ChatPane: View {
     @State private var following = true
     /// You're scrolling (not the layout), so where it stops says whether to keep following.
     @State private var scrolling = false
-    /// It has been placed at the end once: later moves glide, the first doesn't.
-    @State private var placed = false
+    /// The conversation has been shown once: what comes after eases in, the first load is just there.
+    @State private var shown = false
     /// How many blocks there were when you scrolled away from the end: the jump button counts what came since.
     @State private var seen = 0
     /// When this turn started: when you sent, or when it was found working.
@@ -104,10 +104,12 @@ struct ChatPane: View {
         }
         // Every change re-lays out under one spring, the scroll view's own placement included, so growth (a new
         // step, a streamed line) eases in instead of jumping.
-        .animation(Motion.smooth.animation, value: items)
-        // Starts at the end, and glides to keep up as the conversation grows (a snap reads as a jump), unless
-        // you've scrolled up to read.
+        .animation(shown ? Motion.smooth.animation : nil, value: items)
+        .onChange(of: items.isEmpty, initial: true) { _, empty in shown = !empty }
+        // Starts at the end, and the system keeps it there as the conversation, the composer or the window changes
+        // size, unless you've scrolled up to read. Nothing here chases it.
         .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(following ? .bottom : nil, for: .sizeChanges)
         .defaultScrollAnchor(.bottom, for: .alignment)  // a short chat sits down by the composer
         .scrollPosition($scroll)
         // Only your own scrolling stops it following: layout settling (the composer taking its room, a chat
@@ -116,16 +118,11 @@ struct ChatPane: View {
             if phase == .interacting || phase == .decelerating { scrolling = true }
             if phase == .idle, scrolling {
                 scrolling = false
-                let atEnd = ctx.geometry.contentOffset.y >= Self.end(ctx.geometry) - 48
+                // By what's in view, so it holds however the composer is counted in the insets.
+                let atEnd = ctx.geometry.visibleRect.maxY >= ctx.geometry.contentSize.height - 48
                 if following, !atEnd { seen = blocks.count }
                 withAnimation(Motion.quick.animation) { following = atEnd }
             }
-        }
-        // An offset, not the bottom edge: a position held to the edge snaps there on every change.
-        .onScrollGeometryChange(for: CGFloat.self, of: Self.end) { old, end in
-            guard following, end != old else { return }
-            if placed { withAnimation(Motion.smooth.animation) { scroll.scrollTo(y: end) } } else { scroll.scrollTo(y: end) }
-            placed = !items.isEmpty
         }
         .onChange(of: session.state, initial: true) { _, now in
             if now == .working || now == .starting { since = since ?? .now } else { since = nil }
@@ -158,14 +155,7 @@ struct ChatPane: View {
             try? await Task.sleep(for: .seconds(2.5))
             switch p { case "model": modelOpen = true; case "mode": modeOpen = true; case "new": Workspace.shared.newAgentShown = true; default: contextOpen = true }
         }
-        // Already loaded (back on its tab), nothing changes to place it: once the composer has its room, go to the end.
-        .task(id: session.id) {
-            drainQueue()  // queued while you were on another tab, and the agent has since finished
-            try? await Task.sleep(for: .milliseconds(60))
-            guard !scrolling else { return }
-            following = true
-            scroll.scrollTo(edge: .bottom)
-        }
+        .task(id: session.id) { drainQueue() }  // queued while you were on another tab, and the agent has since finished
         .onAppear {
             daemon.follow(session.id)
             daemon.watch(session.folder)
@@ -187,11 +177,6 @@ struct ChatPane: View {
         case let .thinking(_, took)?: working && took == 0
         default: false
         }
-    }
-
-    /// The offset that shows the end. (The container already leaves out the insets, the composer's among them.)
-    private static func end(_ g: ScrollGeometry) -> CGFloat {
-        max(-g.contentInsets.top, g.contentSize.height - g.containerSize.height - g.contentInsets.top)
     }
 
     // ponytail: every delta rebuilds the blocks and re-parses visible Markdown; cache per item if long chats lag.
@@ -573,7 +558,9 @@ struct ChatPane: View {
         if Attachment.size(attached) > 850_000 { failure = "Those images are too big to send together. Send fewer."; attachments = attached; draft = text; return }
         if words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { words = "What’s in this image?" }
         failure = nil
-        following = true  // you sent it: show it, and what comes back
+        // You sent it: show it, and what comes back.
+        if !following { withAnimation(Motion.smooth.animation) { scroll.scrollTo(edge: .bottom) } }
+        following = true
         since = .now
         sends += 1
         Task {
