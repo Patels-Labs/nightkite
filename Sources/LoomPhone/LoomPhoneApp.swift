@@ -12,7 +12,10 @@ struct LoomPhoneApp: App {
         WindowGroup {
             Root(paired: paired)
                 // A pairing link opened from elsewhere (the Mac's code, read by the Camera app).
-                .onOpenURL { url in if paired.remote == nil { paired.pair(url.absoluteString) } }
+                .onOpenURL { url in 
+                    if paired.remote?.isDemo == true { paired.forget() }
+                    if paired.remote == nil { paired.pair(url.absoluteString) }
+                }
         }
     }
 }
@@ -37,7 +40,7 @@ private struct Root: View {
                     Scanner { code in paired.pair(code) }
                 }, paste: {
                     paired.pair(UIPasteboard.general.string ?? "")
-                }, cancel: paired.cancelPairing, done: paired.finish)
+                }, cancel: paired.cancelPairing, done: paired.finish, demo: paired.tryDemo)
             }
             if opening, Opening.plays(reduceMotion: reduceMotion) {
                 OpeningOverlay { opening = false }

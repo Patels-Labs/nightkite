@@ -105,6 +105,9 @@ final class Paired {
         pairing = .scan
     }
 
+    /// Sample agents on a made-up Mac, until you leave it or pair.
+    func tryDemo() { remote = .demo() }
+
     /// Forgets the Mac, to pair again (or with another).
     func forget() {
         remote?.stop()

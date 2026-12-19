@@ -1,0 +1,24 @@
+# Privacy
+
+Loom, for Mac and iPhone, collects nothing. There's no account, no analytics, no advertising and no tracking, and nothing you do in it reaches its developer.
+
+## On your Mac
+
+- Your sessions stay on your Mac, in Loom's store and the agents' own files.
+- Loom checks GitHub for updates, which you can turn off in Settings › About. GitHub sees that request as it would any visit.
+- The agents you run (Claude Code and others) talk to their makers' services, under those makers' terms and privacy policies, as they would in your terminal.
+
+## On your iPhone
+
+- The app talks only to the Mac you paired it with. What it shows, and what you send to your agents, goes between the two, end-to-end encrypted.
+- On the same network it connects directly. Elsewhere it goes through Tailscale, or a relay server you set up yourself. A relay server can't read what passes through: it sees encrypted data, your Mac's public key, and the addresses and timing of connections.
+- The camera is used only to read the pairing code. No picture is kept or sent.
+- Photos you attach to a message go to your Mac, for your agent. The app sees only the ones you pick.
+- The pairing key is kept in this iPhone's Keychain and never leaves it. Forget This Mac in the app ends the pairing, and your Mac can end it too.
+- The demo runs entirely on your iPhone.
+
+If you've chosen to share analytics with app developers in iOS or macOS, Apple may give us anonymous crash reports. That's Apple's setting, under its privacy policy.
+
+## Questions
+
+Open an issue at [github.com/Patels-Labs/loom](https://github.com/Patels-Labs/loom/issues). For anything private, use [SECURITY.md](SECURITY.md). If this policy changes, the change is in this file's history.

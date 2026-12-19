@@ -19,14 +19,16 @@ public struct PairView<Camera: View>: View {
     let paste: () -> Void
     let cancel: () -> Void
     let done: () -> Void
+    let demo: () -> Void
 
-    public init(step: Step, failure: String?, @ViewBuilder camera: () -> Camera, paste: @escaping () -> Void, cancel: @escaping () -> Void, done: @escaping () -> Void) {
+    public init(step: Step, failure: String?, @ViewBuilder camera: () -> Camera, paste: @escaping () -> Void, cancel: @escaping () -> Void, done: @escaping () -> Void, demo: @escaping () -> Void = {}) {
         self.step = step
         self.failure = failure
         self.camera = camera()
         self.paste = paste
         self.cancel = cancel
         self.done = done
+        self.demo = demo
     }
 
     public var body: some View {
@@ -58,7 +60,7 @@ public struct PairView<Camera: View>: View {
                 .accessibilityLabel("Camera: point it at the pairing code")
             VStack(spacing: 4) {
                 Text("Scan the code on your Mac").font(P.headline)
-                Text("In Loom: Settings › Relay › Show Code").font(P.sub).foregroundStyle(P.secondary)
+                Text("In Loom: Settings › Relay › Show Code. It works once, for 10 minutes.").font(P.sub).foregroundStyle(P.secondary)
             }
             .multilineTextAlignment(.center)
             if let failure { Text(failure).font(P.sub).foregroundStyle(P.removed).multilineTextAlignment(.center) }
@@ -66,7 +68,9 @@ public struct PairView<Camera: View>: View {
             Button(action: paste) { Text("Paste a Pairing Link").font(P.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 50) }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: Capsule())
-            Text("The code works once, for 10 minutes.").font(P.foot).foregroundStyle(P.secondary)
+            Button(action: demo) { Text("Look Around First").font(P.body).foregroundStyle(P.ink).frame(maxWidth: .infinity, minHeight: P.target).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens a demo with sample agents. Nothing is sent anywhere.")
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 32)
