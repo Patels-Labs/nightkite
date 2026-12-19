@@ -6,7 +6,7 @@ A copy of the app with its own ID, in a stand-in home under build/demo, so your 
 The project is made up, and a script plays Claude: one session asks to run a command, one works, one is done. The
 copy comes to the front for a moment, for its buttons' colours.
 """
-import json,os,shutil,socket,struct,subprocess,sys,time
+import json,os,re,shutil,socket,struct,subprocess,sys,time
 ROOT=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 H=ROOT+'/build/demo/shot'; APP=os.path.abspath(sys.argv[1]); B='com.heetpatel.nightkite.screenshot'
 OUT=os.path.abspath(sys.argv[2] if len(sys.argv)>2 else ROOT+'/docs/screenshot.png')
@@ -85,7 +85,7 @@ try:
             got=s.recv(65536)
             if not got: sys.exit('the core stopped')
             buf+=got
-    ask({"type":"hello","version":19})
+    ask({"type":"hello","version":int(re.search(r"PROTOCOL_VERSION: u32 = (\d+)",open(ROOT+"/core/loom-proto/src/lib.rs").read())[1])})
     ids=[]
     for f,p in [(2,"Dark mode for the product page"),(1,"Fix the flaky upload test"),(1,"Add CSV export to the reports page")]:
         r=ask({"type":"newSession","folder":f,"agent":"claude","prompt":p,"chat":True,"cols":100,"rows":30}); assert r['type']=='sessionChanged',r; ids.append(r['session']['id'])
