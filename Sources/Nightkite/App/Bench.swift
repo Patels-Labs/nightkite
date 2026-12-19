@@ -67,7 +67,7 @@ enum Bench {
 
     private static func finish(_ result: [String: Any]) -> Never {
         // The bench ran its own daemon on a temp socket; leave nothing behind.
-        if let pid = Daemon.shared.daemonPID { DaemonLauncher.stop(pid: pid) }
+        if let pid = Daemon.shared.pid { DaemonLauncher.stop(pid: pid) }
         try? FileManager.default.removeItem(atPath: (Daemon.socket as NSString).deletingLastPathComponent)
         let json = try! JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
         print(String(decoding: json, as: UTF8.self))

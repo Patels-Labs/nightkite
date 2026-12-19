@@ -218,23 +218,12 @@ struct ModePopover: View {
     let chosen: String
     let pick: (String) -> Void
 
-    /// Each mode's symbol, by what it lets the agent do (Claude's ids, and the usual ACP ones): asking, editing freely,
-    /// planning, deciding for itself, skipping permission.
-    static func symbol(_ id: String, _ name: String) -> String {
-        let key = (id + " " + name).lowercased()
-        if key.contains("bypass") || key.contains("dontask") || key.contains("yolo") || key.contains("skip") { return "exclamationmark.shield.fill" }
-        if key.contains("plan") { return "list.bullet.clipboard.fill" }
-        if key.contains("accept") || id.lowercased().contains("edit") { return "square.and.pencil" }  // by id: "Ask before edits" says edits too
-        if key.contains("auto") { return "wand.and.sparkles" }
-        return "hand.raised.fill"
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Permission mode").nightText(.headline).padding(.horizontal, Space.s12).padding(.top, Space.s4)
             ChoiceCard {
                 ForEach(modes) { m in
-                    ChoiceRow(symbol: Self.symbol(m.id, m.name), title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
+                    ChoiceRow(symbol: ChatChoice.symbol(m.id, m.name), title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id) }
                 }
             }
             HStack(spacing: Space.s8) {

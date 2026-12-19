@@ -143,14 +143,12 @@ import SwiftUI
         self.carrier = carrier
         place()
 
-        do {
-            let dimmer = Self.overlay(frame: screen.frame, level: window.level)
-            dimmer.backgroundColor = NSColor(srgbRed: 0.027, green: 0.043, blue: 0.173, alpha: 1)
-            dimmer.alphaValue = 0
-            // Under the window: the desktop and every other window go dark, the window comes in bright.
-            dimmer.order(.below, relativeTo: window.windowNumber)
-            self.dimmer = dimmer
-        }
+        let dimmer = Self.overlay(frame: screen.frame, level: window.level)
+        dimmer.backgroundColor = NSColor(srgbRed: 0.027, green: 0.043, blue: 0.173, alpha: 1)
+        dimmer.alphaValue = 0
+        // Under the window: the desktop and every other window go dark, the window comes in bright.
+        dimmer.order(.below, relativeTo: window.windowNumber)
+        self.dimmer = dimmer
         carrier.order(.above, relativeTo: window.windowNumber)
 
         let center = NotificationCenter.default

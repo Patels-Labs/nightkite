@@ -20,50 +20,36 @@ public struct SessionInfoSheet: View {
 
     public var body: some View {
         if let s = remote.session(id) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack(alignment: .top, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(s.title).font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
-                            Text("\(remote.name(of: s)) · \(remote.folder(s.folder)?.name ?? "")").font(P.sub).foregroundStyle(P.secondary)
+            ChoiceSheet(title: s.title, subtitle: "\(remote.name(of: s)) · \(remote.folder(s.folder)?.name ?? "")", done: done) {
+                RowGroup {
+                    row("State", s.state.words.capitalizedFirst)
+                    if let info = remote.chatInfo[s.id] {
+                        if let model = info.models.first(where: { $0.id == info.model })?.name {
+                            row("Model", [model, info.efforts.first { $0.id == info.effort }.map { "\($0.name.lowercased()) effort" }].compactMap { $0 }.joined(separator: " · "))
                         }
-                        Spacer(minLength: 0)
-                        Button(action: done) { Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary) }
-                            .buttonStyle(GlassCircle())
-                            .accessibilityLabel("Done")
+                        if let c = info.context, c.max > 0 { row("Context", "\(Int((Double(c.used) / Double(c.max) * 100).rounded()))% used") }
                     }
-                    RowGroup {
-                        row("State", state(s))
-                        if let info = remote.chatInfo[s.id] {
-                            if let model = info.models.first(where: { $0.id == info.model })?.name {
-                                row("Model", [model, info.efforts.first { $0.id == info.effort }.map { "\($0.name.lowercased()) effort" }].compactMap { $0 }.joined(separator: " · "))
-                            }
-                            if let c = info.context, c.max > 0 { row("Context", "\(Int((Double(c.used) / Double(c.max) * 100).rounded()))% used") }
-                        }
-                        row("Started", Date(timeIntervalSince1970: TimeInterval(s.created)).formatted(.relative(presentation: .named)).capitalizedFirst)
-                    }
-                    let files = remote.changed(by: s)
-                    if !files.isEmpty {
-                        RowGroup("FILES IT CHANGED") {
-                            ForEach(files, id: \.path) { f in
-                                Button { done(); go(.diff(folder: s.folder, path: f.path)) } label: { FileRow(remote: remote, entry: f) }.buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    if s.state != .ended {
-                        RowGroup(foot: failure) {
-                            if s.agent == .claude {
-                                action(s.chat ? "Show as Terminal" : "Show as Chat", s.chat ? "apple.terminal" : "bubble.left", P.ink) {
-                                    Task { failure = await remote.setView(s.id, chat: !s.chat) }
-                                }
-                            }
-                            action("End Session", "stop", P.removed) { ending = true }
+                    row("Started", Date(timeIntervalSince1970: TimeInterval(s.created)).formatted(.relative(presentation: .named)).capitalizedFirst)
+                }
+                let files = remote.changed(by: s)
+                if !files.isEmpty {
+                    RowGroup("FILES IT CHANGED") {
+                        ForEach(files, id: \.path) { f in
+                            Button { done(); go(.diff(folder: s.folder, path: f.path)) } label: { FileRow(remote: remote, entry: f) }.buttonStyle(.plain)
                         }
                     }
                 }
-                .padding(16)
+                if s.state != .ended {
+                    RowGroup(foot: failure) {
+                        if s.agent == .claude {
+                            action(s.chat ? "Show as Terminal" : "Show as Chat", s.chat ? "apple.terminal" : "bubble.left", P.ink) {
+                                Task { failure = await remote.setView(s.id, chat: !s.chat) }
+                            }
+                        }
+                        action("End Session", "stop", P.removed) { ending = true }
+                    }
+                }
             }
-            .background(P.ground)
             .watchingFiles(remote, [s.folder])
             .confirmationDialog("End \(s.title)?", isPresented: $ending, titleVisibility: .hidden) {
                 Button("End Session", role: .destructive) {
@@ -77,16 +63,6 @@ public struct SessionInfoSheet: View {
             }
         } else {
             Gone(text: "This session is gone from your Mac.")
-        }
-    }
-
-    private func state(_ s: Session) -> String {
-        switch s.state {
-        case .needsYou: "Needs you"
-        case .working: "Working"
-        case .idle: "Ready to review"
-        case .starting: "Starting"
-        case .ended: "Ended"
         }
     }
 

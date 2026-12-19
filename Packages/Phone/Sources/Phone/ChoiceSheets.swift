@@ -71,35 +71,28 @@ public struct ModeSheet: View {
         ChoiceSheet(title: "Permission Mode", done: done) {
             RowGroup {
                 ForEach(modes) { m in
-                    ChoiceRow(symbol: Self.symbol(m.id, m.name), title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id); done() }
+                    ChoiceRow(symbol: ChatChoice.symbol(m.id, m.name), title: m.name, detail: m.detail, chosen: m.id == chosen) { pick(m.id); done() }
                 }
             }
         }
     }
-
-    /// Each mode's symbol, by what it lets the agent do (the Mac's `ModePopover.symbol`): asking, editing freely,
-    /// planning, deciding for itself, skipping permission.
-    static func symbol(_ id: String, _ name: String) -> String {
-        let key = (id + " " + name).lowercased()
-        if key.contains("bypass") || key.contains("dontask") || key.contains("yolo") || key.contains("skip") { return "exclamationmark.shield.fill" }
-        if key.contains("plan") { return "list.bullet.clipboard.fill" }
-        if key.contains("accept") || id.lowercased().contains("edit") { return "square.and.pencil" }
-        if key.contains("auto") { return "wand.and.sparkles" }
-        return "hand.raised.fill"
-    }
 }
 
-/// A sheet's frame, as the session's info sheet has it: a title and a close button, then cards on the ground.
-private struct ChoiceSheet<Content: View>: View {
+/// A sheet's frame: a title (and a line under it) and a close button, then cards on the ground.
+struct ChoiceSheet<Content: View>: View {
     let title: String
+    var subtitle: String?
     let done: () -> Void
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 8) {
-                    Text(title).font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                HStack(alignment: subtitle == nil ? .center : .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(.system(size: 20, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                        if let subtitle { Text(subtitle).font(P.sub).foregroundStyle(P.secondary) }
+                    }
                     Spacer(minLength: 0)
                     Button(action: done) { Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary) }
                         .buttonStyle(GlassCircle())

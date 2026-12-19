@@ -245,7 +245,7 @@ public struct DiffView: View {
                     // Long lines scroll sideways, all together; every row as wide as the longest, and the screen.
                     ScrollView(.horizontal) {
                         VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(Self.numbered(lines).enumerated()), id: \.offset) { _, l in DiffLine(line: l) }
+                            ForEach(Array(DiffLine.parse(lines).enumerated()), id: \.offset) { _, l in DiffLineRow(line: l) }
                         }
                         .fixedSize(horizontal: true, vertical: false)
                         .frame(minWidth: width, alignment: .leading)
@@ -273,63 +273,27 @@ public struct DiffView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
     }
-
-    struct Numbered: Sendable { let number: Int?; let mark: Character; let text: String }
-
-    /// Each line with its number in the new file (none for removed lines and hunk headers).
-    nonisolated static func numbered(_ lines: [String]) -> [Numbered] {
-        var n = 0
-        return lines.map { l in
-            if l.hasPrefix("@@") {
-                // "@@ -a,b +c,d @@": the new file's lines start at c.
-                if let plus = l.split(separator: " ").first(where: { $0.hasPrefix("+") }) {
-                    n = (Int(plus.dropFirst().split(separator: ",").first ?? "") ?? 1) - 1
-                }
-                return Numbered(number: nil, mark: "@", text: l)
-            }
-            // "\ No newline at end of file": about the line before, not a line of its own.
-            if l.hasPrefix("\\") { return Numbered(number: nil, mark: "@", text: l) }
-            let mark = l.first ?? " "
-            if mark == "-" { return Numbered(number: nil, mark: "-", text: String(l.dropFirst())) }
-            n += 1
-            return Numbered(number: n, mark: mark == "+" ? "+" : " ", text: mark == "+" || mark == " " ? String(l.dropFirst()) : l)
-        }
-    }
 }
 
-private struct DiffLine: View {
-    let line: DiffView.Numbered
+private struct DiffLineRow: View {
+    let line: DiffLine
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            Text(line.number.map(String.init) ?? "").frame(width: 40, alignment: .trailing).padding(.trailing, 12).foregroundStyle(P.secondary)
-            Text(line.mark == "@" || line.mark == " " ? " " : String(line.mark)).frame(width: 12, alignment: .leading)
+            Text(numbered ? "\(line.number)" : "").frame(width: 40, alignment: .trailing).padding(.trailing, 12).foregroundStyle(P.secondary)
+            Text(line.sign == "@" ? " " : String(line.sign)).frame(width: 12, alignment: .leading)
             Text(line.text).lineLimit(1).fixedSize(horizontal: true, vertical: false)
             Spacer(minLength: 0)
         }
         .font(P.monoTiny)
-        .foregroundStyle(color)
+        .foregroundStyle(line.sign == "@" ? P.secondary : P.diff(line.sign).text)
         .padding(.vertical, 1)
         .frame(maxWidth: .infinity, alignment: .leading)  // as wide as the longest line, so the fills line up
-        .background(fill)
+        .background(P.diff(line.sign).fill)
     }
 
-    private var color: Color {
-        switch line.mark {
-        case "+": P.added
-        case "-": P.removed
-        case "@": P.secondary
-        default: Color.primary
-        }
-    }
-
-    private var fill: Color {
-        switch line.mark {
-        case "+": P.addedFill
-        case "-": P.removedFill
-        default: .clear
-        }
-    }
+    /// By the new file: removed lines have no number in it.
+    private var numbered: Bool { line.sign != "-" && line.sign != "@" }
 }
 
 /// The git branch, as a chip.

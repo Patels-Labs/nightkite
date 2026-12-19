@@ -157,11 +157,9 @@ private struct Toolbar: View {
                 let folder = daemon.folders.first { $0.id == workspace.folder } ?? daemon.folders.first
                 let overview = CapsuleTab(id: Workspace.overview, symbol: "square.grid.2x2", title: "", closable: false,
                                           accessibilityLabel: "All agents in \(folder?.name ?? "the folder")")
-                Group {
-                    CapsuleTabs([overview] + workspace.tabs.compactMap { tab($0) },
-                                selection: Binding(get: { workspace.selected }, set: { workspace.selected = $0 }),
-                                onClose: { workspace.close($0) })
-                }
+                CapsuleTabs([overview] + workspace.tabs.compactMap { tab($0) },
+                            selection: Binding(get: { workspace.selected }, set: { workspace.selected = $0 }),
+                            onClose: { workspace.close($0) })
                 Spacer(minLength: 0)
                 NewAgentButton(daemon: daemon, workspace: workspace)
             }
@@ -245,9 +243,7 @@ private struct Breadcrumb: View {
                 if s.agent == .claude, s.state != .ended {
                     ChoiceTrack("Show as", options: [.init(id: "chat", name: "Chat"), .init(id: "terminal", name: "Terminal")],
                                 chosen: s.chat ? "chat" : "terminal") { v in
-                        Task {
-                            if case let .error(m) = await daemon.request(.setView(session: s.id, chat: v == "chat")) { refused = m } else { refused = nil }
-                        }
+                        Task { refused = await daemon.failure(.setView(session: s.id, chat: v == "chat")) }
                     }
                     .fixedSize()
                 }

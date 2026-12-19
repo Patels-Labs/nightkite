@@ -203,3 +203,73 @@ public struct Block: Identifiable, Equatable, Sendable {
         }
     }
 }
+
+extension Block {
+    /// A path inside the folder, from the folder; any other, whole.
+    public static func inFolder(_ path: String, _ folder: String?) -> String {
+        guard let folder, path.hasPrefix(folder + "/") else { return path }
+        return String(path.dropFirst(folder.count + 1))
+    }
+}
+
+extension Agent {
+    /// As people call it.
+    public var name: String {
+        switch self {
+        case .shell: "Terminal"
+        case .claude: "Claude Code"
+        case .codex: "Codex"
+        case .acp: "Agent"
+        }
+    }
+}
+
+extension ChatChoice {
+    /// A permission mode's symbol, by what it lets the agent do (Claude's ids, and the usual ACP ones): asking, editing
+    /// freely, planning, deciding for itself, skipping permission.
+    public static func symbol(_ id: String, _ name: String) -> String {
+        let key = (id + " " + name).lowercased()
+        if key.contains("bypass") || key.contains("dontask") || key.contains("yolo") || key.contains("skip") { return "exclamationmark.shield.fill" }
+        if key.contains("plan") { return "list.bullet.clipboard.fill" }
+        if key.contains("accept") || id.lowercased().contains("edit") { return "square.and.pencil" }  // by id: "Ask before edits" says edits too
+        if key.contains("auto") { return "wand.and.sparkles" }
+        return "hand.raised.fill"
+    }
+}
+
+/// How an ask reads: where it would act, and on what.
+public func askWords(tool: String, arg: String, folder: String?) -> (why: String, arg: String) {
+    ("\(tool == "Bash" ? "A command" : tool) in \(folder ?? "this folder")", tool == "Bash" && !arg.isEmpty ? "$ \(arg)" : arg)
+}
+
+/// Inline Markdown (bold, italics, code, links), keeping the line breaks.
+public func inlineMarkdown(_ text: String) -> AttributedString {
+    (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+}
+
+/// A line of a file's diff, numbered from its hunk's header: removed lines by the old file, the rest by the new.
+public struct DiffLine: Equatable, Sendable {
+    public let sign: Character  // "@": a hunk header, or a remark about the file
+    public let number: Int
+    public let text: String
+
+    public static func parse(_ diff: [String]) -> [DiffLine] {
+        var old = 0, new = 0
+        return diff.map { raw in
+            if raw.hasPrefix("@@") {
+                // "@@ -12,5 +12,7 @@ context": a hunk's header names the number of its first line.
+                let parts = raw.split(separator: " ")
+                func start(_ i: Int) -> Int { parts.count > i ? parts[i].dropFirst().split(separator: ",").first.flatMap { Int($0) } ?? 0 : 0 }
+                (old, new) = (start(1), start(2))
+                return DiffLine(sign: "@", number: 0, text: raw)
+            }
+            let text = String(raw.dropFirst())
+            switch raw.first ?? " " {
+            case "-": old += 1; return DiffLine(sign: "-", number: old - 1, text: text)
+            case "+": new += 1; return DiffLine(sign: "+", number: new - 1, text: text)
+            case " ": old += 1; new += 1; return DiffLine(sign: " ", number: new - 1, text: text)
+            default: return DiffLine(sign: "@", number: 0, text: raw)  // "\ No newline at end of file", "Binary files … differ"
+            }
+        }
+    }
+}

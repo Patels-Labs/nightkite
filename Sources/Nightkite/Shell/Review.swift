@@ -181,15 +181,9 @@ struct DiffPane: View {
     @State private var noting: String?
     @State private var draft = ""
 
-    struct Line {
-        let sign: Character  // "@" for a hunk header
-        let number: Int
-        let text: String
-    }
-
     var body: some View {
         let shown = daemon.shownDiff.flatMap { $0.key == .init(folder: folder.id, path: entry.path) ? $0 : nil }
-        let lines = Self.parse(shown?.lines ?? [])
+        let lines = DiffLine.parse(shown?.lines ?? [])
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.s8) {
                 Text(entry.path).font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.middle)
@@ -233,14 +227,14 @@ struct DiffPane: View {
         .onChange(of: entry.path) { noting = nil }
     }
 
-    static func key(_ line: Line) -> String { "\(line.sign)\(line.number)" }
+    static func key(_ line: DiffLine) -> String { "\(line.sign)\(line.number)" }
 
-    private func note(_ line: Line) {
+    private func note(_ line: DiffLine) {
         noting = Self.key(line)
         draft = workspace.notes.first { matches($0, line) }?.text ?? ""
     }
 
-    private func row(_ line: Line) -> some View {
+    private func row(_ line: DiffLine) -> some View {
         HStack(spacing: 0) {
             Text(line.sign == " " ? "\(line.number)" : "\(line.sign == "-" ? "−" : "+")\(line.number)")
                 .foregroundStyle(.secondary).frame(width: 44, alignment: .trailing).padding(.trailing, Space.s12)
@@ -258,7 +252,7 @@ struct DiffPane: View {
         .accessibilityAction(named: "Add Note") { note(line) }
     }
 
-    private func notes(_ line: Line) -> some View {
+    private func notes(_ line: DiffLine) -> some View {
         ForEach(workspace.notes.filter { matches($0, line) }, id: \.text) { n in
             HStack(alignment: .firstTextBaseline, spacing: Space.s8) {
                 Image(systemName: "text.bubble").foregroundStyle(.secondary)
@@ -271,7 +265,7 @@ struct DiffPane: View {
         }
     }
 
-    private func editor(_ line: Line) -> some View {
+    private func editor(_ line: DiffLine) -> some View {
         HStack(alignment: .bottom, spacing: Space.s8) {
             TextField("A note for the agent", text: $draft, axis: .vertical)
                 .font(.system(size: 13))
@@ -288,39 +282,16 @@ struct DiffPane: View {
         .padding(EdgeInsets(top: Space.s4, leading: 56, bottom: Space.s4, trailing: Space.s12))
     }
 
-    private func matches(_ n: ReviewNote, _ line: Line) -> Bool {
+    private func matches(_ n: ReviewNote, _ line: DiffLine) -> Bool {
         n.folder == folder.id && n.path == entry.path && n.session == entry.by.last && n.line == line.number && n.sign == line.sign
     }
 
-    private func save(_ line: Line) {
+    private func save(_ line: DiffLine) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         workspace.notes.removeAll { matches($0, line) }
         if !text.isEmpty {
             workspace.notes.append(ReviewNote(folder: folder.id, path: entry.path, session: entry.by.last, line: line.number, sign: line.sign, code: line.text, text: text))
         }
         noting = nil
-    }
-
-    /// Numbers each line from its hunk's header: removed lines by the old file, the rest by the new.
-    static func parse(_ diff: [String]) -> [Line] {
-        var old = 0, new = 0
-        return diff.map { raw in
-            if raw.hasPrefix("@@") {
-                // "@@ -12,5 +12,7 @@ context"
-                let parts = raw.split(separator: " ")
-                old = parts.count > 1 ? Int(parts[1].dropFirst().split(separator: ",")[0]) ?? 0 : 0
-                new = parts.count > 2 ? Int(parts[2].dropFirst().split(separator: ",")[0]) ?? 0 : 0
-                return Line(sign: "@", number: 0, text: raw)
-            }
-            let sign = raw.first ?? " "
-            let text = String(raw.dropFirst())
-            switch sign {
-            // A hunk's header names the number of its first line.
-            case "-": old += 1; return Line(sign: "-", number: old - 1, text: text)
-            case "+": new += 1; return Line(sign: "+", number: new - 1, text: text)
-            case " ": old += 1; new += 1; return Line(sign: " ", number: new - 1, text: text)
-            default: return Line(sign: "@", number: 0, text: raw)  // "\ No newline at end of file", "Binary files … differ"
-            }
-        }
     }
 }

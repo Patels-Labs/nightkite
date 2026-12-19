@@ -52,7 +52,11 @@ public enum P {
     static let quick = Animation.spring(duration: 0.25, bounce: 0)
     static let smooth = Animation.spring(duration: 0.35, bounce: 0.05)
     static let bouncy = Animation.spring(duration: 0.4, bounce: 0.2)
-    static let glide = Animation.spring(duration: 0.35, bounce: 0.1)
+
+    /// A diff line's words and fill, by its sign.
+    static func diff(_ sign: Character) -> (text: Color, fill: Color) {
+        sign == "+" ? (added, addedFill) : sign == "-" ? (removed, removedFill) : (.primary, .clear)
+    }
 }
 
 extension Color {

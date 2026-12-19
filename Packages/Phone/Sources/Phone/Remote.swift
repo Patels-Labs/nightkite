@@ -332,14 +332,6 @@ public final class Remote {
 
     // MARK: Reading it
 
-    /// Folders with their live sessions, most recently active first; folders with none are left out.
-    public var groups: [(folder: Folder, sessions: [Session])] {
-        folders.compactMap { f in
-            let s = sessions.filter { $0.folder == f.id && !$0.archived }.sorted { $0.active > $1.active }
-            return s.isEmpty ? nil : (f, s)
-        }
-    }
-
     public func session(_ id: String) -> Session? { sessions.first { $0.id == id } }
     public func folder(_ id: UInt32) -> Folder? { folders.first { $0.id == id } }
 
@@ -377,29 +369,22 @@ public struct Refusal: Error, Equatable {
     public let message: String
 }
 
-extension Agent {
-    /// As people call it.
-    public var name: String {
-        switch self {
-        case .claude: "Claude Code"
-        case .codex: "Codex"
-        case .shell: "Terminal"
-        case .acp: "Agent"
-        }
-    }
-}
-
 extension Session {
     /// The line under its title: "Codex · needs you", "Claude Code · working".
     public var line: String {
-        let state = switch self.state {
+        "\(agent.name) · \(state.words)"
+    }
+}
+
+extension SessionState {
+    var words: String {
+        switch self {
         case .needsYou: "needs you"
         case .working: "working"
         case .idle: "ready to review"
         case .starting: "starting"
         case .ended: "ended"
         }
-        return "\(agent.name) · \(state)"
     }
 }
 

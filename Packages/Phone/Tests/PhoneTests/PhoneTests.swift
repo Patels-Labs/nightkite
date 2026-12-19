@@ -35,16 +35,6 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     #expect(r.ask(in: "s") == nil, "answered on the Mac: the phone's card goes too")
 }
 
-@MainActor @Test func groupsAreFoldersWithLiveSessionsNewestFirst() {
-    let r = Remote(macName: "Mac", dial: nil)
-    let folders: [Folder] = [decode(#"{"id":1,"path":"/a","name":"a"}"#), decode(#"{"id":2,"path":"/b","name":"b"}"#), decode(#"{"id":3,"path":"/c","name":"c"}"#)]
-    r.apply(.state(folders: folders, sessions: [session("old", active: 1), session("new", active: 5), session("gone", folder: 2, archived: true), session("c1", folder: 3)]))
-    #expect(r.groups.map(\.folder.name) == ["a", "c"], "a folder with only archived sessions is left out")
-    #expect(r.groups[0].sessions.map(\.id) == ["new", "old"])
-    r.apply(.sessionRemoved(id: "c1"))
-    #expect(r.groups.map(\.folder.name) == ["a"])
-}
-
 @Test func sessionLinesSayWhoAndWhat() {
     #expect(session("x", state: "needsYou").line == "Claude Code · needs you")
     #expect(session("x", state: "idle").line == "Claude Code · ready to review")
@@ -100,7 +90,7 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     guard case let .sessionChanged(s) = await remote.request(.newSession(folder: folder.id, agent: .shell, cols: 80, rows: 24)), let t = s.terminal else {
         Issue.record("no session"); return
     }
-    try await until { remote.groups.first?.sessions.first?.id == s.id }
+    try await until { remote.sessions.contains { $0.id == s.id } }
     remote.watch(t)
     remote.input(Data("printf 'phone-%s\\n' ok\n".utf8), to: t)
     try await until { remote.grids[t].map { g in (0..<g.rows).contains { g.text(row: $0).contains("phone-ok") } } ?? false }
@@ -327,13 +317,6 @@ final class Mutex<T>: @unchecked Sendable {
     #expect(r.limits.map(\.window) == ["five_hour", "seven_day", "seven_day_opus"])
     #expect(r.limits.map(\.label) == ["Current session (5 hours)", "This week, all models", "This week, Opus"])
     #expect(Limit(window: "five_hour", used: 42, resetsAt: .now.addingTimeInterval(-1)).reset(at: .now) == "Started over")
-}
-
-@Test func diffLinesAreNumberedInTheNewFile() {
-    let n = DiffView.numbered(["@@ -10,3 +12,4 @@ def x", " keep", "-gone", "\\ No newline at end of file", "+new", "+newer", " tail"])
-    #expect(n.map(\.number) == [nil, 12, nil, nil, 13, 14, 15])
-    #expect(n.map(\.mark) == ["@", " ", "-", "@", "+", "+", " "])
-    #expect(n[2].text == "gone" && n[4].text == "new")
 }
 
 @Test func macPathsReadFromHome() {

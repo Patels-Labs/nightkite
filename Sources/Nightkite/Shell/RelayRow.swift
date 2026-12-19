@@ -57,7 +57,7 @@ private struct RelayPopover: View {
             HStack {
                 Text("Relay").nightText(.headline)
                 Spacer(minLength: 0)
-                NightSwitch("Relay", isOn: Binding(get: { connect }, set: { send(.relaySet(connect: $0)) }))
+                NightSwitch("Relay", isOn: Binding(get: { connect }, set: { on in Task { problem = await daemon.failure(.relaySet(connect: on)) } }))
             }
             if connect {
                 RelayPairing(daemon: daemon, problem: $problem)
@@ -78,7 +78,7 @@ private struct RelayPopover: View {
                                         .nightText(.footnote).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
-                                Button("Remove") { send(.relayForget(key: device.key)) }
+                                Button("Remove") { Task { problem = await daemon.failure(.relayForget(key: device.key)) } }
                                     .quietButton(small: true)
                                     .accessibilityLabel("Remove \(device.name)")
                             }
@@ -100,11 +100,5 @@ private struct RelayPopover: View {
         .padding(Space.s16)
         .frame(width: 380)
         .animation(Motion.smooth.animation, value: connect)
-    }
-
-    private func send(_ msg: ClientMsg) {
-        Task {
-            if case let .error(message) = await daemon.request(msg) { problem = message } else { problem = nil }
-        }
     }
 }

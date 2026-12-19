@@ -145,10 +145,6 @@ public final class DaemonConnection: @unchecked Sendable {
 #if os(macOS)
 /// Finds or starts the daemon. The daemon outlives the app; the app is just a client.
 public enum DaemonLauncher {
-    public static var defaultSocket: String {
-        FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Nightkite/loomd.sock").path
-    }
-
     /// Connects to a running daemon, or spawns `helper` detached (its own session) and waits for it.
     /// A daemon speaking another protocol, or one `replace` picks (a stale build), is replaced by a new one that takes
     /// over its terminals (`--takeover`), so updating doesn't end anyone's agents.

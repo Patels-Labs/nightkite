@@ -4,15 +4,6 @@ import NightKit
 import Shuttle
 import SwiftUI
 
-/// An action under a message: NightKit's small icon button, dimmed when it can't run.
-struct ActionButton: View {
-    let symbol: String
-    let help: String
-    var enabled = true
-    let action: () -> Void
-    var body: some View { IconButton(symbol, help: help, small: true, action: action).disabled(!enabled) }
-}
-
 /// The end of a turn: how long it worked and on which model, then Copy for the whole reply (as Markdown).
 /// The latest turn shows Copy; older ones on hover.
 struct TurnFooter: View {
@@ -162,12 +153,5 @@ struct JumpToLatest: View {
         Button(action: jump) { Label(new > 0 ? "\(new) new" : "Latest", systemImage: "arrow.down") }
             .quietButton(small: true)
             .help("Go to the end")
-    }
-}
-
-/// Image previews sent as base64.
-enum Preview {
-    static func image(_ base64: String) -> NSImage? {
-        Data(base64Encoded: base64).flatMap(NSImage.init(data:))
     }
 }

@@ -222,9 +222,9 @@ struct ChatPane: View {
         case let .edit(arg, diff, added, removed, failed):
             EditCard(file: arg, folder: folder?.path, diff: diff, added: added, removed: removed, failed: failed)
         case let .ask(request, tool, title, arg):
-            AskCard(title: title, why: "\(tool == "Bash" ? "A command" : tool) in \(folder?.name ?? "this folder")",
-                    arg: tool == "Bash" ? "$ \(arg)" : arg, primary: primaryAsk) { allow in
-                await answer(request, allow)
+            let words = askWords(tool: tool, arg: arg, folder: folder?.name)
+            AskCard(title: title, why: words.why, arg: words.arg, primary: primaryAsk) { allow in
+                failure = await daemon.failure(.chatAnswer(session: session.id, request: request, allow: allow))
             }
             .transition(.scale(scale: Scale.appear).combined(with: .opacity))
         case let .answered(allowed, what):
@@ -271,7 +271,7 @@ struct ChatPane: View {
                     }
                     Spacer(minLength: 0)
                     Button("Send Now") { sendNow() }.quietButton(small: true).font(.system(size: 12))
-                    ActionButton(symbol: "xmark", help: "Take it back") {
+                    IconButton("xmark", help: "Take it back", small: true) {
                         withAnimation(Motion.quick.animation) { draft = draft.isEmpty ? q.text : draft; attachments = q.attachments; queued = nil }
                     }
                 }
@@ -390,7 +390,7 @@ struct ChatPane: View {
                  open: modeOpen, action: { closing?.cancel(); modeOpen.toggle() }) {
             let name = info.modes.first { $0.id == info.mode }?.name ?? "Mode"
             HStack(spacing: 6) {
-                Image(systemName: ModePopover.symbol(info.mode, name))
+                Image(systemName: ChatChoice.symbol(info.mode, name))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
                     .contentTransition(.symbolEffect(.replace))
@@ -417,15 +417,6 @@ struct ChatPane: View {
         closing = Task {
             try? await Task.sleep(for: .milliseconds(180))
             if !Task.isCancelled { close() }
-        }
-    }
-
-    static func modeSymbol(_ id: String) -> String {
-        switch id.lowercased() {
-        case "acceptedits", "accept-edits": "pencil"
-        case "plan": "list.bullet"
-        case "auto", "bypasspermissions": "shield"
-        default: "hand.raised"
         }
     }
 
@@ -660,19 +651,6 @@ struct ChatPane: View {
             daemon.input(Data((command + "\r").utf8), to: t)
         }
     }
-
-    private func answer(_ request: String, _ allow: Bool) async {
-        if case let .error(message) = await daemon.request(.chatAnswer(session: session.id, request: request, allow: allow)) {
-            failure = message
-        } else {
-            failure = nil
-        }
-    }
-
-    /// Inline Markdown (bold, italics, code, links), keeping the agent's line breaks.
-    static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
-    }
 }
 
 private extension Trigger {
@@ -746,11 +724,6 @@ private struct ToolsFold: View {
         let toggle: () -> Void
 
         private var opens: Bool { tool.tool == "Bash" && !tool.arg.isEmpty }
-        /// A path inside the folder, from the folder.
-        private var inFolder: String {
-            guard let folder, tool.arg.hasPrefix(folder + "/") else { return tool.arg }
-            return String(tool.arg.dropFirst(folder.count + 1))
-        }
 
         var body: some View {
             VStack(alignment: .leading, spacing: 0) {
@@ -758,7 +731,7 @@ private struct ToolsFold: View {
                     Image(systemName: Block.glyph(tool.tool)).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 14)
                     Text(Block.toolName(tool.tool)).fontWeight(.semibold).frame(width: 52, alignment: .leading).lineLimit(1)
                     Group {
-                        if tool.tool == "Bash", !tool.note.isEmpty { Text(tool.note) } else { Text(inFolder).font(.system(size: 12, design: .monospaced)) }
+                        if tool.tool == "Bash", !tool.note.isEmpty { Text(tool.note) } else { Text(Block.inFolder(tool.arg, folder)).font(.system(size: 12, design: .monospaced)) }
                     }
                     .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
@@ -921,7 +894,7 @@ private struct YourMessage: View {
             if !images.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(Array(images.enumerated()), id: \.offset) { _, b in
-                        if let image = Preview.image(b) {
+                        if let d = Data(base64Encoded: b), let image = NSImage(data: d) {
                             Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 44, height: 44)
                                 .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                         }
@@ -948,9 +921,9 @@ private struct YourMessage: View {
                 .transition(.opacity)
                 .opacity(shown ? 1 : 0)
                 CopyButton(text: { text }, copied: $copied).opacity(shown ? 1 : 0).animation(Motion.snap.animation.delay(shown ? 0.02 : 0), value: shown)
-                ActionButton(symbol: "square.and.pencil", help: "Edit in the reply box", action: edit)
+                IconButton("square.and.pencil", help: "Edit in the reply box", small: true, action: edit)
                     .opacity(shown ? 1 : 0).animation(Motion.snap.animation.delay(shown ? 0.04 : 0), value: shown)
-                ActionButton(symbol: "arrow.clockwise", help: canSend ? "Send again" : "Waits until \(who) finishes", enabled: canSend, action: again)
+                IconButton("arrow.clockwise", help: canSend ? "Send again" : "Waits until \(who) finishes", small: true, action: again).disabled(!canSend)
                     .opacity(shown ? 1 : 0).animation(Motion.snap.animation.delay(shown ? 0.06 : 0), value: shown)
             }
             .frame(height: Height.h24)
