@@ -3,7 +3,8 @@ import AppKit
 import ApplicationServices
 // drive <rec.log> <cursor.log> <app's program> <home> <bundle id>: waits for the recorder, launches the demo copy, walks
 // the welcome with a real cursor on eased paths, logging "t x y kind" (t from the recording's start, points, top-left
-// origin) and "step:<name>" as each page comes. Stops if you move the mouse.
+// origin) and "step:<name>" as each page comes. Each click first checks that
+// the mouse is where it left it and the demo copy is in front, and stops if not.
 let a = CommandLine.arguments
 let logURL = URL(fileURLWithPath: a[2]), bundleID = a[5]
 var start = 0.0
@@ -34,6 +35,7 @@ func move(to b: CGPoint, _ d: Double) {
 }
 func click() {
     if let at = CGEvent(source: nil)?.location, hypot(at.x - pos.x, at.y - pos.y) > 4 { stop("the mouse was moved by hand") }
+    if attr(app, kAXFrontmostAttribute) as? Bool != true { stop("another app came to the front") }  // never click in it
     for (t, k) in [(CGEventType.leftMouseDown, "down"), (.leftMouseUp, "up")] {
         let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: pos, mouseButton: .left)!
         e.setIntegerValueField(.mouseEventClickState, value: 1)

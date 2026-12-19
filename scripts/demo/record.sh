@@ -13,13 +13,15 @@ set -euo pipefail
 cd "${0:A:h}/../.."
 APP=${1:?"which Nightkite.app?"}; APP=${APP:A}
 O=$PWD/build/demo; H=$O/h; B=$O/bin; ID=com.heetpatel.nightkite.demo
+SOCKET="$H/Library/Application Support/Nightkite/loomd.sock"
+(( ${#SOCKET} <= 103 )) || { echo "This checkout is too deep for the stand-in home's socket: $SOCKET" >&2; exit 1; }
 mkdir -p $B $H/Projects "$H/Library/Application Support/Code/User/globalStorage"
 for t in rec drive render score; do [[ $B/$t -nt scripts/demo/$t.swift ]] || swiftc -O -suppress-warnings -o $B/$t scripts/demo/$t.swift; done
 
 if [[ -z "${KEEP:-}" ]]; then
   # The stand-in home: two projects, one of them in VS Code's recent list for the welcome to find.
   [[ -d $H/Projects/Nightkite ]] || { git clone -q --no-local . $H/Projects/Nightkite; git -C $H/Projects/Nightkite remote remove origin; }
-  [[ -d $H/Projects/Serenity ]] || git clone -q ~/Development/Serenity $H/Projects/Serenity
+  [[ -d $H/Projects/Serenity ]] || { git clone -q ~/Development/Serenity $H/Projects/Serenity; git -C $H/Projects/Serenity remote remove origin 2>/dev/null || true; }
   print -r -- '{"lastKnownMenubarData":{"menus":{"File":{"items":[{"label":"Open Recent","submenu":{"items":[{"id":"openRecentFolder","uri":{"path":"'$H/Projects/Nightkite'","scheme":"file"}}]}}]}}}}' > "$H/Library/Application Support/Code/User/globalStorage/storage.json"
   rm -rf "$H/Library/Application Support/Nightkite" "$H/Library/Application Support/Loom"
 
@@ -30,11 +32,16 @@ if [[ -z "${KEEP:-}" ]]; then
   codesign --force --sign "${SIGN:--}" $O/Nightkite.app/Contents/Helpers/loomd
   codesign --force --sign "${SIGN:--}" $O/Nightkite.app
 
-  cleanup() { touch $O/stop; pkill -f "^$O/Nightkite.app" || true; defaults delete $ID 2>/dev/null || true; }
-  trap cleanup EXIT INT TERM
+  # The copy and its core, and nothing else; gone before its folder is cleared.
+  quit() { pkill -f "^$O/Nightkite.app/" || return 0; for i in {1..50}; do pgrep -qf "^$O/Nightkite.app/" || return 0; sleep 0.1; done; pkill -9 -f "^$O/Nightkite.app/" || true; }
+  cleanup() { touch $O/stop; quit; defaults delete $ID 2>/dev/null || true; }
+  trap cleanup EXIT
+  trap 'exit 130' INT TERM  # cleans up on the way out
+  idle() { ioreg -c IOHIDSystem -d 4 -r | awk '/HIDIdleTime/ {print int($NF / 1000000000); exit}'; }
+  [[ -n "$(idle)" ]] || { echo "Can't tell whether the Mac is in use"; exit 1; }
   for try in 1 2 3; do
     echo "Waiting for the mouse and keyboard to be still for 30 seconds…"
-    while (( $(ioreg -c IOHIDSystem -d 4 -r | awk '/HIDIdleTime/ {print int($NF / 1000000000); exit}') < 30 )); do sleep 1; done
+    while (( $(idle) < 30 )); do sleep 1; done
     rm -rf $O/stop $O/take.mov $O/rec.log $O/cursor.log "$H/Library/Application Support/Nightkite"
     $B/rec $O/take.mov $O/stop > $O/rec.log 2>&1 & REC=$!
     for i in {1..100}; do grep -q recording $O/rec.log && break; kill -0 $REC 2>/dev/null || break; sleep 0.1; done
@@ -42,7 +49,7 @@ if [[ -z "${KEEP:-}" ]]; then
     ok=1; $B/drive $O/rec.log $O/cursor.log $O/Nightkite.app/Contents/MacOS/Nightkite $H $ID || ok=0
     touch $O/stop; wait $REC
     (( ok )) && break
-    pkill -f "^$O/Nightkite.app" || true
+    quit
     (( try < 3 )) || { echo "Interrupted three times; run it again when the Mac is free."; exit 1; }
   done
   cleanup; trap - EXIT INT TERM

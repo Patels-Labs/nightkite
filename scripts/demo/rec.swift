@@ -2,15 +2,16 @@
 import AppKit
 import ScreenCaptureKit
 // rec <out.mov> <stop file>: records the main display and its sound until the file appears; prints "recording <epoch>"
-// once capturing. Every app open when it starts is left out, sound too, but for what draws the desktop: so it's the
-// wallpaper and whatever opens next.
+// once capturing. Every app with a window when it starts, shown or not, is left out, sound too, but for what draws the
+// desktop and the Dock: so it's the wallpaper and whatever opens next.
 let out = URL(fileURLWithPath: CommandLine.arguments[1]); let stop = CommandLine.arguments[2]
 final class D: NSObject, SCRecordingOutputDelegate, SCStreamDelegate {}
 let d = D()
 Task {
     do {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         let display = content.displays.first { $0.displayID == CGMainDisplayID() }!
+        guard display.width == 1680, display.height == 1050 else { print("error: the main display must be 1680 x 1050 points, not \(display.width) x \(display.height)"); exit(1) }
         let desktop = ["com.apple.dock", "com.apple.wallpaper.agent", "com.apple.WindowManager"]
         let others = content.applications.filter { !desktop.contains($0.bundleIdentifier) && $0.processID != getpid() }
         let filter = SCContentFilter(display: display, excludingApplications: others, exceptingWindows: [])
