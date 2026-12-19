@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-// Renders Loom's opening sound, in step with the threads (Sources/Loom/Welcome/Intro.swift):
+// Renders Loom's opening sound, in step with the kite (Sources/Loom/Welcome/Intro.swift):
 //
 //   swift scripts/opening-sound.swift /tmp/opening.wav
 //   afconvert -f m4af -d aac -b 192000 /tmp/opening.wav Sources/Loom/Welcome/Opening.m4a
 //
-// Everything is synthesised here, nothing sampled: warm, bright and soft, never dark. A cue per thing on screen,
-// at Intro's times: a warm major pad breathing in as the screen dims; a soft chime as each pale warp unrolls (0.6,
-// 1.2, 1.8 s) and each weft flies across (2.4, 3.0, 3.6 s), climbing D major's pentatonic, the orange one highest;
-// a gentle major chord, chimed together, as all six pull taut (5.0 s); and an airy D major 9 blooming as the window
-// comes in, ringing out into the welcome. No drones, no noise, nothing bent. Quiet on purpose: peak -14 dBFS.
+// Everything is synthesised here, nothing sampled: warm, bright and soft, never dark. A cue per thing on screen, at
+// Intro's times: a warm major pad breathing in as the night falls; a soft chime as the kite clears the clouds (0.95 s)
+// and at each turn of its flight (1.7, 2.35, 3.0, 3.6 s), climbing D major's pentatonic and panned to where it is; two
+// falling ones as it heads home (4.5, 4.9 s); a gentle major chord as it lands (5.3 s); and an airy D major 9 blooming
+// under the window, ringing out into the welcome. No drones, no noise, nothing bent. Quiet on purpose: peak -14 dBFS.
 import Foundation
 
 let rate = 48_000.0
@@ -40,7 +40,7 @@ func soft(_ f: Double, _ u: Double) -> Double {
     0.5 * (sin(2 * .pi * f * 0.9995 * u) + sin(2 * .pi * f * 1.0005 * u)) + 0.15 * sin(4 * .pi * f * u)
 }
 
-let cinch = 5.0
+let land = 5.3
 
 /// A soft chime: a round sine with a quiet octave and twelfth that fade first, a gentle attack and a long ring.
 func chime(_ f: Double, _ u: Double, ring: Double = 1.6) -> Double {
@@ -48,36 +48,34 @@ func chime(_ f: Double, _ u: Double, ring: Double = 1.6) -> Double {
     return attack * exp(-u * ring) * (sin(2 * .pi * f * u) + 0.25 * sin(4 * .pi * f * u) * exp(-u * 3) + 0.08 * sin(6 * .pi * f * u) * exp(-u * 6))
 }
 
-// Pad: a warm D major (D4, F#4, A4) breathing in as the screen dims, under everything until the bloom takes over.
+// Pad: a warm D major (D4, F#4, A4) breathing in as the night falls, under everything until the bloom takes over.
 for (n, pan) in [(62.0, 0.0), (66, -0.3), (69, 0.3)] {
-    add(0, cinch + 1.5, pan: at(pan)) { t, u in
-        let env = smooth(0, 2.4, t) * (1 - smooth(cinch, cinch + 1.5, t))
+    add(0, land + 1.5, pan: at(pan)) { t, u in
+        let env = smooth(0, 2.4, t) * (1 - smooth(land, land + 1.5, t))
         return 0.018 * env * soft(hz(n), u)
     }
 }
 
-// Threads: a chime each, climbing D major's pentatonic: warps D5, E5, F#5 (centre, left, right), panned where
-// they fall; wefts A5, B5 and the orange D6, each drifting across with its shuttle.
-let threads: [(Double, Double, (Double) -> Double, Double)] = [
-    (0.6, 74, at(0), 0.030), (1.2, 76, at(-0.45), 0.030), (1.8, 78, at(0.45), 0.030),
-    (2.4, 81, { u in -0.6 + 1.2 * min(1, u / 1.2) }, 0.026),
-    (3.0, 83, { u in 0.6 - 1.2 * min(1, u / 1.2) }, 0.026),
-    (3.6, 86, { u in -0.6 + 1.2 * min(1, u / 1.2) }, 0.028),
+// The flight: each turn a chime, drifting from where the kite is to where it's heading.
+func drift(_ a: Double, _ b: Double) -> (Double) -> Double { { u in a + (b - a) * min(1, u / 0.7) } }
+let turns: [(Double, Double, (Double) -> Double, Double)] = [
+    (0.95, 74, drift(-0.3, 0.5), 0.030), (1.7, 76, drift(0.5, -0.1), 0.028), (2.35, 78, drift(-0.1, -0.55), 0.028),
+    (3.0, 81, drift(-0.55, 0.05), 0.028), (3.6, 86, at(0.05), 0.026), (4.5, 83, at(0), 0.018), (4.9, 81, at(0), 0.018),
 ]
-for (start, n, pan, gain) in threads {
+for (start, n, pan, gain) in turns {
     add(start, start + 3.5, pan: pan) { _, u in gain * chime(hz(n), u) }
 }
 
-// The cinch: the threads' notes struck together as one soft major chord, warm underneath (D3, A3), bright on top.
+// Home: the flight's notes struck together as one soft major chord, warm underneath (D3, A3), bright on top.
 for (n, pan, gain) in [(50.0, 0.0, 0.05), (57, -0.2, 0.035), (66, 0.2, 0.03), (69, -0.35, 0.026), (74, 0.35, 0.024), (78, 0, 0.018)] {
-    add(cinch, cinch + 4.5, pan: at(pan)) { _, u in gain * chime(hz(n), u, ring: 1.1) }
+    add(land, land + 4.5, pan: at(pan)) { _, u in gain * chime(hz(n), u, ring: 1.1) }
 }
 
-// Bloom: an airy D major 9 (D3, A3, E4, F#4, C#5) swelling in as the light spreads and the window comes in,
+// Bloom: an airy D major 9 (D3, A3, E4, F#4, C#5) swelling in as the window settles,
 // then a long, slow fade into the welcome.
 for (n, pan) in [(50.0, 0), (57, -0.25), (64, 0.25), (66, -0.15), (73, 0.15)] {
-    add(cinch + 0.2, length, pan: at(pan)) { t, u in
-        let env = smooth(cinch + 0.2, cinch + 1.6, t) * exp(-max(0, t - (cinch + 1.6)) * 0.6)
+    add(land + 0.2, length, pan: at(pan)) { t, u in
+        let env = smooth(land + 0.2, land + 1.6, t) * exp(-max(0, t - (land + 1.6)) * 0.6)
         return 0.03 * env * soft(hz(n), u)
     }
 }

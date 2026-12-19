@@ -341,9 +341,12 @@ final class Mutex<T>: @unchecked Sendable {
     #expect(tilde("/opt/work") == "/opt/work")
 }
 
-@Test func theOpeningIsLaidThenPullsTaut() {
-    // Every thread is laid before they pull taut; the curtain fades only after.
-    #expect(Opening.out(-1) == 0 && Opening.out(2) == 1)
-    #expect(Opening.end > Opening.reveal && Opening.reveal > Opening.cinch)
-    #expect(Opening.lead + 5 * Opening.beat + 0.6 <= Opening.cinch + 0.01, "the orange is across before the threads pull taut")
+@Test func theKiteCoversTheScreenBeforeTheAppIsUncovered() {
+    // While the sky goes, the cloth is right over the screen: big, and its middle on it. By the end it has flown off.
+    for t in stride(from: Opening.covered, through: Opening.covered + Opening.uncover, by: 0.02) {
+        let k = Opening.flight.at(t)
+        #expect(k.size > 3 && (0...Opening.canvas.width).contains(k.x) && k.y > -400)
+    }
+    let last = Opening.flight.at(Opening.end)
+    #expect(last.y < -2000 && last.tail.allSatisfy { !CGRect(origin: .zero, size: Opening.canvas).contains($0) })
 }

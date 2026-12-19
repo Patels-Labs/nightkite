@@ -19,6 +19,9 @@ enum Snapshot {
     static var popover: String? { argument("--snapshot-popover") }
     /// `--snapshot-welcome hello|bring|keys|agents|look|start`: with the welcome open on that step.
     static var welcome: String? { argument("--snapshot-welcome") }
+    /// `--snapshot-opening` (with `LOOM_INTRO=1`): the Mac's opening, all of this app's windows on the screen, from its
+    /// start to its end; each frame is named for its moment (out-1.234.png). Half size, as fast as it can.
+    static var opening: Bool { CommandLine.arguments.contains("--snapshot-opening") }
     /// (`--snapshot-draft <text>`: see `runIfRequested`.)
     /// `--snapshot-lab`: a window of LoomKit's selector and switches on throwaway state (nothing is saved), captured
     /// instead of the main one.
@@ -42,6 +45,13 @@ enum Snapshot {
             w.contentView = FirstClick(rootView: Lab())
             w.makeKeyAndOrderFront(nil)
             labWindow = w
+        }
+        if opening {
+            Task { @MainActor in
+                do { try await recordOpening(path) } catch { FileHandle.standardError.write(Data("snapshot failed: \(error)\n".utf8)); exit(1) }
+                exit(0)
+            }
+            return
         }
         Task { @MainActor in
             if search { Workspace.shared.open(Workspace.search) }
@@ -111,6 +121,24 @@ enum Snapshot {
                 exit(1)
             }
         }
+    }
+
+    @MainActor private static func recordOpening(_ path: String) async throws {
+        while Intro.shared.phase != .done {
+            let t = Intro.shared.time
+            guard t > 0 else { try await Task.sleep(for: .milliseconds(20)); continue }
+            let content = try await SCShareableContent.currentProcess
+            guard let screen = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true })?.screen,
+                  let display = content.displays.first(where: { $0.frame.size == screen.frame.size }) else { throw CocoaError(.fileNoSuchFile) }
+            let config = SCStreamConfiguration()
+            config.width = display.width
+            config.height = display.height
+            config.showsCursor = false
+            let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, including: content.windows.filter(\.isOnScreen)), configuration: config)
+            let out = (path as NSString).deletingPathExtension + String(format: "-%05.3f.png", t)
+            try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+        }
+        print("snapshot: \(path)")
     }
 
     @MainActor private static var labWindow: NSWindow?

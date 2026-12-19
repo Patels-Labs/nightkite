@@ -179,8 +179,8 @@ struct WelcomeView: View {
     }
 }
 
-/// The welcome's sky: the opening's bloom settles into it. Abstract and in the icon's own colours: deep blue with
-/// the orange agent's warmth low in the middle at the first step, cooling to the pale warp blue by the last, as a
+/// The welcome's sky, what the opening's night turns into. Abstract and in the icon's own colours: deep blue with
+/// the kite's warmth low in the middle at the first step, cooling to the clouds' pale blue by the last, as a
 /// dawn turns to day. It's the one place Loom shows its own colours (everywhere else, controls take the user's
 /// accent): a one-time welcome, not a tool. Hue moves; brightness stays in one range per appearance, so the text
 /// written on it reads the same throughout. It drifts slowly, and holds still for Reduce Motion and snapshots.
@@ -207,7 +207,7 @@ private struct WelcomeSky: View {
     private var colors: [Color] {
         let dark = scheme == .dark
         let p = min(1, max(0, progress))
-        // Top: night blue to clear blue. Middle: the icon's blue. Low centre: the agent's orange to the warp's pale blue.
+        // Top: night blue to clear blue. Middle: the icon's blue. Low centre: the kite's orange to the clouds' pale blue.
         let top = dark ? Color(red: 0.04, green: 0.06, blue: 0.18).mix(with: Color(red: 0.07, green: 0.14, blue: 0.36), by: p)
                        : Color(red: 0.80, green: 0.85, blue: 0.98).mix(with: Color(red: 0.74, green: 0.84, blue: 1.0), by: p)
         let mid = dark ? Color(red: 0.10, green: 0.22, blue: 0.62).mix(with: Color(red: 0.12, green: 0.28, blue: 0.70), by: p)
@@ -260,7 +260,7 @@ private struct StepHead: View {
 
 // MARK: - Hello
 
-/// The icon is where the opening's threads land, and the title writes itself in letter by letter.
+/// The icon is where the opening's kite lands, and the title writes itself in letter by letter.
 private struct HelloPage: View {
     @State private var intro = Intro.shared
     @State private var shown = false
@@ -271,9 +271,9 @@ private struct HelloPage: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .frame(width: 128, height: 128)
-                // After the opening the threads have landed here already: it's simply there as the window comes in.
+                // In the opening it comes in as the kite lands on it.
                 .scaleEffect(shown || landed || Motion.reduced ? 1 : Scale.appear)
-                .opacity(shown || landed ? 1 : 0)
+                .opacity(landed ? intro.icon : shown ? 1 : 0)
                 .animation(Motion.bouncy.animation, value: shown)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { intro.iconFrame = $0 }
                 .accessibilityHidden(true)

@@ -10,10 +10,11 @@
 		03F5AA3F44277B035954E3FD /* Shuttle in Frameworks */ = {isa = PBXBuildFile; productRef = DDCC8F3FFBFD389C1861BCFF /* Shuttle */; };
 		04F2D914794210C3335618AB /* LoomPreview.icon in Resources */ = {isa = PBXBuildFile; fileRef = 316DDDB1619EA07D0F0F6CD2 /* LoomPreview.icon */; };
 		1E0B96E563590F9EB3DBE7A3 /* LoomDev.icon in Resources */ = {isa = PBXBuildFile; fileRef = 28DF6A85D3AF68A8A9FE57E5 /* LoomDev.icon */; };
-		3AC6F503620BD36D144D8D6D /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 56A48CDA11C819A3F92D2DE8 /* Sparkle */; };
-		5C000C0DACB750E7BBA689E8 /* LoomKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0BF8AE07AB992260647EB602 /* LoomKit */; };
+		3AC6F503620BD36D144D8D6D /* LoomKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0BF8AE07AB992260647EB602 /* LoomKit */; };
+		5C000C0DACB750E7BBA689E8 /* Kite in Frameworks */ = {isa = PBXBuildFile; productRef = DCECCD6DEA57DA05BCBA3794 /* Kite */; };
 		696D04E0B08E9A0654FB7DFC /* Loom.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8D64C407232F3B69518D3AE8 /* Loom.icon */; };
 		6F3782899F44965A574A81E2 /* Phone in Frameworks */ = {isa = PBXBuildFile; productRef = 5C7C57097745D708D8AFD7F5 /* Phone */; };
+		907E23454D4E7051C9DB5690 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 56A48CDA11C819A3F92D2DE8 /* Sparkle */; };
 		A941F5B3100B8B0E680196BC /* Shuttle in Frameworks */ = {isa = PBXBuildFile; productRef = 138E93B78A22EAB691D647CB /* Shuttle */; };
 		BA21B00167EE39A3FC877898 /* Loom.icon in Resources */ = {isa = PBXBuildFile; fileRef = 8D64C407232F3B69518D3AE8 /* Loom.icon */; };
 /* End PBXBuildFile section */
@@ -58,8 +59,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				03F5AA3F44277B035954E3FD /* Shuttle in Frameworks */,
-				5C000C0DACB750E7BBA689E8 /* LoomKit in Frameworks */,
-				3AC6F503620BD36D144D8D6D /* Sparkle in Frameworks */,
+				5C000C0DACB750E7BBA689E8 /* Kite in Frameworks */,
+				3AC6F503620BD36D144D8D6D /* LoomKit in Frameworks */,
+				907E23454D4E7051C9DB5690 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -146,6 +148,7 @@
 			name = Loom;
 			packageProductDependencies = (
 				DDCC8F3FFBFD389C1861BCFF /* Shuttle */,
+				DCECCD6DEA57DA05BCBA3794 /* Kite */,
 				0BF8AE07AB992260647EB602 /* LoomKit */,
 				56A48CDA11C819A3F92D2DE8 /* Sparkle */,
 			);
@@ -637,6 +640,10 @@
 		5C7C57097745D708D8AFD7F5 /* Phone */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Phone;
+		};
+		DCECCD6DEA57DA05BCBA3794 /* Kite */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Kite;
 		};
 		DDCC8F3FFBFD389C1861BCFF /* Shuttle */ = {
 			isa = XCSwiftPackageProductDependency;
