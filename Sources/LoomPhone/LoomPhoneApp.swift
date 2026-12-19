@@ -13,6 +13,7 @@ struct LoomPhoneApp: App {
             Root(paired: paired)
                 // A pairing link opened from elsewhere (the Mac's code, read by the Camera app).
                 .onOpenURL { url in 
+                    guard url.absoluteString.hasPrefix("loom://pair") else { return }
                     if paired.remote?.isDemo == true { paired.forget() }
                     if paired.remote == nil { paired.pair(url.absoluteString) }
                 }

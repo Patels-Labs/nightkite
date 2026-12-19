@@ -45,6 +45,7 @@ import Shuttle
         info.effort = "auto"
         info.modes = [.init(id: "default", name: "Ask before edits", detail: "Asks before each edit and command"), .init(id: "plan", name: "Plan first", detail: "Reads and plans; changes nothing until you approve")]
         info.mode = "default"
+        info.images = true
         let files: [UInt32: FolderFiles] = [
             1: .init(branch: "feat/csv-export", changed: [.init(path: "app/controllers/reports_controller.rb", status: "M", by: ["csv"]), .init(path: "app/exports/reports_csv.rb", status: "A", by: ["csv"])], truncated: false),
             2: .init(branch: "main", changed: [.init(path: "src/tokens.css", status: "M", by: ["dark"])], truncated: false),
@@ -75,17 +76,21 @@ import Shuttle
             }
         case let .chatInterrupt(session):
             turns.removeValue(forKey: session)?.cancel()
+            if let ask = remote.ask(in: session), let it = remote.chats[session]?.last(where: { if case .ask(ask.request, _, _, _, nil) = $0.kind { true } else { false } }) {
+                remote.apply(.chat(session: session, items: [.init(id: it.id, kind: .ask(request: ask.request, tool: ask.tool, title: ask.title, arg: ask.arg, allowed: false))], reset: false))
+            }
             say(session, .meta("Stopped by you"))
             set(session, "idle")
         case let .chatSet(session, model, effort, mode):
             var i = remote.chatInfo[session] ?? ChatInfo()
             i.model = model ?? i.model; i.effort = effort ?? i.effort; i.mode = mode ?? i.mode
             remote.apply(.chatInfo(session: session, info: i))
-        case let .newSession(folder, _, title, prompt, _, _, _, _):
+        case let .newSession(folder, agent, title, prompt, chat, _, _, _):
             next += 1
             let id = "demo-\(next)", now = UInt64(Date.now.timeIntervalSince1970)
-            let s = Self.session(id, folder, title ?? prompt.map { String($0.prefix(48)) } ?? "New agent", "idle", "", created: now)
+            let s = Self.session(id, folder, title ?? prompt.map { String($0.prefix(48)) } ?? "New agent", "idle", "", created: now, agent: agent)
             remote.apply(.sessionChanged(s))
+            guard chat else { return answer(.setView(session: id, chat: false)) }
             remote.follow(id)
             remote.apply(.chat(session: id, items: [], reset: true))
             if let info = remote.chatInfo["csv"] { remote.apply(.chatInfo(session: id, info: info)) }
@@ -94,12 +99,15 @@ import Shuttle
         case let .setView(session, chat):
             guard var s = remote.session(session) else { return .error("It’s gone.") }
             s.chat = chat
-            s.terminal = chat ? nil : 1
+            s.terminal = nil
             if !chat {
-                remote.watch(1)
-                remote.screen(1, Self.screen(cols: 80, rows: 24, lines: ["Claude Code", "", "> \(s.title)", "", "  This is a demo terminal. On your Mac it's the agent's", "  own, live: what you type here goes to it.", "", "> "], cursor: (2, 7)))
+                next += 1
+                s.terminal = next
+                remote.watch(next)
+                remote.screen(next, Self.screen(cols: 80, rows: 24, lines: [s.agent.name, "", "> \(s.title)", "", "  This is a demo terminal. On your Mac it's the agent's", "  own, live: what you type here goes to it.", "", "> "], cursor: (2, 7)))
             }
             remote.apply(.sessionChanged(s))
+            return .sessionChanged(s)
         case let .endSession(id):
             turns.removeValue(forKey: id)?.cancel()
             set(id, "ended")
@@ -115,9 +123,11 @@ import Shuttle
     private func turn(_ session: String, _ steps: @escaping @MainActor (DemoMac) async -> Void) {
         turns[session]?.cancel()
         set(session, "working", "Thinking")
-        turns[session] = Task { [weak self, beat] in
+        // It keeps the remote (and so this) until the reply is done: leaving the demo mid-reply lets go of both.
+        turns[session] = Task { [remote, beat] in
+            defer { withExtendedLifetime(remote) {} }
             try? await Task.sleep(for: beat)
-            guard let self, !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return }
             await steps(self)
             if !Task.isCancelled { set(session, "idle") }
         }
@@ -158,8 +168,8 @@ import Shuttle
 
     private static func decode<T: Decodable>(_ o: [String: Any]) -> T { try! JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: o)) }
     private static func folder(_ id: UInt32, _ name: String) -> Folder { decode(["id": id, "path": "/Users/you/code/\(name)", "name": name]) }
-    private static func session(_ id: String, _ folder: UInt32, _ title: String, _ state: String, _ detail: String, created: UInt64) -> Session {
-        decode(["id": id, "folder": folder, "agent": "claude", "title": title, "state": state, "detail": detail, "created": created, "active": created, "chat": true])
+    private static func session(_ id: String, _ folder: UInt32, _ title: String, _ state: String, _ detail: String, created: UInt64, agent: Agent = .claude) -> Session {
+        decode(["id": id, "folder": folder, "agent": agent.rawValue, "title": title, "state": state, "detail": detail, "created": created, "active": created, "chat": true])
     }
 
     /// A terminal screen's payload, as loomd packs one.

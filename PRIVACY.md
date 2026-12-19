@@ -14,7 +14,7 @@ Loom, for Mac and iPhone, collects nothing. There's no account, no analytics, no
 - On the same network it connects directly. Elsewhere it goes through Tailscale, or a relay server you set up yourself. A relay server can't read what passes through: it sees encrypted data, your Mac's public key, and the addresses and timing of connections.
 - The camera is used only to read the pairing code. No picture is kept or sent.
 - Photos you attach to a message go to your Mac, for your agent. The app sees only the ones you pick.
-- The pairing key is kept in this iPhone's Keychain and never leaves it. Forget This Mac in the app ends the pairing, and your Mac can end it too.
+- The pairing key is kept in this iPhone's Keychain and never leaves it. Forget This Mac removes the Mac from the app. To stop this iPhone from connecting for good, remove it on your Mac in Settings › Relay.
 - The demo runs entirely on your iPhone.
 
 If you've chosen to share analytics with app developers in iOS or macOS, Apple may give us anonymous crash reports. That's Apple's setting, under its privacy policy.

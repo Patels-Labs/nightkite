@@ -110,8 +110,10 @@ final class Paired {
 
     /// Forgets the Mac, to pair again (or with another).
     func forget() {
+        let demo = remote?.isDemo == true
         remote?.stop()
         remote = nil
+        guard !demo else { return }  // leaving it touches no pairing: there may be one the Keychain couldn't read yet
         link = nil
         Keychain.delete("mac")
         pairing = .scan

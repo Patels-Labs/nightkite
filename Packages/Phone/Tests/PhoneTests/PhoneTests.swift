@@ -149,8 +149,20 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     #expect(await r.setView("dark", chat: false) == nil)
     let t = try #require(r.session("dark")?.terminal)
     #expect(r.grids[t].map { g in (0..<g.rows).contains { g.text(row: $0).contains("demo terminal") } } == true)
+    guard case let .success(shell) = await r.start(in: 1, agent: .codex, prompt: "", chat: false) else { Issue.record("no terminal"); return }
+    #expect(shell.agent == .codex && !shell.chat && shell.terminal != nil && shell.terminal != t, "a screen of its own")
     #expect(await r.end("flaky") == nil)
     #expect(r.session("flaky")?.state == .ended)
+}
+
+/// Leaving the demo while a reply is still being written must not bring the app down.
+@MainActor @Test func theDemoCanBeLeftMidReply() async throws {
+    var r: Remote? = .demo(beat: .milliseconds(40))
+    _ = await r?.send("Hello", to: "dark")
+    try await Task.sleep(for: .milliseconds(60))  // the words are coming
+    weak let gone = r
+    r = nil
+    try await until { gone == nil }  // it finishes, then goes
 }
 
 /// Claude signed out, against a real loomd and a stand-in `claude`: the chat's turn fails to authenticate, so it shows
