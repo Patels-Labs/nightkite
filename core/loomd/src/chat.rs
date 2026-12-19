@@ -65,9 +65,9 @@ pub struct Chat {
     thinking: Option<(u32, u64)>,
     /// The model's name as people know it ("Opus 5.5"), for the end of a turn.
     model_name: String,
-    /// Claude's models: its id for a model (`claude-opus-5-5`) → (Loom's choice id, name, effort levels).
+    /// Claude's models: its id for a model (`claude-opus-5-5`) → (Nightkite's choice id, name, effort levels).
     resolved: Vec<(String, String, String, Vec<String>)>,
-    /// Slash commands Loom sent itself (`/effort`): their reply and end are kept out of the conversation.
+    /// Slash commands Nightkite sent itself (`/effort`): their reply and end are kept out of the conversation.
     quiet: u32,
     /// Images for the message an ended session starts again with.
     pub next_images: Vec<ChatImage>,
@@ -82,7 +82,7 @@ struct Wanted {
     mode: Option<String>,
 }
 
-/// Claude Code's permission modes Loom offers, in its words.
+/// Claude Code's permission modes Nightkite offers, in its words.
 const CLAUDE_MODES: [(&str, &str, &str); 4] = [
     ("default", "Ask before edits", "Asks before each edit and command"),
     ("acceptEdits", "Accept edits", "Edits files without asking; asks before commands"),
@@ -90,7 +90,7 @@ const CLAUDE_MODES: [(&str, &str, &str); 4] = [
     ("auto", "Auto", "Asks only before risky or irreversible actions"),
 ];
 
-/// Claude's effort levels, after Auto (its own default, chosen with `/effort auto`; Loom's empty choice).
+/// Claude's effort levels, after Auto (its own default, chosen with `/effort auto`; Nightkite's empty choice).
 fn auto_first(levels: &[String]) -> Vec<ChatChoice> {
     if levels.is_empty() {
         return vec![];
@@ -203,7 +203,7 @@ impl Chat {
             }
             // One block per message: the whole of what just streamed, or a tool call.
             "assistant" => {
-                // The reply to a command Loom sent itself (`/effort`) isn't part of the conversation.
+                // The reply to a command Nightkite sent itself (`/effort`) isn't part of the conversation.
                 if self.quiet > 0 && v["message"]["model"] == "<synthetic>" {
                     return None;
                 }
@@ -305,7 +305,7 @@ impl Chat {
                 Some((SessionState::NeedsYou, hooks::asks(&tool, Some(&input))))
             }
             "result" => {
-                // The end of a command Loom sent itself: not a turn.
+                // The end of a command Nightkite sent itself: not a turn.
                 if self.quiet > 0 && v["num_turns"].as_u64() == Some(0) {
                     self.quiet -= 1;
                     return None;
@@ -635,7 +635,7 @@ impl Chat {
         if self.acp.is_some() { self.acp_interrupt() } else { vec![interrupt_line(&crate::store::uuid())] }
     }
 
-    /// Who's talking, for what Loom says about it.
+    /// Who's talking, for what Nightkite says about it.
     pub fn agent_name(&self) -> String {
         self.acp.as_ref().map_or("Claude".into(), |a| a.name.clone())
     }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Loom's wire protocol between `loomd` and its clients (the app, the `loom` CLI, later Relay devices).
+//! Nightkite's wire protocol between `loomd` and its clients (the app, the `loom` CLI, later Relay devices).
 //!
 //! Frame: `u32 len | u8 kind | u32 channel | payload`, little-endian, `len` = payload bytes, at most 1 MiB.
 //! Control frames carry JSON ([`ClientMsg`], [`DaemonMsg`]). Input frames carry raw bytes for a terminal.
@@ -264,7 +264,7 @@ pub enum DaemonMsg {
         archived: Option<bool>,
         hits: Vec<SearchHit>,
     },
-    /// The ACP agents Loom can start, those it knows and those you added: sent on `Subscribe` and when it changes.
+    /// The ACP agents Nightkite can start, those it knows and those you added: sent on `Subscribe` and when it changes.
     Agents { agents: Vec<AcpAgent> },
     /// The daemon's settings: sent on `Subscribe` (not necessarily after its `State`), and to every subscriber when
     /// one changes.
@@ -297,7 +297,7 @@ pub enum DaemonMsg {
         #[serde(default)]
         problem: Option<String>,
     },
-    /// A pairing code, for a QR code: `loom://pair?key=…&secret=…`, then `&port=…&hosts=…` to reach the Mac directly
+    /// A pairing code, for a QR code: `nightkite://pair?key=…&secret=…`, then `&port=…&hosts=…` to reach the Mac directly
     /// and `&relay=token@host:port` through its relay server. Good once, until `expires` (Unix seconds).
     RelayOffer { url: String, expires: u64 },
     /// A device used the pairing code. Accept (`RelayConfirm`) only if it shows the same `digits`.
@@ -539,7 +539,7 @@ pub enum Agent {
     Acp,
 }
 
-/// An ACP agent Loom can start: one it knows, or one you added. `command` is the line that starts it in ACP mode.
+/// An ACP agent Nightkite can start: one it knows, or one you added. `command` is the line that starts it in ACP mode.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpAgent {
@@ -552,7 +552,7 @@ pub struct AcpAgent {
     /// Where its program is on the PATH, once looked for; None when it isn't there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub found: Option<String>,
-    /// How to install it, for one Loom knows.
+    /// How to install it, for one Nightkite knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install: Option<String>,
 }

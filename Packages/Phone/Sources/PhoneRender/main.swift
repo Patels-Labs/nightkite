@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // `swift run PhoneRender [out-dir]`: draws each phone screen at 390×844, light and dark, with the design's sample
-// sessions, to PNGs, so they can be checked against the design's "Loom on iPhone" boards without a phone.
+// sessions, to PNGs, so they can be checked against the design's "Nightkite on iPhone" boards without a phone.
 // Captures its own windows (glass and all) when it may; otherwise draws the view tree (no glass).
 import AppKit
 import Phone

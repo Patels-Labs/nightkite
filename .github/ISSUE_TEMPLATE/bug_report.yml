@@ -1,17 +1,17 @@
 name: Report a problem
-description: Something in Loom doesn't work as it should.
+description: Something in Nightkite doesn't work as it should.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time. Help › Report a Problem… in Loom fills in the versions for you.
+        Thanks for taking the time. Help › Report a Problem… in Nightkite fills in the versions for you.
         Please don't paste tokens, keys or private code.
   - type: textarea
     id: what
     attributes:
       label: What happened
-      description: What you did, what you expected, and what Loom did instead.
+      description: What you did, what you expected, and what Nightkite did instead.
       placeholder: "I started a Claude Code chat in my project, sent a message, and…"
     validations:
       required: true
@@ -44,10 +44,10 @@ body:
       label: Agent and its version
       placeholder: "Claude Code 2.1.322 (claude --version), or the ACP agent's name"
   - type: input
-    id: loom-version
+    id: nightkite-version
     attributes:
-      label: Loom version
-      placeholder: "Loom › About Loom"
+      label: Nightkite version
+      placeholder: "Nightkite › About Nightkite"
     validations:
       required: true
   - type: input
@@ -60,4 +60,4 @@ body:
     id: logs
     attributes:
       label: Anything else
-      description: Screenshots, or the end of the log from Console.app (search for "loom"). Check it for anything private first.
+      description: Screenshots, or the end of the log from Console.app (search for "nightkite"). Check it for anything private first.

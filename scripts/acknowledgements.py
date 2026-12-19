@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Writes Sources/Loom/Settings/Acknowledgements.json: every crate built into loomd (normal dependencies, not dev or
+"""Writes Sources/Nightkite/Settings/Acknowledgements.json: every crate built into loomd (normal dependencies, not dev or
 build ones), with its licence and home, for Settings → About → Acknowledgements. build.sh runs it, so it stays true."""
 import json, subprocess, sys
 from pathlib import Path
@@ -29,7 +29,7 @@ for i in sorted(shipped(loomd) - ours, key=lambda i: (pkgs[i]["name"], pkgs[i]["
     p = pkgs[i]
     crates.append({"name": p["name"], "version": p["version"], "license": p.get("license") or "See its repository",
                    "url": p.get("repository") or p.get("homepage") or f"https://crates.io/crates/{p['name']}", "direct": i in direct})
-out = root / "Sources/Loom/Settings/Acknowledgements.json"
+out = root / "Sources/Nightkite/Settings/Acknowledgements.json"
 text = json.dumps({"crates": crates}, indent=1, ensure_ascii=False) + "\n"
 if "--check" in sys.argv:
     sys.exit(0 if out.exists() and out.read_text() == text else "Acknowledgements.json is stale: run scripts/acknowledgements.py")

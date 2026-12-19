@@ -27,10 +27,10 @@ pub struct Mac {
     pub relay: Option<loom_relay::Server>,
 }
 
-/// Reads a `loom://pair?key=…&secret=…&port=…&hosts=…&relay=…` link: the Mac, and the one-time secret if it has
-/// one (a link kept after pairing needn't).
+/// Reads a `nightkite://pair?key=…&secret=…&port=…&hosts=…&relay=…` link: the Mac, and the one-time secret if it has
+/// one (a link kept after pairing needn't). A device paired before the app was renamed kept a `loom://` one.
 pub fn parse(link: &str) -> Result<(Mac, Option<[u8; 32]>), String> {
-    let query = link.strip_prefix("loom://pair?").ok_or("not a Loom pairing link")?;
+    let query = ["nightkite", "loom"].iter().find_map(|s| link.strip_prefix(s)?.strip_prefix("://pair?")).ok_or("not a Nightkite pairing link")?;
     let (mut key, mut secret, mut port, mut hosts, mut relay) = (None, None, None, Vec::new(), None);
     for pair in query.split('&') {
         let (k, v) = pair.split_once('=').ok_or("a broken pairing link")?;
@@ -41,7 +41,7 @@ pub fn parse(link: &str) -> Result<(Mac, Option<[u8; 32]>), String> {
             "port" => port = Some(v.parse::<u16>().ok().filter(|p| *p != 0).ok_or("a broken pairing link")?),
             "hosts" => hosts = v.split(',').filter(|h| !h.is_empty()).map(|h| h.parse::<IpAddr>().map_err(|_| "a broken pairing link")).collect::<Result<_, _>>()?,
             "relay" => relay = Some(v.parse::<loom_relay::Server>()?),
-            _ => {} // from a newer Loom
+            _ => {} // from a newer Nightkite
         }
     }
     let key = key.ok_or("a pairing link without the Mac's key")?;
@@ -125,7 +125,7 @@ fn refusal(pairing: bool) -> &'static str {
 type Path = (quinn::Connection, quinn::SendStream, quinn::RecvStream, Via, Option<quinn::Endpoint>);
 
 /// The Mac's own addresses at once (the first to answer wins), then its relay server.
-/// ponytail: the race is won by the first QUIC connection, not the first handshake, so another Loom Mac that now
+/// ponytail: the race is won by the first QUIC connection, not the first handshake, so another Nightkite Mac that now
 /// has one of these addresses wins it and the handshake fails; fall back to the relay then if that shows.
 async fn reach(mac: &Mac) -> io::Result<Path> {
     let mut why = Vec::new();
@@ -295,17 +295,19 @@ mod tests {
     #[test]
     fn pairing_links_read_strictly() {
         let k = "ab".repeat(32);
-        let (mac, secret) = parse(&format!("loom://pair?key={k}&secret={}&port=7347&hosts=192.168.1.20,100.64.0.1", "01".repeat(32))).unwrap();
+        let (mac, secret) = parse(&format!("nightkite://pair?key={k}&secret={}&port=7347&hosts=192.168.1.20,100.64.0.1", "01".repeat(32))).unwrap();
         assert_eq!((mac.port, mac.hosts.len(), mac.relay.is_none(), secret), (Some(7347), 2, true, Some([1; 32])));
-        let (mac, secret) = parse(&format!("loom://pair?key={k}&relay=0123456789abcdef@relay.example.com:9")).unwrap();
+        let (mac, secret) = parse(&format!("nightkite://pair?key={k}&relay=0123456789abcdef@relay.example.com:9")).unwrap();
         assert_eq!((mac.relay.unwrap().port, secret), (9, None), "kept after pairing: no secret");
+        let old = parse(&format!("loom://pair?key={k}&port=7347&hosts=192.168.1.20")).unwrap().0;
+        assert_eq!(old.port, Some(7347), "kept from before the rename");
         assert!(parse("https://example.com").is_err());
-        assert!(parse(&format!("loom://pair?key={k}")).is_err(), "no way to reach it");
-        assert!(parse("loom://pair?key=zz&port=1&hosts=1.2.3.4").is_err());
-        assert!(parse(&format!("loom://pair?key={k}&port=1&hosts=not-an-ip")).is_err());
-        assert!(parse(&format!("loom://pair?key={k}&port=0&hosts=1.2.3.4")).is_err());
+        assert!(parse(&format!("nightkite://pair?key={k}")).is_err(), "no way to reach it");
+        assert!(parse("nightkite://pair?key=zz&port=1&hosts=1.2.3.4").is_err());
+        assert!(parse(&format!("nightkite://pair?key={k}&port=1&hosts=not-an-ip")).is_err());
+        assert!(parse(&format!("nightkite://pair?key={k}&port=0&hosts=1.2.3.4")).is_err());
         let many = (1..=9).map(|i| format!("10.0.0.{i}")).collect::<Vec<_>>().join(",");
-        assert!(parse(&format!("loom://pair?key={k}&port=1&hosts={many}")).is_err(), "a few addresses, not thousands");
+        assert!(parse(&format!("nightkite://pair?key={k}&port=1&hosts={many}")).is_err(), "a few addresses, not thousands");
     }
 
     #[test]

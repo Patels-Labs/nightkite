@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Renders Loom's opening sound, in step with the kite (Sources/Loom/Welcome/Intro.swift):
+// Renders Nightkite's opening sound, in step with the kite (Sources/Nightkite/Welcome/Intro.swift):
 //
 //   swift scripts/opening-sound.swift /tmp/opening.wav
-//   afconvert -f m4af -d aac -b 192000 /tmp/opening.wav Sources/Loom/Welcome/Opening.m4a
+//   afconvert -f m4af -d aac -b 192000 /tmp/opening.wav Sources/Nightkite/Welcome/Opening.m4a
 //
 // Everything is synthesised here, nothing sampled: warm, bright and soft, never dark. A cue per thing on screen, at
 // Intro's times: a warm major pad breathing in as the night falls; a soft chime as the kite clears the clouds (0.95 s)

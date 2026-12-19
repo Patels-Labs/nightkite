@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import SwiftUI
 
-/// The phone's tokens, from the design's "Loom on iPhone" boards: Glass & Motion at the phone's sizes (17 pt text,
+/// The phone's tokens, from the design's "Nightkite on iPhone" boards: Glass & Motion at the phone's sizes (17 pt text,
 /// 44 pt targets, the grouped-list ground with white cards).
 public enum P {
     // Colours: each a light and a dark value.

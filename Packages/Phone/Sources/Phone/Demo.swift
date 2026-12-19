@@ -2,7 +2,7 @@
 import Foundation
 import Shuttle
 
-/// A made-up Mac, to look around before pairing (and for App Review, who have no Mac running Loom). It holds sample
+/// A made-up Mac, to look around before pairing (and for App Review, who have no Mac running Nightkite). It holds sample
 /// sessions and answers what the app asks of a real one, on this iPhone: nothing is sent anywhere, and it says it's a
 /// demo wherever a real agent would have replied.
 @MainActor final class DemoMac {

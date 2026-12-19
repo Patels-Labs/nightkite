@@ -70,8 +70,8 @@ struct Client {
 }
 
 /// A stand-in for an ACP agent (agentclientprotocol.com): until `$FAKE_OK` exists it needs signing in; then a prompt
-/// streams a reply, runs a command it asks permission for, keeps a plan, and ends the turn. It asks Loom for a file
-/// once (Loom said it has none: it must refuse). It logs what it's sent.
+/// streams a reply, runs a command it asks permission for, keeps a plan, and ends the turn. It asks Nightkite for a file
+/// once (Nightkite said it has none: it must refuse). It logs what it's sent.
 const FAKE_ACP: &str = r#"#!/usr/bin/env python3
 import json, os, sys
 log = open(os.environ["FAKE_LOG"], "a")
@@ -955,7 +955,7 @@ fn an_acp_agent_signs_in_chats_asks_and_resumes() {
     assert!(sent.contains(r#""id":900"#) && sent.contains("-32601"), "a file read is refused: {sent}");
     assert!(sent.contains(r#""fs":{"readTextFile":false"#), "no file system offered");
 
-    // Ended and picked up again: its own id, resumed without a replay (Loom still shows it).
+    // Ended and picked up again: its own id, resumed without a replay (Nightkite still shows it).
     let DaemonMsg::State { sessions, .. } = c.request(80, ClientMsg::Subscribe) else { panic!() };
     assert_eq!(sessions.iter().find(|x| x.id == s.id).and_then(|x| x.acp_session.as_deref()), Some("agent-sess-1"), "its own id, kept");
     c.request(8, ClientMsg::EndSession { id: s.id.clone() });

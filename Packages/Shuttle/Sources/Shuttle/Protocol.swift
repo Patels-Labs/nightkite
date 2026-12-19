@@ -50,7 +50,7 @@ public enum Wire {
 
 public enum Agent: String, Codable, Sendable, CaseIterable { case shell, claude, codex, acp }
 
-/// An ACP agent Loom can start (core/loom-proto `AcpAgent`): one it knows, or one you added.
+/// An ACP agent Nightkite can start (core/loom-proto `AcpAgent`): one it knows, or one you added.
 public struct AcpAgent: Codable, Sendable, Equatable, Hashable, Identifiable {
     public let id: String
     public let name: String
@@ -60,7 +60,7 @@ public struct AcpAgent: Codable, Sendable, Equatable, Hashable, Identifiable {
     public let custom: Bool
     /// Where its program is; nil when not found (or not looked for yet).
     public let found: String?
-    /// How to install it, for one Loom knows.
+    /// How to install it, for one Nightkite knows.
     public let install: String?
 
     public init(id: String, name: String, command: String, custom: Bool = false, found: String? = nil, install: String? = nil) {
@@ -547,7 +547,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case peek(id: UInt32, lines: [String])
     case found(query: String, archived: Bool?, hits: [SearchHit])
     case prefs(archiveAfter: UInt32, agentPaths: [Agent: String])
-    /// The ACP agents Loom can start.
+    /// The ACP agents Nightkite can start.
     case agents([AcpAgent])
     /// Claude's rate limits as last reported; `updated` 0 with none: never yet.
     case limits([Limit], updated: UInt64)
@@ -637,7 +637,7 @@ public struct Reply: Sendable, Decodable {
         if let r = try? JSONDecoder().decode(Reply.self, from: data) {
             self = r
         } else if let req = (try? JSONDecoder().decode(Req.self, from: data))?.req {
-            self.init(req: req, msg: .error("Unreadable reply from Loom’s core"))
+            self.init(req: req, msg: .error("Unreadable reply from Nightkite’s core"))
         } else {
             return nil
         }

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The ACP agents Loom can start: those it knows (Antigravity first) and those you added by their command line.
+//! The ACP agents Nightkite can start: those it knows (Antigravity first) and those you added by their command line.
 //! Each is looked for on the PATH as the login shell that starts it sees it.
 
 use std::collections::HashMap;
 
 use loom_proto::AcpAgent;
 
-/// The ACP agents Loom knows: (id, name, the line that starts it in ACP mode, how to install it).
+/// The ACP agents Nightkite knows: (id, name, the line that starts it in ACP mode, how to install it).
 const KNOWN: &[(&str, &str, &str, &str)] = &[
     ("antigravity", "Antigravity", "agy acp", "curl -fsSL https://antigravity.google/cli/install.sh | bash"),
     ("gemini", "Gemini CLI", "gemini --acp", "npm install -g @google/gemini-cli"),

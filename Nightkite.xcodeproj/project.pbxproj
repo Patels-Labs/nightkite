@@ -1,0 +1,657 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		00524F7620B570FA5C6D7864 /* NightkitePreview.icon in Resources */ = {isa = PBXBuildFile; fileRef = 472A7E38DBB86F0FF3FF918C /* NightkitePreview.icon */; };
+		63327F0703C929C0FA17A1E3 /* Shuttle in Frameworks */ = {isa = PBXBuildFile; productRef = CF6AEED2FE1CF87AD48591F9 /* Shuttle */; };
+		7220BF7B8245F25DACC167E6 /* Shuttle in Frameworks */ = {isa = PBXBuildFile; productRef = 40F2D3B95FAE29BB5F5641D7 /* Shuttle */; };
+		8666DE104BEDB3F1CD6226F9 /* Kite in Frameworks */ = {isa = PBXBuildFile; productRef = 87CCD5C25F0436D78F301DD9 /* Kite */; };
+		94A68DBC407A4C548D94A7EA /* NightkiteDev.icon in Resources */ = {isa = PBXBuildFile; fileRef = F27EFB656A72652DDE6CB85C /* NightkiteDev.icon */; };
+		A7651495275CEE0BEFDBFF5E /* LoomKit in Frameworks */ = {isa = PBXBuildFile; productRef = A6225E6D8D6A933527E276CD /* LoomKit */; };
+		BBE1E719044C15126528CB4C /* Nightkite.icon in Resources */ = {isa = PBXBuildFile; fileRef = 7DF8B5C12045F6FDDFF40C38 /* Nightkite.icon */; };
+		CC34AB82F981B997BC68154D /* Phone in Frameworks */ = {isa = PBXBuildFile; productRef = 25EF39E487330E86CC07855E /* Phone */; };
+		D4932160DBFEFB436241F54D /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 03B593ADDDE0D74734C90F65 /* Sparkle */; };
+		E0FE3B87A30A828139083332 /* Nightkite.icon in Resources */ = {isa = PBXBuildFile; fileRef = 7DF8B5C12045F6FDDFF40C38 /* Nightkite.icon */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		472A7E38DBB86F0FF3FF918C /* NightkitePreview.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = NightkitePreview.icon; sourceTree = "<group>"; };
+		5AF0ED9F23E6D6BB6F2F0E55 /* Shuttle */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Shuttle; path = Packages/Shuttle; sourceTree = SOURCE_ROOT; };
+		5EF02E038A1880D4C2AE6FEE /* NightkitePhone.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NightkitePhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7DF8B5C12045F6FDDFF40C38 /* Nightkite.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Nightkite.icon; sourceTree = "<group>"; };
+		8F4EB34853882F14B449DCB1 /* LoomKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LoomKit; path = Packages/LoomKit; sourceTree = SOURCE_ROOT; };
+		D9E1D384F35F0789C28EB752 /* Phone */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Phone; path = Packages/Phone; sourceTree = SOURCE_ROOT; };
+		DC0B1BB058E48C83D11E71B3 /* Nightkite.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nightkite.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F27EFB656A72652DDE6CB85C /* NightkiteDev.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = NightkiteDev.icon; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		6B27673E3C7F3F1231CCA79C /* Nightkite */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			name = Nightkite;
+			path = Nightkite;
+			sourceTree = "<group>";
+		};
+		8B8C1DCF13A6A3EF52C84CB2 /* NightkitePhone */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {
+			};
+			explicitFolders = (
+			);
+			name = NightkitePhone;
+			path = NightkitePhone;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A0CDB3D4E5D1631C4AB7E59E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CC34AB82F981B997BC68154D /* Phone in Frameworks */,
+				7220BF7B8245F25DACC167E6 /* Shuttle in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D2722AB43B948B8A26A28055 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				63327F0703C929C0FA17A1E3 /* Shuttle in Frameworks */,
+				8666DE104BEDB3F1CD6226F9 /* Kite in Frameworks */,
+				A7651495275CEE0BEFDBFF5E /* LoomKit in Frameworks */,
+				D4932160DBFEFB436241F54D /* Sparkle in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		22B500C18229D7B8078FA17B /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				7DF8B5C12045F6FDDFF40C38 /* Nightkite.icon */,
+				F27EFB656A72652DDE6CB85C /* NightkiteDev.icon */,
+				472A7E38DBB86F0FF3FF918C /* NightkitePreview.icon */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		5D1E093EDFBE22B222E6E854 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				6B27673E3C7F3F1231CCA79C /* Nightkite */,
+				8B8C1DCF13A6A3EF52C84CB2 /* NightkitePhone */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		70241913DEC215E940EC86C8 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				8F4EB34853882F14B449DCB1 /* LoomKit */,
+				D9E1D384F35F0789C28EB752 /* Phone */,
+				5AF0ED9F23E6D6BB6F2F0E55 /* Shuttle */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		7EA6474B4BFC06AE867C10F6 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				DC0B1BB058E48C83D11E71B3 /* Nightkite.app */,
+				5EF02E038A1880D4C2AE6FEE /* NightkitePhone.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A23209AB23698C00AFE91951 = {
+			isa = PBXGroup;
+			children = (
+				70241913DEC215E940EC86C8 /* Packages */,
+				22B500C18229D7B8078FA17B /* Resources */,
+				5D1E093EDFBE22B222E6E854 /* Sources */,
+				7EA6474B4BFC06AE867C10F6 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		316483BE45FAE0506B0B40F7 /* NightkitePhone */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1802A77DFC035D8E36D9DFCD /* Build configuration list for PBXNativeTarget "NightkitePhone" */;
+			buildPhases = (
+				A21BA2D59956121F4536AE4F /* Build loom-remote */,
+				510A0EAD7A0C2377CFED96F8 /* Sources */,
+				9B029545318D7C38D3B6011F /* Resources */,
+				A0CDB3D4E5D1631C4AB7E59E /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				8B8C1DCF13A6A3EF52C84CB2 /* NightkitePhone */,
+			);
+			name = NightkitePhone;
+			packageProductDependencies = (
+				25EF39E487330E86CC07855E /* Phone */,
+				40F2D3B95FAE29BB5F5641D7 /* Shuttle */,
+			);
+			productName = NightkitePhone;
+			productReference = 5EF02E038A1880D4C2AE6FEE /* NightkitePhone.app */;
+			productType = "com.apple.product-type.application";
+		};
+		3CB8BA532847DAACC6B7DA21 /* Nightkite */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E814AE9B9BB84D33E9117E71 /* Build configuration list for PBXNativeTarget "Nightkite" */;
+			buildPhases = (
+				8FB64EDA892DDC4499C10C06 /* Render icon previews */,
+				6D86C633E7A1EF7137A9B9BE /* Sources */,
+				7F7993B32643EED7BB825891 /* Build loomd */,
+				4BE782C581A83E9D1CD4C678 /* Resources */,
+				D2722AB43B948B8A26A28055 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				6B27673E3C7F3F1231CCA79C /* Nightkite */,
+			);
+			name = Nightkite;
+			packageProductDependencies = (
+				CF6AEED2FE1CF87AD48591F9 /* Shuttle */,
+				87CCD5C25F0436D78F301DD9 /* Kite */,
+				A6225E6D8D6A933527E276CD /* LoomKit */,
+				03B593ADDDE0D74734C90F65 /* Sparkle */,
+			);
+			productName = Nightkite;
+			productReference = DC0B1BB058E48C83D11E71B3 /* Nightkite.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		1A5535698A168F32A1A94830 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					316483BE45FAE0506B0B40F7 = {
+						DevelopmentTeam = XS64NY3897;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = AD4622AC0B1FF604788B7239 /* Build configuration list for PBXProject "Nightkite" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = A23209AB23698C00AFE91951;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				1C981872C8B1DC8F28FAECF7 /* XCRemoteSwiftPackageReference "Sparkle" */,
+				93C58CCF090622611F458940 /* XCLocalSwiftPackageReference "Packages/LoomKit" */,
+				7A7C164BBA72AB0771036198 /* XCLocalSwiftPackageReference "Packages/Phone" */,
+				FFBA88EC30FEF7F5C35F196C /* XCLocalSwiftPackageReference "Packages/Shuttle" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 7EA6474B4BFC06AE867C10F6 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				3CB8BA532847DAACC6B7DA21 /* Nightkite */,
+				316483BE45FAE0506B0B40F7 /* NightkitePhone */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4BE782C581A83E9D1CD4C678 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BBE1E719044C15126528CB4C /* Nightkite.icon in Resources */,
+				94A68DBC407A4C548D94A7EA /* NightkiteDev.icon in Resources */,
+				00524F7620B570FA5C6D7864 /* NightkitePreview.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9B029545318D7C38D3B6011F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E0FE3B87A30A828139083332 /* Nightkite.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		7F7993B32643EED7BB825891 /* Build loomd */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build loomd";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$CONFIGURATION\" = Release ]; then P=release; F=--release; else P=debug; F=; fi\ncargo build --locked -q -p loomd $F\nH=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers\"\nmkdir -p \"$H\"\ncp \"target/$P/loomd\" \"$H/\"\nif [ \"$CODE_SIGNING_ALLOWED\" = YES ]; then codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$H/loomd\"; fi\n";
+		};
+		8FB64EDA892DDC4499C10C06 /* Render icon previews */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Render icon previews";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nI=\"$DEVELOPER_DIR/../Applications/Icon Composer.app/Contents/Executables/ictool\"\nO=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/IconPreviews\"\nrm -rf \"$O\"; mkdir -p \"$O\"   # nothing left from an older build ships\nfor n in Nightkite NightkitePreview NightkiteDev; do\n  \"$I\" \"$PROJECT_DIR/Resources/$n.icon\" --export-image --output-file \"$O/$n.png\" --platform macOS --rendition Default --width 256 --height 256 --scale 2 > /dev/null\ndone\n";
+		};
+		A21BA2D59956121F4536AE4F /* Build loom-remote */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build loom-remote";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$PLATFORM_NAME\" = iphonesimulator ]; then T=aarch64-apple-ios-sim; else T=aarch64-apple-ios; fi\nrustup target list --installed | grep -qx \"$T\" || { echo \"error: run: rustup target add $T\"; exit 1; }\n# Xcode's iOS SDK settings would make cargo build its host-side build scripts for the phone.\nenv -u SDKROOT -u PLATFORM_NAME IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked -q -p loom-remote --release --target \"$T\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		510A0EAD7A0C2377CFED96F8 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6D86C633E7A1EF7137A9B9BE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		50E96B9249ED43F518C36011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		51AA891C61185AD22B66A10F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "Nightkite NightkitePreview NightkiteDev";
+				ASSETCATALOG_COMPILER_APPICON_NAME = NightkiteDev;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = XS64NY3897;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Resources/Nightkite-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Nightkite;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Heet Patel · Apache License 2.0";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.heetpatel.nightkite;
+				PRODUCT_NAME = Nightkite;
+				SDKROOT = macosx;
+				SPARKLE_PUBLIC_KEY = "";
+			};
+			name = Debug;
+		};
+		7676C993AF471106B8C1B5A6 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		7CC79FE1C57B6778B02AD930 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Nightkite;
+				CODE_SIGN_ENTITLEMENTS = Resources/NightkitePhone.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = XS64NY3897;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/core/loom-remote/include";
+				INFOPLIST_FILE = "Resources/NightkitePhone-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios/release";
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios-sim/release";
+				OTHER_LDFLAGS = (
+					"-lloom_remote",
+					"-framework",
+					Security,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.heetpatel.nightkite.phone;
+				PRODUCT_NAME = Nightkite;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Sources/NightkitePhone/LoomRemote.h;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		8963627C961B15B7DEFA3535 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "Nightkite NightkitePreview NightkiteDev";
+				ASSETCATALOG_COMPILER_APPICON_NAME = Nightkite;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Resources/Nightkite-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Nightkite;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Heet Patel · Apache License 2.0";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.heetpatel.nightkite;
+				PRODUCT_NAME = Nightkite;
+				SDKROOT = macosx;
+				SPARKLE_PUBLIC_KEY = "6xvcDp0wDE7+cgQN+zA/mg7NUFlUFwHJ3mYuMzjU4xc=";
+			};
+			name = Release;
+		};
+		D56707BB15280A52FFD74A82 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Nightkite;
+				CODE_SIGN_ENTITLEMENTS = Resources/NightkitePhone.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				DEAD_CODE_STRIPPING = YES;
+				DEVELOPMENT_TEAM = XS64NY3897;
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/core/loom-remote/include";
+				INFOPLIST_FILE = "Resources/NightkitePhone-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios/release";
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios-sim/release";
+				OTHER_LDFLAGS = (
+					"-lloom_remote",
+					"-framework",
+					Security,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.heetpatel.nightkite.phone;
+				PRODUCT_NAME = Nightkite;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = Sources/NightkitePhone/LoomRemote.h;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1802A77DFC035D8E36D9DFCD /* Build configuration list for PBXNativeTarget "NightkitePhone" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7CC79FE1C57B6778B02AD930 /* Debug */,
+				D56707BB15280A52FFD74A82 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		AD4622AC0B1FF604788B7239 /* Build configuration list for PBXProject "Nightkite" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7676C993AF471106B8C1B5A6 /* Debug */,
+				50E96B9249ED43F518C36011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E814AE9B9BB84D33E9117E71 /* Build configuration list for PBXNativeTarget "Nightkite" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				51AA891C61185AD22B66A10F /* Debug */,
+				8963627C961B15B7DEFA3535 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		7A7C164BBA72AB0771036198 /* XCLocalSwiftPackageReference "Packages/Phone" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/Phone;
+		};
+		93C58CCF090622611F458940 /* XCLocalSwiftPackageReference "Packages/LoomKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/LoomKit;
+		};
+		FFBA88EC30FEF7F5C35F196C /* XCLocalSwiftPackageReference "Packages/Shuttle" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/Shuttle;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		1C981872C8B1DC8F28FAECF7 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.10.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		03B593ADDDE0D74734C90F65 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 1C981872C8B1DC8F28FAECF7 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+		25EF39E487330E86CC07855E /* Phone */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Phone;
+		};
+		40F2D3B95FAE29BB5F5641D7 /* Shuttle */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Shuttle;
+		};
+		87CCD5C25F0436D78F301DD9 /* Kite */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Kite;
+		};
+		A6225E6D8D6A933527E276CD /* LoomKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LoomKit;
+		};
+		CF6AEED2FE1CF87AD48591F9 /* Shuttle */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Shuttle;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 1A5535698A168F32A1A94830 /* Project object */;
+}

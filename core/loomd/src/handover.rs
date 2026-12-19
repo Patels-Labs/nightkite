@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Handover on update: a new loomd (`--takeover`) takes the running terminals from the old one, so updating Loom
+//! Handover on update: a new loomd (`--takeover`) takes the running terminals from the old one, so updating Nightkite
 //! doesn't end anyone's agents. The old daemon parks its terminals and passes the new one, over its own socket,
 //! the socket's lock, the listening socket and each terminal's PTY master (`SCM_RIGHTS`), then exits without
 //! hanging up. Programs keep running with the same pid; the new daemon puts each screen back and nudges the program
@@ -9,7 +9,7 @@
 //! (checked before hello), the reply a control frame of JSON [`Manifest`], then one message per fd (one byte each),
 //! then the new daemon's ack, `k`. A daemon that doesn't know it answers with an error; the new one stops it the
 //! old way (chats and terminals end).
-//! ponytail: chat sessions don't move (their pipes close with the old daemon); they end as "Loom's core restarted"
+//! ponytail: chat sessions don't move (their pipes close with the old daemon); they end as "Nightkite's core restarted"
 //! and start again with their conversation on the next message. A chat mid-turn loses that turn.
 
 use std::io::{self, Read, Write};

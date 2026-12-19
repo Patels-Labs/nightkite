@@ -1,10 +1,10 @@
 #!/bin/zsh
 # SPDX-License-Identifier: Apache-2.0
-# Loom's CI, run on this Mac instead of a GitHub macOS runner (the repo stays private; no runner minutes).
+# Nightkite's CI, run on this Mac instead of a GitHub macOS runner (the repo stays private; no runner minutes).
 # Same jobs as Glint/Cubby's dmg.yml:
 #   ./build.sh           test + build Rust and Release app, sign (Apple Development, else ad hoc), self-test both
 #   ./build.sh run       the same, then launch it
-#   ./build.sh release   Developer ID + hardened runtime, self-test, DMG, notarize, staple → build/Loom-<version>.dmg,
+#   ./build.sh release   Developer ID + hardened runtime, self-test, DMG, notarize, staple → build/Nightkite-<version>.dmg,
 #                        then the Sparkle appcast and release notes (build/appcast.xml, build/notes.md)
 #   PUBLISH=1 ./build.sh release   …and creates the GitHub release v<version> with the DMG and appcast
 # Notarization uses the notarytool keychain profile "notary" (same as Glint); override with NOTARY_PROFILE.
@@ -18,22 +18,22 @@ MODE="${1:-}"
 cargo test --locked --workspace -q
 cargo build --locked -p loomd -q
 python3 scripts/acknowledgements.py --check   # Settings → Acknowledgements lists what loomd really ships
-# Every source file says its license: Loom's Apache-2.0, LoomKit's and loom-relay's (their own repos) MIT.
+# Every source file says its license: Nightkite's Apache-2.0, LoomKit's and loom-relay's (their own repos) MIT.
 spdx() { (cd "$1" && git ls-files '*.swift' '*.rs' '*.metal' '*.sh' '*.py' '*.h' ':!Packages/LoomKit' ':!core/loom-relay' | xargs grep -L "SPDX-License-Identifier: $2" | sed "s|^|$1/|") || true; }
 MISSING=$(spdx . Apache-2.0; spdx Packages/LoomKit MIT; spdx core/loom-relay MIT)
 [[ -z "$MISSING" ]] || { echo "Add a 'SPDX-License-Identifier' comment line (Apache-2.0, or MIT in LoomKit and loom-relay) to:"$'\n'"$MISSING" >&2; exit 1; }
 swift test --package-path Packages/Shuttle -q 2>&1 | grep -E "error|failed|passed after" | tail -3
 swift test --package-path Packages/Phone -q 2>&1 | grep -E "error|failed|passed after" | tail -3   # the iPhone app's model, against a real loomd
 
-[[ project.yml -nt Loom.xcodeproj/project.pbxproj ]] && xcodegen -q
-xcodebuild -project Loom.xcodeproj -scheme Loom -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' \
+[[ project.yml -nt Nightkite.xcodeproj/project.pbxproj ]] && xcodegen -q
+xcodebuild -project Nightkite.xcodeproj -scheme Nightkite -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' \
   CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
-APP=build/Loom.app
+APP=build/Nightkite.app
 rm -rf "$APP"
-cp -R build/DerivedData/Build/Products/Release/Loom.app "$APP"
+cp -R build/DerivedData/Build/Products/Release/Nightkite.app "$APP"
 # The iPhone app, built for a device (it links the Rust core, built for the phone first). Running it on a phone is
-# Xcode's job: pick the LoomPhone scheme and your iPhone.
-xcodebuild -project Loom.xcodeproj -scheme LoomPhone -configuration Release -derivedDataPath build/PhoneData -destination 'generic/platform=iOS' \
+# Xcode's job: pick the NightkitePhone scheme and your iPhone.
+xcodebuild -project Nightkite.xcodeproj -scheme NightkitePhone -configuration Release -derivedDataPath build/PhoneData -destination 'generic/platform=iOS' \
   CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
 
 # A stable identity keeps permission grants across rebuilds; release needs Developer ID for notarization.
@@ -45,7 +45,7 @@ if [[ "$MODE" == release ]]; then
 else
   SIGN=(codesign --force --sign "${IDENTITY:--}")
 fi
-# Inside out: helpers, then the app. Sparkle's XPC services are only for sandboxed apps, which Loom isn't.
+# Inside out: helpers, then the app. Sparkle's XPC services are only for sandboxed apps, which Nightkite isn't.
 SPK="$APP/Contents/Frameworks/Sparkle.framework"
 rm -rf "$SPK/Versions/B/XPCServices" "$SPK/XPCServices"
 "${SIGN[@]}" "$SPK/Versions/B/Autoupdate" "$SPK/Versions/B/Updater.app"
@@ -54,17 +54,17 @@ rm -rf "$SPK/Versions/B/XPCServices" "$SPK/XPCServices"
 "${SIGN[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
 "$APP/Contents/Helpers/loomd" --self-test
-"$APP/Contents/MacOS/Loom" --self-test
+"$APP/Contents/MacOS/Nightkite" --self-test
 echo "Built $APP (signed: ${IDENTITY:-ad-hoc})"
 
 if [[ "$MODE" == run ]]; then
-  pkill -x Loom || true
+  pkill -x Nightkite || true
   open "$APP"
 fi
 
 if [[ "$MODE" == release ]]; then
   VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")
-  DMG="build/Loom-$VERSION.dmg"
+  DMG="build/Nightkite-$VERSION.dmg"
   scripts/dmg.sh "$APP" "$DMG"
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 
@@ -98,7 +98,7 @@ if [[ "$MODE" == release ]]; then
   fi
   SIGN_UPDATE=build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
   SIG=$("$SIGN_UPDATE" --account loom "$DMG")   # the private key is in the login keychain, account "loom" (generate_keys --account loom)
-  REPO=Patels-Labs/loom
+  REPO=Patels-Labs/nightkite
   TAG="v$VERSION"
   URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")"
   NOTES_MD="release-notes/$VERSION.md"
@@ -109,9 +109,9 @@ if [[ "$MODE" == release ]]; then
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Loom</title>
+    <title>Nightkite</title>
     <item>
-      <title>Loom $VERSION</title>
+      <title>Nightkite $VERSION</title>
       <pubDate>$(LC_ALL=C date -u "+%a, %d %b %Y %H:%M:%S +0000")</pubDate>
       <sparkle:version>$BUILD</sparkle:version>
       <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
@@ -125,7 +125,7 @@ if [[ "$MODE" == release ]]; then
 XML
   echo "Wrote build/appcast.xml and build/notes.md for $TAG"
   if [[ "${PUBLISH:-}" == 1 ]]; then
-    gh release create "$TAG" "$DMG" build/appcast.xml --repo "$REPO" --title "Loom $VERSION" --notes-file build/notes.md
+    gh release create "$TAG" "$DMG" build/appcast.xml --repo "$REPO" --title "Nightkite $VERSION" --notes-file build/notes.md
   else
     echo "To publish: PUBLISH=1 ./build.sh release   (or: gh release create $TAG $DMG build/appcast.xml --notes-file build/notes.md)"
   fi

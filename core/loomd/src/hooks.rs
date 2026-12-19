@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Claude Code tells Loom what it's doing through hooks. Each Claude session gets its own settings (passed with
+//! Claude Code tells Nightkite what it's doing through hooks. Each Claude session gets its own settings (passed with
 //! `--settings`, never written to the user's settings files) that run `loomd hook` on every event. That command
 //! forwards the event to the daemon, which turns it into the session's state.
 
@@ -12,7 +12,7 @@ use std::time::Duration;
 use loom_proto::{ClientMsg, Request, SessionState, PROTOCOL_VERSION};
 use serde_json::{json, Value};
 
-/// The events Loom listens to.
+/// The events Nightkite listens to.
 const EVENTS: [&str; 9] = [
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied", "Notification", "PermissionRequest", "Stop",
 ];

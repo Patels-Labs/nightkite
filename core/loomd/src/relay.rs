@@ -241,7 +241,7 @@ pub fn handle(msg: ClientMsg, daemon: &Shared) -> Result<DaemonMsg, String> {
             unsafe { libc::arc4random_buf(secret.as_mut_ptr().cast(), secret.len()) };
             let expires = now() + OFFER_SECS;
             d.relay.offer = Some(Offer { secret, expires });
-            let mut url = format!("loom://pair?key={}&secret={}", hex(&d.relay.public), hex(&secret));
+            let mut url = format!("nightkite://pair?key={}&secret={}", hex(&d.relay.public), hex(&secret));
             if let Some(bound) = d.relay.bound {
                 let hosts = if bound.ip().is_unspecified() { hosts() } else { vec![bound.ip().to_string()] };
                 url += &format!("&port={}&hosts={}", bound.port(), hosts.join(","));

@@ -48,7 +48,7 @@ pub unsafe extern "C" fn loom_new_key(private_key: *mut u8) {
     unsafe { std::ptr::copy_nonoverlapping(key.as_ptr(), private_key, 32) };
 }
 
-/// Reaches the Mac a `loom://pair` link describes and runs the handshake: pairing (`pair`, with the link's
+/// Reaches the Mac a `nightkite://pair` link describes and runs the handshake: pairing (`pair`, with the link's
 /// one-time secret) or connecting as a paired device (the secret, if any, is ignored). `private_key` is 32 bytes;
 /// `name` is what the Mac shows. Returns the link waiting for the Mac's verdict, with the digits and the way it
 /// went in `out`; or null, with the reason in `out->error`.

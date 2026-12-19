@@ -60,7 +60,7 @@ public struct PairView<Camera: View>: View {
                 .accessibilityLabel("Camera: point it at the pairing code")
             VStack(spacing: 4) {
                 Text("Scan the code on your Mac").font(P.headline)
-                Text("In Loom: Settings › Relay › Show Code. It works once, for 10 minutes.").font(P.sub).foregroundStyle(P.secondary)
+                Text("In Nightkite: Settings › Relay › Show Code. It works once, for 10 minutes.").font(P.sub).foregroundStyle(P.secondary)
             }
             .multilineTextAlignment(.center)
             if let failure { Text(failure).font(P.sub).foregroundStyle(P.removed).multilineTextAlignment(.center) }
