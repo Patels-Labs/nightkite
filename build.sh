@@ -65,12 +65,7 @@ fi
 if [[ "$MODE" == release ]]; then
   VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")
   DMG="build/Loom-$VERSION.dmg"
-  rm -rf build/dmg "$DMG"
-  mkdir -p build/dmg
-  cp -R "$APP" build/dmg/
-  ln -s /Applications build/dmg/Applications
-  hdiutil create -volname Loom -srcfolder build/dmg -ov -format UDZO "$DMG" >/dev/null
-  rm -rf build/dmg
+  scripts/dmg.sh "$APP" "$DMG"
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 
   AUTH=(--keychain-profile "${NOTARY_PROFILE:-notary}")
