@@ -217,10 +217,10 @@ public struct ChatView: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
             // The plan at the top of the same glass (glass under 12 pt apart is one glass).
             if let plan = Block.plan(remote.chats[session.id] ?? [], working: session.state == .working) {
-                PlanList(todos: plan).padding(.bottom, 4).transition(.opacity)
+                PlanList(todos: plan).padding(.horizontal, 12).padding(.top, 8).transition(.opacity)
             }
             // Typing / at the start lists the agent's commands; a tap fills one in.
             if draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) {
@@ -238,7 +238,8 @@ public struct ChatView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.bottom, 4)
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
                 .transition(.opacity)
             }
             if let queued = queued?.text {
@@ -252,8 +253,7 @@ public struct ChatView: View {
                         .buttonStyle(.plain).foregroundStyle(P.secondary).accessibilityLabel("Take it back")
                 }
                 .padding(.leading, 12)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: P.radiusInner, style: .continuous))
-                .padding(.trailing, 10)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))  // the box's 26, less 8
             }
             if !images.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -272,7 +272,8 @@ public struct ChatView: View {
                         }
                     }
                 }
-                .padding(.trailing, 10)
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
             }
             TextField(session.state == .ended ? "Message \(remote.name(of: session)) to pick up where it left off" : "Reply to \(remote.name(of: session))", text: $draft, axis: .vertical)
                 .font(P.body)
@@ -280,22 +281,26 @@ public struct ChatView: View {
                 .lineLimit(1...5)
                 .focused($composing)
                 .onSubmit { send() }
-                .padding(.trailing, 10)
-            HStack(spacing: 2) {
-                #if os(iOS)
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+            HStack(spacing: 0) {
                 if info.images {
-                    PhotosPicker(selection: $picked, maxSelectionCount: 6, matching: .images) {
-                        Image(systemName: "plus").font(.system(size: 17, weight: .medium)).frame(width: P.target, height: P.target)
+                    let plus = Image(systemName: "plus").font(.system(size: 17, weight: .medium)).replyControl()
+                    Group {
+                        #if os(iOS)
+                        PhotosPicker(selection: $picked, maxSelectionCount: 6, matching: .images) { plus }
+                            .buttonStyle(.plain)
+                            .onChange(of: picked) { _, items in Task { await take(items) } }
+                        #else
+                        plus  // the renders on the Mac show it in its place
+                        #endif
                     }
                     .foregroundStyle(P.secondary)
-                    .padding(.leading, -10)
                     .accessibilityLabel("Add photos")
-                    .onChange(of: picked) { _, items in Task { await take(items) } }
                 }
-                #endif
                 if !info.modes.isEmpty {
                     Button { modeOpen = true } label: {
-                        Image(systemName: ModeSheet.symbol(info.mode, info.modes.first { $0.id == info.mode }?.name ?? "")).font(.system(size: 16)).frame(width: P.target, height: P.target)
+                        Image(systemName: ModeSheet.symbol(info.mode, info.modes.first { $0.id == info.mode }?.name ?? "")).font(.system(size: 16)).replyControl()
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(P.secondary)
@@ -305,8 +310,8 @@ public struct ChatView: View {
                     }
                     .accessibilityLabel("Permission mode: \(info.modes.first { $0.id == info.mode }?.name ?? "")")
                 }
-                if let failure { Text(failure).font(P.foot).foregroundStyle(P.removed).lineLimit(2) }
-                Spacer(minLength: 0)
+                if let failure { Text(failure).font(P.foot).foregroundStyle(P.removed).lineLimit(2).padding(.leading, 4) }
+                Spacer(minLength: 12)
                 if !info.models.isEmpty {
                     Button { modelOpen = true } label: {
                         HStack(spacing: 4) {
@@ -314,10 +319,13 @@ public struct ChatView: View {
                             if let e = info.efforts.first(where: { $0.id == info.effort }) { Text(e.name).foregroundStyle(P.secondary) }
                         }
                         .font(P.foot)
-                        .frame(minHeight: P.target)
+                        .lineLimit(1)
+                        .replyControl(width: nil)
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.primary)
+                    .layoutPriority(1)  // an error beside it wraps first
+                    .padding(.trailing, info.context == nil ? 12 : 2)  // the ring's frame has 10 of its own round it
                     .sheet(isPresented: $modelOpen) {
                         ModelSheet(info: info, choose: { model, effort in
                             if let model { failure = await remote.set(session.id, model: model) }
@@ -333,9 +341,10 @@ public struct ChatView: View {
                             Circle().stroke(Color.primary.opacity(0.12), lineWidth: 2)
                             Circle().trim(from: 0, to: max(0.02, context.fraction)).stroke(context.fraction >= 0.8 ? P.ink : P.secondary, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
                         }
-                        .frame(width: 16, height: 16).frame(width: 36, height: P.target)
+                        .frame(width: 16, height: 16).replyControl()
                     }
                     .buttonStyle(.plain)
+                    .padding(.trailing, 2)
                     .accessibilityLabel("Context, \(Int(context.fraction * 100))% used")
                     .popover(isPresented: $contextOpen) {
                         VStack(alignment: .leading, spacing: 8) {
@@ -355,7 +364,7 @@ public struct ChatView: View {
                 if canSend || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button { send() } label: {
                         Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: P.target, height: P.target)
+                            .replyControl()
                             .background(P.ink, in: Circle())
                     }
                     .buttonStyle(.plain)
@@ -366,7 +375,7 @@ public struct ChatView: View {
                         Task { failure = await remote.interrupt(session.id) }
                     } label: {
                         RoundedRectangle(cornerRadius: 3).fill(P.card).frame(width: 12, height: 12)
-                            .frame(width: P.target, height: P.target)
+                            .replyControl()
                             .background(Color.primary, in: Circle())
                     }
                     .buttonStyle(.plain)
@@ -374,9 +383,10 @@ public struct ChatView: View {
                 }
             }
         }
-        .padding(EdgeInsets(top: 12, leading: 16, bottom: 6, trailing: 6))
-        // Concentric with the send button: its 22 pt radius plus the 6 pt it sits in from the edge.
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .padding(8)
+        // One 8 pt inset all round, so the corners are concentric with the send button's 18 pt. Words sit 20 pt in,
+        // over the first glyph's edge.
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }
@@ -470,6 +480,13 @@ public struct ChatView: View {
     static func inFolder(_ file: String, _ folder: String?) -> String {
         guard let folder, file.hasPrefix(folder + "/") else { return file }
         return String(file.dropFirst(folder.count + 1))
+    }
+}
+
+private extension View {
+    /// A control in the reply box: 36 pt tall (and wide, unless it's words), answering touches 44 pt tall.
+    func replyControl(width: CGFloat? = 36) -> some View {
+        frame(width: width, height: 36).contentShape(Rectangle().inset(by: -(P.target - 36) / 2))
     }
 }
 
