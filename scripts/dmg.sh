@@ -20,4 +20,4 @@ SetFile -a C "$T/mnt"
 for _ in {1..5}; do hdiutil detach -quiet "$T/mnt" && break; sleep 1; done
 mount | grep -q "$T/mnt" && hdiutil detach -quiet -force "$T/mnt"
 rm -f "$2"
-hdiutil convert -quiet "$T/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$2"
+hdiutil convert -quiet "$T/rw.dmg" -format ULMO -o "$2"

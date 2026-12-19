@@ -2,7 +2,7 @@
 //! One terminal: a PTY, its `alacritty_terminal` state, and the clients watching it.
 //! The terminal belongs to the daemon, not to a connection: clients attach and detach, the shell keeps running.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
@@ -90,10 +90,14 @@ const TICK: Duration = Duration::from_millis(8);
 /// Bytes parsed per wake before yielding, so one flooding terminal can't starve the rest.
 const READ_BUDGET: usize = 1 << 20;
 
-struct Listener(mpsc::UnboundedSender<Event>);
+/// Passes on the replies the terminal owes the program (device attributes, cursor position…); bells, titles and the
+/// rest aren't used.
+struct Listener(mpsc::UnboundedSender<String>);
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
-        let _ = self.0.send(event);
+        if let Event::PtyWrite(text) = event {
+            let _ = self.0.send(text);
+        }
     }
 }
 
@@ -108,7 +112,7 @@ pub struct Terminal {
     id: u32,
     pty: Tty,
     term: Term<Listener>,
-    events: mpsc::UnboundedReceiver<Event>,
+    replies: mpsc::UnboundedReceiver<String>,
 }
 
 impl Terminal {
@@ -126,10 +130,10 @@ impl Terminal {
             ..Default::default()
         };
         let pty = Tty::Own(tty::new(&opts, window(cols, rows), id as u64)?);
-        let (tx, events) = mpsc::unbounded_channel();
+        let (tx, replies) = mpsc::unbounded_channel();
         let config = Config { scrolling_history: SCROLLBACK, ..Default::default() };
         let term = Term::new(config, &TermSize::new(cols as usize, rows as usize), Listener(tx));
-        Ok(Terminal { id, pty, term, events })
+        Ok(Terminal { id, pty, term, replies })
     }
 
     /// A terminal a daemon before this one handed over: its master `fd`, its program's `pid`, and `restore` to put
@@ -138,7 +142,7 @@ impl Terminal {
         let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
         unsafe { libc::ioctl(fd.as_raw_fd(), libc::TIOCGWINSZ, &mut ws) };
         let (cols, rows) = loom_proto::clamp_size(ws.ws_col.max(2), ws.ws_row.max(2));
-        let (tx, events) = mpsc::unbounded_channel();
+        let (tx, replies) = mpsc::unbounded_channel();
         let config = Config { scrolling_history: SCROLLBACK, ..Default::default() };
         let mut term = Term::new(config, &TermSize::new(cols as usize, rows as usize), Listener(tx));
         let mut parser: Processor = Processor::new();
@@ -146,7 +150,7 @@ impl Terminal {
         let file = File::from(fd);
         set_size(file.as_raw_fd(), cols, rows - 1);
         set_size(file.as_raw_fd(), cols, rows);
-        Terminal { id, pty: Tty::Adopted { file, pid }, term, events }
+        Terminal { id, pty: Tty::Adopted { file, pid }, term, replies }
     }
 
     /// Runs until the process exits or a client closes it. Returns when the terminal is gone, with its last lines.
@@ -162,7 +166,7 @@ impl Terminal {
         let mut parser: Processor = Processor::new();
         let mut subs: Vec<Sub> = Vec::new();
         let mut buf = vec![0u8; 64 * 1024];
-        let mut to_pty: Vec<u8> = Vec::new();
+        let mut to_pty: VecDeque<u8> = VecDeque::new();
         let mut dirty = false;
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -190,17 +194,14 @@ impl Terminal {
                 }
                 ready = fd.writable(), if !to_pty.is_empty() => {
                     let Ok(mut guard) = ready else { break 'run };
-                    match guard.try_io(|_| self.pty.file().write(&to_pty)) {
+                    match guard.try_io(|_| self.pty.file().write(to_pty.as_slices().0)) {
                         Ok(Ok(n)) => { to_pty.drain(..n); }
                         Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => {}
                         Ok(Err(_)) => break 'run,
                         Err(_would_block) => {}
                     }
                 }
-                Some(event) = self.events.recv() => {
-                    // Replies the terminal owes the program (device attributes, cursor position…).
-                    if let Event::PtyWrite(text) = event { to_pty.extend_from_slice(text.as_bytes()); }
-                }
+                Some(text) = self.replies.recv() => to_pty.extend(text.as_bytes()),
                 cmd = cmds.recv() => { match cmd {
                     Some(Cmd::Input(bytes)) => {
                         // Typing returns a scrolled-back view to the bottom, as every terminal does.
@@ -209,7 +210,7 @@ impl Terminal {
                             subs.iter_mut().for_each(|s| s.full = true);
                             dirty = true;
                         }
-                        to_pty.extend_from_slice(&bytes)
+                        to_pty.extend(&bytes)
                     }
                     Some(Cmd::Scroll(lines)) => {
                         self.term.scroll_display(Scroll::Delta(lines));
@@ -234,14 +235,20 @@ impl Terminal {
                     Some(Cmd::Park(give, resume)) => {
                         // Keys already typed reach the program before it changes hands (best effort: the fd is
                         // non-blocking, and what doesn't fit now waits here if the handover fails).
-                        if let Ok(n) = self.pty.file().write(&to_pty) { to_pty.drain(..n); }
+                        if let Ok(n) = self.pty.file().write(to_pty.as_slices().0) { to_pty.drain(..n); }
                         let Ok(fd) = self.pty.file().try_clone().map(OwnedFd::from) else { continue };
                         let _ = give.send(Parked { fd, pid: self.pty.pid(), restore: restore(&self.term) });
                         let _ = resume.await;
                     }
                     Some(Cmd::Close) | None => break 'run,
                 } }
-                _ = tick.tick() => {
+                // Only with something to send, or a synchronized update to end: an idle terminal never wakes.
+                _ = tick.tick(), if dirty || parser.sync_timeout().sync_timeout().is_some() || subs.iter().any(|s| s.full || !s.lines.is_empty()) => {
+                    // A program that died in the middle of one would leave the screen frozen.
+                    if parser.sync_timeout().sync_timeout().is_some_and(|t| t <= std::time::Instant::now()) {
+                        parser.stop_sync(&mut self.term);
+                        dirty = true;
+                    }
                     if dirty {
                         self.collect_damage(&mut subs);
                         dirty = false;

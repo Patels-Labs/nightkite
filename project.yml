@@ -57,6 +57,9 @@ targets:
           rm -rf "$O"; mkdir -p "$O"   # nothing left from an older build ships
           for n in Nightkite NightkitePreview NightkiteDev; do
             "$I" "$PROJECT_DIR/Resources/$n.icon" --export-image --output-file "$O/$n.png" --platform macOS --rendition Default --width 256 --height 256 --scale 2 > /dev/null
+            # ictool writes 16 bits a channel; the app draws them at 8.
+            "$DEVELOPER_DIR/usr/bin/pngcrush" -q -save -bit_depth 8 "$O/$n.png" "$O/$n.8.png" > /dev/null
+            mv -f "$O/$n.8.png" "$O/$n.png"
           done
     postCompileScripts:
       # The daemon ships inside the app. cargo is incremental, so this is ~free when Rust hasn't changed.
@@ -85,9 +88,6 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Nightkite
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 Heet Patel · Apache License 2.0"
-        # Every icon ships, so Settings → General can switch between them.
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Nightkite NightkitePreview NightkiteDev"
-        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
       configs:
         Debug:
           ASSETCATALOG_COMPILER_APPICON_NAME: NightkiteDev

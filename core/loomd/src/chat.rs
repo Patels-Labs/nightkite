@@ -136,6 +136,7 @@ impl Chat {
 
     /// Your message, sent at `at` (Unix ms; 0 when not known), with previews of its images.
     fn user_at(&mut self, text: &str, at: u64, images: Vec<String>) {
+        self.trim();
         self.streaming = None;
         self.end_thinking(at);
         self.stopping = false; // a stop that never landed (the turn had already ended) isn't this turn's
@@ -673,7 +674,16 @@ impl Chat {
         self.streaming = None;
     }
 
+    /// Keeps the last `HISTORY_ITEMS`, as a chat read back from disk has: every client lays out, and a phone downloads,
+    /// all there are. Not while it waits for an answer. Whoever is already reading keeps what they have.
+    fn trim(&mut self) {
+        if !self.asking() {
+            self.items.drain(..self.items.len().saturating_sub(HISTORY_ITEMS));
+        }
+    }
+
     pub fn follow(&mut self, session: &str, conn: u64, out: Out) {
+        self.trim();
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let pending = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let drained = pending.clone();
@@ -950,9 +960,8 @@ impl Chat {
         }
         c.drop_asks();
         c.replaying = false; // what comes next is live
-        if c.items.len() > HISTORY_ITEMS {
-            c.items.drain(..c.items.len() - HISTORY_ITEMS);
-        }
+        c.trim();
+        c.items.shrink_to_fit();
         c.changed.clear();
         c
     }
@@ -1018,6 +1027,18 @@ mod tests {
                 k => k,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_live_chat_keeps_the_last_items() {
+        let mut c = Chat::default();
+        for i in 0..HISTORY_ITEMS + 100 {
+            c.note(format!("{i}"));
+        }
+        c.user("next");
+        assert_eq!(c.items.len(), HISTORY_ITEMS + 1);
+        assert!(matches!(&c.items.last().unwrap().kind, ChatKind::User { text, .. } if text == "next"));
+        assert_eq!(c.items[0].id, 101, "the oldest went");
     }
 
     #[test]
