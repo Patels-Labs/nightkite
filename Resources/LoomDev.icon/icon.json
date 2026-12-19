@@ -1,84 +1,99 @@
 {
-  "fill-specializations" : [
+  "fill": {
+    "solid": "srgb:0.16471,0.17647,0.20784,1.00000"
+  },
+  "groups": [
     {
-      "value" : {
-        "solid" : "display-p3:0.00000,0.00000,0.00000,1.00000"
+      "layers": [
+        {
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "clouds.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "clouds-dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "clouds-mono.png"
+            }
+          ],
+          "name": "clouds"
+        }
+      ],
+      "name": "clouds",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.2
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
       }
     },
     {
-      "appearance" : "dark",
-      "value" : {
-        "solid" : "display-p3:0.00000,0.00000,0.00000,1.00000"
-      }
-    }
-  ],
-  "groups" : [
-    {
-      "layers" : [
+      "layers": [
         {
-          "glass" : false,
-          "image-name" : "warp-over.svg",
-          "name" : "warp-over"
-        },
-        {
-          "fill" : {
-            "solid" : "srgb:1.00000,0.47843,0.18039,1.00000"
-          },
-          "glass" : false,
-          "image-name" : "weft-agent.svg",
-          "name" : "weft-agent"
-        },
-        {
-          "glass" : false,
-          "image-name" : "wefts.svg",
-          "name" : "wefts"
-        },
-        {
-          "glass" : false,
-          "image-name" : "warps.svg",
-          "name" : "warps"
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "kite.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "kite-mono.png"
+            }
+          ],
+          "name": "kite"
         }
       ],
-      "lighting" : "combined",
-      "name" : "Threads",
-      "position" : {
-        "scale" : 1.18,
-        "translation-in-points" : [
-          0,
-          0
-        ]
+      "name": "kite",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
       },
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.35
-      },
-      "specular" : false,
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
       }
     },
     {
-      "layers" : [
+      "layers": [
         {
-          "glass" : false,
-          "image-name" : "grid.svg",
-          "name" : "grid",
-          "opacity" : 0.25
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "sky.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "sky-dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "sky-mono.png"
+            }
+          ],
+          "name": "sky"
         }
       ],
-      "name" : "Grid",
-      "shadow" : {
-        "kind" : "none",
-        "opacity" : 0
+      "name": "sky",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
       },
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
       }
     }
   ],
-  "supported-platforms" : {
-    "squares" : "shared"
+  "supported-platforms": {
+    "squares": "shared"
   }
 }

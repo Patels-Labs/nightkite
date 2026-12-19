@@ -10,7 +10,7 @@ let package = Package(
     products: [.library(name: "Phone", targets: ["Phone"])],
     dependencies: [.package(path: "../Shuttle")],
     targets: [
-        .target(name: "Phone", dependencies: ["Shuttle"]),
+        .target(name: "Phone", dependencies: ["Shuttle", .product(name: "Kite", package: "Shuttle")]),
         .executableTarget(name: "PhoneRender", dependencies: ["Phone"]),
         .testTarget(name: "PhoneTests", dependencies: ["Phone"]),
     ],

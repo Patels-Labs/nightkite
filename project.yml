@@ -41,6 +41,8 @@ targets:
         buildPhase: resources
     dependencies:
       - package: Shuttle
+      - package: Shuttle
+        product: Kite
       - package: LoomKit
       - package: Sparkle
     preBuildScripts:

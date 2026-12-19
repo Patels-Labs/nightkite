@@ -1,56 +1,32 @@
 {
-  "fill-specializations": [
-    {
-      "value": {
-        "solid": "srgb:0.16471,0.36863,0.96078,1.00000"
-      }
-    },
-    {
-      "appearance": "dark",
-      "value": {
-        "solid": "srgb:0.16471,0.36863,0.96078,1.00000"
-      }
-    }
-  ],
+  "fill": {
+    "solid": "srgb:0.10588,0.23137,0.77647,1.00000"
+  },
   "groups": [
     {
       "layers": [
         {
           "glass": false,
-          "image-name": "warp-over.svg",
-          "name": "warp-over"
-        },
-        {
-          "fill": {
-            "solid": "srgb:1.00000,0.47843,0.18039,1.00000"
-          },
-          "glass": false,
-          "image-name": "weft-agent.svg",
-          "name": "weft-agent"
-        },
-        {
-          "glass": false,
-          "image-name": "wefts.svg",
-          "name": "wefts"
-        },
-        {
-          "glass": false,
-          "image-name": "warps.svg",
-          "name": "warps"
+          "image-name-specializations": [
+            {
+              "value": "clouds.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "clouds-dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "clouds-mono.png"
+            }
+          ],
+          "name": "clouds"
         }
       ],
-      "lighting": "combined",
-      "name": "Threads",
-      "position": {
-        "scale": 1.18,
-        "translation-in-points": [
-          0,
-          0
-        ]
-      },
+      "name": "clouds",
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.35
+        "opacity": 0.2
       },
       "specular": false,
       "translucency": {
@@ -62,16 +38,55 @@
       "layers": [
         {
           "glass": false,
-          "image-name": "grid.svg",
-          "name": "grid",
-          "opacity": 0.25
+          "image-name-specializations": [
+            {
+              "value": "kite.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "kite-mono.png"
+            }
+          ],
+          "name": "kite"
         }
       ],
-      "name": "Grid",
+      "name": "kite",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name-specializations": [
+            {
+              "value": "sky.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "sky-dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "sky-mono.png"
+            }
+          ],
+          "name": "sky"
+        }
+      ],
+      "name": "sky",
       "shadow": {
         "kind": "none",
         "opacity": 0
       },
+      "specular": false,
       "translucency": {
         "enabled": false,
         "value": 0
