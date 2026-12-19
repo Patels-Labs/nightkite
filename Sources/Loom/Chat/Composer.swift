@@ -110,6 +110,7 @@ struct PickList: View {
                                 .contentShape(Rectangle())
                                 .onHover { if $0 { withAnimation(Motion.follow.animation) { selected = i } } }
                                 .onTapGesture { pick(row) }
+                                .accessibilityAction { pick(row) }
                         }
                     }
                 }
@@ -122,6 +123,10 @@ struct PickList: View {
         .padding(6)
         .frame(width: 440, alignment: .leading)
         .glassSurface(radius: Radius.lg)
+        // The keyboard stays in the reply box, so the row it would pick is said.
+        .onChange(of: rows.indices.contains(selected) ? rows[selected] : nil, initial: true) { old, now in
+            announce(now.map { (old == nil ? "\(title), \(rows.count). " : "") + [$0.title, $0.detail].filter { !$0.isEmpty }.joined(separator: ", ") } ?? "Nothing matches")
+        }
     }
 
     private func line(_ row: Row, on: Bool) -> some View {
@@ -321,6 +326,7 @@ struct AttachmentChip: View {
                     .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                     .overlay(alignment: .topTrailing) { close.offset(x: 6, y: -6) }
                     .help("Image")
+                    .accessibilityLabel("Image to send")
             case let .file(path):
                 chip(symbol: "doc", title: Self.relative(path, folder))
             case let .paste(text):
@@ -332,7 +338,7 @@ struct AttachmentChip: View {
     }
 
     private var close: some View {
-        IconButton("xmark", help: "Remove", small: true, filled: true, action: remove)
+        IconButton("xmark", help: "Remove image", small: true, filled: true, action: remove)
             .background(.background, in: Circle())
             .opacity(hovering ? 1 : 0)
     }

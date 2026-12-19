@@ -209,6 +209,9 @@ private final class Mutex: @unchecked Sendable {
     let run = [t("Bash", "cargo test", 1_000, 2_000), t("Read", "src/a.rs", 4_000, 100), t("Bash", "make", 5_000, 1_000), t("Grep", "foo", 70_000, 3_000)]
     #expect(Block.summary(run) == "Ran 2 commands, read a file, searched")
     #expect(Block.duration(run) == "1m 12s")
+    let asking = ChatItem.Tool(tool: "Bash", arg: "make")
+    #expect(Block.summary([asking]) == "A command", "not run yet: it may be waiting for you to allow it")
+    #expect(Block.summary([t("Read", "a", 0, 0), asking]) == "Read a file")
     #expect(Block.summary([t("Edit", "/x/Main.swift", 0, 0)]) == "Edited Main.swift")
     #expect(Block.duration([t("Read", "a", 0, 0)]) == nil, "a conversation read back has no times")
     #expect(Block.duration([ChatItem.Tool(tool: "Bash", arg: "make", at: 1_000)]) == nil, "a run still going has no total yet")

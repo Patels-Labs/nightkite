@@ -105,10 +105,24 @@ public struct Block: Identifiable, Equatable, Sendable {
     }
 
     /// A run of steps in a line, in the order they first happened: "Ran 2 commands, read a file, searched".
+    /// Only what's done: a step still running, or waiting for you to allow it, hasn't happened. Alone, it's just named.
     public static func summary(_ run: [ChatItem.Tool]) -> String {
+        let done = run.filter { $0.result != nil }
+        if done.isEmpty, let t = run.first {
+            return switch group(t.tool) {
+            case "Bash": "A command"
+            case "Read": "A file"
+            case "Edit": (t.arg as NSString).lastPathComponent
+            case "Search": "A search"
+            case "WebSearch": "A web search"
+            case "WebFetch": "A web page"
+            case "Agent": "An agent"
+            default: t.tool
+            }
+        }
         var order: [String] = []
         var groups: [String: [ChatItem.Tool]] = [:]
-        for t in run {
+        for t in done {
             let g = group(t.tool)
             if groups[g] == nil { order.append(g) }
             groups[g, default: []].append(t)

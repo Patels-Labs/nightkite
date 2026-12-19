@@ -124,6 +124,7 @@ struct FileView: View {
         .frame(minHeight: Height.h44)
         .glassSurface(radius: Radius.md)
         .transition(.scale(scale: Scale.appear, anchor: .top).combined(with: .opacity))
+        .onAppear { announce("\(who ?? "Something else") changed this file while you had unsaved edits. Keep yours, take theirs, or compare.", urgent: true) }
     }
 
     private var pill: some View {

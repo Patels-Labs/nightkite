@@ -30,7 +30,7 @@ struct CommandPalette: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Space.s12) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                     TextField("Sessions, files and commands", text: $query)
                         .textFieldStyle(.plain)
                         .focused($focused)
@@ -52,7 +52,7 @@ struct CommandPalette: View {
                                 if i == 0 || items[i - 1].group != item.group {
                                     Text(item.group).loomText(.headline).padding(EdgeInsets(top: Space.s12, leading: Space.s12, bottom: Space.s4, trailing: Space.s12))
                                 }
-                                row(item, on: i == chosen).id(i).onTapGesture { run(items, i) }
+                                row(item, on: i == chosen).id(i).onTapGesture { run(items, i) }.accessibilityAction { run(items, i) }
                             }
                         }
                     }
@@ -63,7 +63,6 @@ struct CommandPalette: View {
                 }
                 if items.isEmpty {
                     Text("Nothing matches “\(query)”").loomText(.footnote).padding(Space.s12)
-                        .accessibilityAddTraits(.updatesFrequently)
                 }
             }
             .padding(Space.s8)
@@ -75,6 +74,8 @@ struct CommandPalette: View {
         .loomText(.body)
         .onAppear { focused = true }
         .onChange(of: query) { self.chosen = 0 }
+        // The keyboard stays in the field, so the row Return would run is said.
+        .onChange(of: items.indices.contains(chosen) ? items[chosen].label : "") { _, now in announce(now.isEmpty ? "Nothing matches" : now) }
     }
 
     private func row(_ item: Item, on: Bool) -> some View {

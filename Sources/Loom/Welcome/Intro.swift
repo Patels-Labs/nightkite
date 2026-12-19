@@ -56,7 +56,7 @@ import SwiftUI
     static var automated: Bool { Snapshot.path != nil || Bench.latencyRequested }
 
     private func eligible(replay: Bool) -> Bool {
-        guard Self.override != "0", !Self.automated, !Motion.reduced, !NSApp.isHidden else { return false }
+        guard Self.override != "0", !Self.automated, !Motion.reduced, !NSWorkspace.shared.isVoiceOverEnabled, !NSApp.isHidden else { return false }
         // The threads land on the welcome's icon: no welcome to come (it's been done), no opening.
         return replay || Self.override == "1"
             || (!UserDefaults.standard.bool(forKey: Self.seenKey) && !UserDefaults.standard.bool(forKey: Welcome.key))

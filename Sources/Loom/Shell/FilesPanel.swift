@@ -25,6 +25,8 @@ struct FilesPanel: View {
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Branch \(branch)")
                 }
             }
             .loomText(.body)
@@ -163,6 +165,7 @@ private struct FileRow: View {
             .onEnded { _ in down = false })
         .accessibilityElement(children: .combine)
         .accessibilityLabel(row.entry.dir ? "\(row.name), folder" : row.name + (row.entry.status.map { ", \(FileTree.statusName($0))" } ?? ""))
+        .accessibilityValue(row.entry.dir ? (open ? "expanded" : "collapsed") : "")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, pick)
     }

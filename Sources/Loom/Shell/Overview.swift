@@ -174,12 +174,12 @@ private struct AskBar: View {
                 }
             }
             Spacer(minLength: 0)
-            if case let .ask(request, _, _, _) = ask?.kind {
+            if case let .ask(request, _, title, arg) = ask?.kind {
                 Group {
                     Button("Deny") { answer(request, false) }.quietButton()
-                        .accessibilityLabel("Deny \(session.title)")
+                        .accessibilityLabel("Deny \(arg.isEmpty ? title : arg), in \(session.title)")
                     Button("Allow") { answer(request, true) }.prominentButton()
-                        .accessibilityLabel("Allow \(session.title)")
+                        .accessibilityLabel("Allow \(arg.isEmpty ? title : arg), in \(session.title)")
                 }
                 .disabled(answering == request)
             } else {
