@@ -305,6 +305,10 @@ impl Terminal {
             if !s.full && s.lines.is_empty() {
                 return true;
             }
+            // Two on their way at most: a slow client skips to the latest screen rather than watch the old ones.
+            if s.out.max_capacity() - s.out.capacity() >= 2 {
+                return true;
+            }
             match s.out.try_reserve() {
                 Ok(permit) => {
                     let screen = screen(&self.term, s.full, &s.lines);

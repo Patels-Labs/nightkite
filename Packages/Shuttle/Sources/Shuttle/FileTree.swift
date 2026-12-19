@@ -11,15 +11,15 @@ public struct FileTree: Sendable {
     }
 
     public let entries: [FileEntry]
-    private let children: [String: [FileEntry]]
+    private let children: [String: [(name: String, entry: FileEntry)]]
 
     public init(_ entries: [FileEntry]) {
         self.entries = entries
-        var children: [String: [FileEntry]] = [:]
-        for e in entries { children[Self.parent(of: e.path), default: []].append(e) }
+        var children: [String: [(name: String, entry: FileEntry)]] = [:]
+        for e in entries { children[Self.parent(of: e.path), default: []].append((Self.name(of: e.path), e)) }
         for key in children.keys {
             children[key]!.sort { a, b in
-                a.dir != b.dir ? a.dir : Self.name(of: a.path).localizedStandardCompare(Self.name(of: b.path)) == .orderedAscending
+                a.entry.dir != b.entry.dir ? a.entry.dir : a.name.localizedStandardCompare(b.name) == .orderedAscending
             }
         }
         self.children = children
@@ -29,8 +29,8 @@ public struct FileTree: Sendable {
     public func rows(expanded: Set<String>) -> [Row] {
         var rows: [Row] = []
         func visit(_ dir: String, _ depth: Int) {
-            for e in children[dir] ?? [] {
-                rows.append(Row(entry: e, name: Self.name(of: e.path), depth: depth))
+            for (name, e) in children[dir] ?? [] {
+                rows.append(Row(entry: e, name: name, depth: depth))
                 if e.dir, expanded.contains(e.path) { visit(e.path, depth + 1) }
             }
         }

@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 19; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 20; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -252,6 +252,9 @@ pub enum DaemonMsg {
     /// A chat's items: all of them when `reset` (possibly over several messages, the first with `reset`),
     /// else the ones that changed or are new. Items are ordered by `id`.
     Chat { session: String, items: Vec<ChatItem>, reset: bool },
+    /// More of an item's words (text or thinking) as they stream, to add after the `at` bytes a client has of it. One
+    /// that has another length leaves it: the whole item comes when it's finished.
+    ChatAppend { session: String, item: u32, at: u32, text: String },
     /// What a chat's agent offers (models, effort, modes, commands) and how full its context is. Sent to a
     /// follower when it attaches, then whenever it changes.
     ChatInfo { session: String, info: ChatInfo },

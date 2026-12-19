@@ -3,7 +3,7 @@
 //! (`--input-format stream-json --output-format stream-json`). Its events become a short list of items the daemon
 //! keeps, so a client that attaches mid-turn sees the turn so far and any question still waiting.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::Ordering::Relaxed;
 use std::path::Path;
 
@@ -37,6 +37,8 @@ pub struct Chat {
     conns: HashMap<u64, Follower>,
     /// Items changed since the last flush.
     changed: BTreeSet<u32>,
+    /// Items whose words only grew since the last flush: how much of each was sent.
+    grown: BTreeMap<u32, usize>,
     pub flush_pending: bool,
     /// The text block streaming in now.
     streaming: Option<u32>,
@@ -129,6 +131,17 @@ impl Chat {
         Some(&mut self.items[i].kind)
     }
 
+    /// Adds streamed words to an item, up to the most it holds.
+    pub(crate) fn grow(&mut self, id: u32, more: &str) {
+        let Ok(i) = self.items.binary_search_by_key(&id, |it| it.id) else { return };
+        if let ChatKind::Text { text } | ChatKind::Thinking { text, .. } = &mut self.items[i].kind
+            && text.len() < MAX_TEXT
+        {
+            self.grown.entry(id).or_insert(text.len());
+            text.push_str(&cap(more, MAX_TEXT));
+        }
+    }
+
     #[cfg(test)]
     pub fn user(&mut self, text: &str) {
         self.user_at(text, now_ms(), vec![]);
@@ -184,19 +197,11 @@ impl Chat {
                     }
                     "content_block_delta" if e["delta"]["type"] == "thinking_delta" => {
                         let (id, _) = self.thinking?;
-                        if let Some(ChatKind::Thinking { text, .. }) = self.item(id)
-                            && text.len() < MAX_TEXT
-                        {
-                            text.push_str(&cap(e["delta"]["thinking"].as_str().unwrap_or(""), MAX_TEXT));
-                        }
+                        self.grow(id, e["delta"]["thinking"].as_str().unwrap_or(""));
                     }
                     "content_block_delta" if e["delta"]["type"] == "text_delta" => {
                         let id = self.streaming?;
-                        if let Some(ChatKind::Text { text }) = self.item(id)
-                            && text.len() < MAX_TEXT
-                        {
-                            text.push_str(&cap(e["delta"]["text"].as_str().unwrap_or(""), MAX_TEXT));
-                        }
+                        self.grow(id, e["delta"]["text"].as_str().unwrap_or(""));
                     }
                     _ => {}
                 }
@@ -684,6 +689,7 @@ impl Chat {
 
     pub fn follow(&mut self, session: &str, conn: u64, out: Out) {
         self.trim();
+        self.flush(session);  // what's streaming so far is in the snapshot: the next words follow it
         let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let pending = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let drained = pending.clone();
@@ -715,15 +721,22 @@ impl Chat {
             self.conns.retain(|_, c| c.send(f.clone()));
         }
         let changed: Vec<ChatItem> = std::mem::take(&mut self.changed).into_iter().filter_map(|id| self.items.iter().rev().find(|it| it.id == id).cloned()).collect();
-        if changed.is_empty() {
-            return;
+        let mut fs = if changed.is_empty() { vec![] } else { frames(session, &changed, false) };
+        // Only the new words: sending the whole reply each time cost a phone megabytes for a long one.
+        for (item, at) in std::mem::take(&mut self.grown) {
+            let Ok(i) = self.items.binary_search_by_key(&item, |it| it.id) else { continue };
+            if let ChatKind::Text { text } | ChatKind::Thinking { text, .. } = &self.items[i].kind
+                && !changed.iter().any(|c| c.id == item)
+                && text.len() > at
+            {
+                fs.push(loom_proto::control(&Reply { req: None, msg: DaemonMsg::ChatAppend { session: session.into(), item, at: at as u32, text: text[at..].into() } }));
+            }
         }
-        let fs = frames(session, &changed, false);
         self.conns.retain(|_, c| fs.iter().all(|f| c.send(f.clone())));
     }
 
     pub fn dirty(&self) -> bool {
-        !self.changed.is_empty() || self.info_changed
+        !self.changed.is_empty() || !self.grown.is_empty() || self.info_changed
     }
 }
 
@@ -963,6 +976,7 @@ impl Chat {
         c.trim();
         c.items.shrink_to_fit();
         c.changed.clear();
+        c.grown.clear();
         c
     }
 }
@@ -1027,6 +1041,56 @@ mod tests {
                 k => k,
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn streamed_words_are_sent_once_and_a_late_reader_misses_none() {
+        tokio::task::LocalSet::new().run_until(async {
+            fn read(text: &mut String, rx: &mut mpsc::Receiver<Vec<u8>>) -> usize {
+                let mut bytes = 0;
+                while let Ok(f) = rx.try_recv() {
+                    bytes += f.len();
+                    let (frame, _) = loom_proto::decode_frame(&f).unwrap().unwrap();
+                    match serde_json::from_slice::<Reply>(&frame.payload).unwrap().msg {
+                        DaemonMsg::Chat { items, .. } => {
+                            for i in items {
+                                if let ChatKind::Text { text: t } = i.kind { *text = t }
+                            }
+                        }
+                        DaemonMsg::ChatAppend { at, text: more, .. } => {
+                            assert_eq!(at as usize, text.len(), "it follows what this reader has");
+                            text.push_str(&more);
+                        }
+                        _ => {}
+                    }
+                }
+                bytes
+            }
+            let settle = || async { for _ in 0..20 { tokio::task::yield_now().await } };
+            let mut c = Chat::default();
+            let (tx, mut early) = mpsc::channel(999);
+            c.follow("s", 1, tx);
+            let id = c.push(ChatKind::Text { text: String::new() });
+            let (mut first, mut second, mut whole, mut bytes) = (String::new(), String::new(), String::new(), 0);
+            let (tx, mut late) = mpsc::channel(999);
+            for i in 0..400 {
+                let word = format!("wörd{i} ");
+                c.grow(id, &word);
+                whole.push_str(&word);
+                if i % 3 == 0 { c.flush("s") }
+                if i == 100 { c.follow("s", 2, tx.clone()) } // between two flushes
+                settle().await;
+                bytes += read(&mut first, &mut early);
+                read(&mut second, &mut late);
+            }
+            c.flush("s");
+            settle().await;
+            bytes += read(&mut first, &mut early);
+            read(&mut second, &mut late);
+            assert_eq!(first, whole);
+            assert_eq!(second, whole);
+            assert!(bytes < whole.len() * 8, "{bytes} bytes sent for {} of words", whole.len());
+        }).await;
     }
 
     #[test]

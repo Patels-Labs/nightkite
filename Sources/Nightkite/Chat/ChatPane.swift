@@ -197,7 +197,7 @@ struct ChatPane: View {
         }
     }
 
-    // ponytail: every delta rebuilds the blocks and re-parses visible Markdown; cache per item if long chats lag.
+    // ponytail: every delta rebuilds the blocks; Markdown parses only the paragraph that changed.
     @ViewBuilder private func block(for b: Block, last: Bool, primaryAsk: Bool, yours: Bool, latestFooter: Bool) -> some View {
         switch b.kind {
         case let .user(text, sent, images):
@@ -205,7 +205,7 @@ struct ChatPane: View {
                         edit: { draft = draft.isEmpty ? text : text + "\n" + draft; composing = true },
                         again: { send(text, []) })
         case let .text(text):
-            MarkdownView(text: text, breaks: true, code: { code, lang in AnyView(CodeTile(code: code, language: lang)) })
+            MarkdownView(text: text, chat: true)
                 .nightText(.body)
                 .contentTransition(.identity)  // streamed words appear as they come; only the room for them eases
                 // Piece by piece, so headings, links and a code block's Copy can be reached.
@@ -470,12 +470,13 @@ struct ChatPane: View {
         case let .mention(q):
             let entries = daemon.files[session.folder]?.tree.entries ?? []
             let ql = q.lowercased()
-            let hits = entries.filter { ql.isEmpty || $0.path.lowercased().contains(ql) }
-                .sorted { a, b in
-                    let an = (a.path as NSString).lastPathComponent.lowercased().hasPrefix(ql), bn = (b.path as NSString).lastPathComponent.lowercased().hasPrefix(ql)
-                    return an != bn ? an : a.path.count < b.path.count
-                }
-            return hits.prefix(40).map { e in
+            // Each key worked out once: this runs on every key typed, over every file in the folder.
+            let hits = entries.compactMap { e -> (entry: FileEntry, starts: Bool, length: Int)? in
+                guard ql.isEmpty || e.path.lowercased().contains(ql) else { return nil }
+                return (e, FileTree.name(of: e.path).lowercased().hasPrefix(ql), e.path.count)
+            }.sorted { $0.starts != $1.starts ? $0.starts : $0.length < $1.length }
+            return hits.prefix(40).map { hit in
+                let e = hit.entry
                 let name = (e.path as NSString).lastPathComponent, dir = (e.path as NSString).deletingLastPathComponent
                 return PickList.Row(id: e.path, symbol: e.dir ? "folder" : "doc", mark: nil, title: name + (e.dir ? "/" : ""), match: q,
                                     detail: dir.isEmpty ? "" : dir + "/", trailing: e.status ?? "")
@@ -797,7 +798,7 @@ private struct ToolsFold: View {
 }
 
 /// Between your message and its first step or words, and between steps: it's thinking, and for how long.
-private struct Thinking: View {
+struct Thinking: View {
     let since: Date
 
     var body: some View {
@@ -807,7 +808,6 @@ private struct Thinking: View {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 Text(Block.took(ctx.date.timeIntervalSince(since))).monospacedDigit()
             }
-            .foregroundStyle(.secondary)
         }
         .foregroundStyle(.secondary)
         .frame(height: Height.h24)

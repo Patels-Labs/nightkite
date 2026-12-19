@@ -248,3 +248,12 @@ private final class Mutex: @unchecked Sendable {
         .footer("Worked for 7s · Opus 5.5", reply: "Fixed."), .answered(allowed: true, what: "ls"), .error("Overloaded"),
     ])
 }
+
+@Test func streamedWordsAreAddedOnlyWhereTheyFollow() {
+    var chat = [ChatItem(id: 1, kind: .text("Héllo")), ChatItem(id: 2, kind: .thinking("a", took: 0))]
+    chat.add(" there", to: 1, at: 6)  // bytes, as the daemon counts
+    chat.add("b", to: 2, at: 1)
+    chat.add("again", to: 1, at: 6)  // late: it has more already
+    chat.add("x", to: 9, at: 0)
+    #expect(chat.map(\.kind) == [.text("Héllo there"), .thinking("ab", took: 0)])
+}

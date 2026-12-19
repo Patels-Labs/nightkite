@@ -532,6 +532,13 @@ impl Client {
                         }
                         items.extend(new.into_iter().map(|i| (i.id, i.kind)));
                     }
+                    DaemonMsg::ChatAppend { session: s, item, at, text: more } if s == session => {
+                        if let Some(ChatKind::Text { text } | ChatKind::Thinking { text, .. }) = items.get_mut(&item)
+                            && text.len() == at as usize
+                        {
+                            text.push_str(&more);
+                        }
+                    }
                     other => self.events.push(other),
                 }
             }

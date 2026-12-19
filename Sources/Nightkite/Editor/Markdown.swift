@@ -6,11 +6,8 @@ import SwiftUI
 /// ponytail: no tables or nested lists yet; swift-markdown when a document needs them.
 struct MarkdownView: View {
     let text: String
-    /// Keep single line breaks inside a paragraph (chat replies), rather than joining the lines as Markdown does.
-    var breaks = false
-
-    /// How a code block is drawn, when not as plain indented text (the chat draws a tile with Copy).
-    var code: ((_ text: String, _ language: String) -> AnyView)?
+    /// A chat reply: single line breaks are kept rather than joined, and code is a tile with Copy.
+    var chat = false
 
     enum Block: Equatable {
         case heading(Int, String), paragraph(String), item(String, String), quote(String), code(String, lang: String = ""), rule
@@ -18,36 +15,45 @@ struct MarkdownView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s8) {
-            ForEach(Array(Self.blocks(text, breaks: breaks).enumerated()), id: \.offset) { i, b in
-                switch b {
-                case let .heading(level, t):
-                    Text(Self.inline(t)).font(.system(size: level == 1 ? 20 : level == 2 ? 15 : 13, weight: .semibold))
-                        .padding(.top, i == 0 || level == 1 ? 0 : Space.s12)
-                        .accessibilityAddTraits(.isHeader)
-                case let .paragraph(t):
-                    Text(Self.inline(t))
-                case let .item(mark, t):
-                    HStack(alignment: .firstTextBaseline, spacing: Space.s8) {
-                        Text(mark).foregroundStyle(.secondary).frame(minWidth: 12, alignment: .trailing)
-                        Text(Self.inline(t))
-                    }
-                    .padding(.leading, Space.s16)
-                case let .quote(t):
-                    Text(Self.inline(t)).foregroundStyle(.secondary).padding(.leading, Space.s12)
-                        .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 3) }
-                case let .code(t, lang) where code != nil:
-                    code?(t, lang)
-                case let .code(t, _):
-                    Text(t).font(.system(size: 12, design: .monospaced)).lineSpacing(4).padding(.leading, Space.s16)
-                case .rule:
-                    Divider()
-                }
-            }
+            ForEach(Array(Self.blocks(text, breaks: chat).enumerated()), id: \.offset) { i, b in Row(block: b, first: i == 0, chat: chat).equatable() }
         }
         .lineSpacing(4)
         .textSelection(.enabled)
         .tint(Ink.ink.color)  // links in the accent
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// One block, drawn again only when it changes: a reply that's streaming parses its last paragraph, not all of them.
+    private struct Row: View, Equatable {
+        let block: Block
+        let first: Bool
+        let chat: Bool
+
+        var body: some View {
+            switch block {
+            case let .heading(level, t):
+                Text(inline(t)).font(.system(size: level == 1 ? 20 : level == 2 ? 15 : 13, weight: .semibold))
+                    .padding(.top, first || level == 1 ? 0 : Space.s12)
+                    .accessibilityAddTraits(.isHeader)
+            case let .paragraph(t):
+                Text(inline(t))
+            case let .item(mark, t):
+                HStack(alignment: .firstTextBaseline, spacing: Space.s8) {
+                    Text(mark).foregroundStyle(.secondary).frame(minWidth: 12, alignment: .trailing)
+                    Text(inline(t))
+                }
+                .padding(.leading, Space.s16)
+            case let .quote(t):
+                Text(inline(t)).foregroundStyle(.secondary).padding(.leading, Space.s12)
+                    .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 3) }
+            case let .code(t, lang) where chat:
+                CodeTile(code: t, language: lang)
+            case let .code(t, _):
+                Text(t).font(.system(size: 12, design: .monospaced)).lineSpacing(4).padding(.leading, Space.s16)
+            case .rule:
+                Divider()
+            }
+        }
     }
 
     static func inline(_ t: String) -> AttributedString {

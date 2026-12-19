@@ -1241,11 +1241,7 @@ fn interrupt_check(daemon: &Shared, terminal: u32, key: &[u8]) {
     }
     let daemon = daemon.clone();
     tokio::task::spawn_local(async move {
-        let count = |frame: Option<Vec<u8>>| -> Option<usize> {
-            let (frame, _) = loom_proto::decode_frame(&frame?).ok()??;
-            let Ok(DaemonMsg::Peek { lines, .. }) = serde_json::from_slice(&frame.payload) else { return None };
-            Some(lines.iter().filter(|l| l.contains("Interrupted ·")).count())
-        };
+        let count = |frame: Option<Vec<u8>>| frame.map(|f| String::from_utf8_lossy(&f).matches("Interrupted ·").count());
         let Some(was) = count(before.recv().await) else { return };
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         let (tx, mut after) = mpsc::channel(1);
@@ -1741,11 +1737,17 @@ async fn relist_changed(mut changes: mpsc::UnboundedReceiver<u32>, daemon: Share
                     d.edits.retain(|p, e| !p.starts_with(&root) || changed.contains(p) || e.at.elapsed() < recent);
                 }
             }
-            let frame = reply(None, DaemonMsg::Files { folder, branch: l.branch, files: l.files, truncated: l.truncated });
-            let outs: Vec<Out> = daemon.borrow().watches.get(&folder).map(|w| w.conns.values().cloned().collect()).unwrap_or_default();
-            for out in outs {
+            // Phones show only what changed, so that's all they're sent.
+            let (devices, macs): (Vec<_>, Vec<_>) = {
+                let d = daemon.borrow();
+                d.watches.get(&folder).into_iter().flat_map(|w| &w.conns).map(|(c, out)| (d.relay.live.contains_key(c), out.clone())).partition(|(device, _)| *device)
+            };
+            let frame = |files| reply(None, DaemonMsg::Files { folder, branch: l.branch.clone(), files, truncated: l.truncated });
+            let changed = (!devices.is_empty()).then(|| frame(l.files.iter().filter(|f| f.status.is_some()).cloned().collect()));
+            let all = (!macs.is_empty()).then(|| frame(l.files));
+            for (device, out) in devices.into_iter().chain(macs) {
                 // Queued behind the connection's screens; never dropped, or the panel would stay stale.
-                let frame = frame.clone();
+                let Some(frame) = (if device { &changed } else { &all }).clone() else { continue };
                 tokio::task::spawn_local(async move {
                     let _ = out.send(frame).await;
                 });

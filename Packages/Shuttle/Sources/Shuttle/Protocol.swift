@@ -3,7 +3,7 @@ import Foundation
 
 /// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 19
+    public static let protocolVersion: UInt32 = 20
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -170,7 +170,7 @@ public struct Session: Codable, Sendable, Equatable, Identifiable {
 /// One thing in a chat (core/loom-proto `ChatItem`).
 public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
     public let id: UInt32
-    public let kind: Kind
+    public internal(set) var kind: Kind
 
     public enum Kind: Sendable, Equatable {
         case user(String)
@@ -541,6 +541,8 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case diffed(folder: UInt32, path: String, lines: [String], truncated: Bool)
     /// A chat's items: all of them when `reset`, else the changed and new ones.
     case chat(session: String, items: [ChatItem], reset: Bool)
+    /// More of an item's words as they stream (`[ChatItem].add`).
+    case chatAppend(session: String, item: UInt32, at: Int, text: String)
     /// What a chat's agent offers and what's chosen; how full its context is.
     case chatInfo(session: String, info: ChatInfo)
     /// A terminal's last lines as text.
@@ -562,7 +564,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case relayPairing(name: String, digits: String)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, info, lines, query, hits, archived, archiveAfter, agentPaths, agents, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, item, at, text, info, lines, query, hits, archived, archiveAfter, agentPaths, agents, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -586,6 +588,8 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
         case "chat":
             self = .chat(session: try c.decode(String.self, forKey: .session), items: try c.decode([ChatItem].self, forKey: .items),
                          reset: try c.decode(Bool.self, forKey: .reset))
+        case "chatAppend":
+            self = .chatAppend(session: try c.decode(String.self, forKey: .session), item: try c.decode(UInt32.self, forKey: .item), at: try c.decode(Int.self, forKey: .at), text: try c.decode(String.self, forKey: .text))
         case "chatInfo": self = .chatInfo(session: try c.decode(String.self, forKey: .session), info: try c.decode(ChatInfo.self, forKey: .info))
         case "peek": self = .peek(id: try c.decode(UInt32.self, forKey: .id), lines: try c.decode([String].self, forKey: .lines))
         case "prefs":
@@ -747,5 +751,17 @@ public struct Grid: Sendable {
 extension Data {
     func u32(at i: Index) -> UInt32 {
         UInt32(self[i]) | UInt32(self[i + 1]) << 8 | UInt32(self[i + 2]) << 16 | UInt32(self[i + 3]) << 24
+    }
+}
+
+public extension [ChatItem] {
+    /// Adds streamed words to `item`, if it has exactly the `at` bytes they follow; otherwise the finished item corrects it.
+    mutating func add(_ more: String, to item: UInt32, at: Int) {
+        guard let i = lastIndex(where: { $0.id == item }) else { return }
+        switch self[i].kind {
+        case let .text(t) where t.utf8.count == at: self[i].kind = .text(t + more)
+        case let .thinking(t, took) where t.utf8.count == at: self[i].kind = .thinking(t + more, took: took)
+        default: break
+        }
     }
 }

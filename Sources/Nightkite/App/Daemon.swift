@@ -340,7 +340,11 @@ final class Daemon {
             files[id] = nil
             watched[id] = nil
         case let .files(folder, branch, entries, truncated):
-            if watched[folder] != nil { files[folder] = FolderFiles(branch: branch, tree: FileTree(entries), truncated: truncated) }
+            // Many listings say what the last did: those sort and redraw nothing. The diff is asked for either way, as a
+            // file edited again lists the same.
+            if let old = files[folder], old.branch == branch, old.truncated == truncated, old.tree.entries == entries {} else if watched[folder] != nil {
+                files[folder] = FolderFiles(branch: branch, tree: FileTree(entries), truncated: truncated)
+            }
             if diffing?.folder == folder { askDiff() }
         case let .diffed(folder, path, lines, truncated):
             let key = DiffKey(folder: folder, path: path)
@@ -386,6 +390,8 @@ final class Daemon {
                 if let i = list.lastIndex(where: { $0.id == item.id }) { list[i] = item } else { list.append(item) }
             }
             chats[session] = list
+        case let .chatAppend(session, item, at, text):
+            if followed[session] != nil { chats[session]?.add(text, to: item, at: at) }
         case let .chatInfo(session, info):
             if followed[session] != nil, chatInfo[session] != info { chatInfo[session] = info }
         case let .exited(id):
