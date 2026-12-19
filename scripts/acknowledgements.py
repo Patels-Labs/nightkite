@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Writes Sources/Nightkite/Settings/Acknowledgements.json: every crate built into loomd (normal dependencies, not dev or
+"""Writes Sources/Nightkite/Settings/Acknowledgements.json: every crate built into nightd (normal dependencies, not dev or
 build ones), with its licence and home, for Settings → About → Acknowledgements. build.sh runs it, so it stays true."""
 import json, subprocess, sys
 from pathlib import Path
@@ -11,12 +11,12 @@ pkgs = {p["id"]: p for p in meta["packages"]}
 nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
 ours = {p["id"] for p in meta["packages"] if p["source"] is None}
 
-loomd = next(i for i in ours if pkgs[i]["name"] == "loomd")
-direct = {d["pkg"] for d in nodes[loomd]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])}
+nightd = next(i for i in ours if pkgs[i]["name"] == "nightd")
+direct = {d["pkg"] for d in nodes[nightd]["deps"] if any(k["kind"] is None for k in d["dep_kinds"])}
 crates = []
 macros = {i for i, p in pkgs.items() if any("proc-macro" in t["kind"] for t in p["targets"])}
 
-def shipped(start):  # proc macros are left out: they run in the compiler, not in loomd
+def shipped(start):  # proc macros are left out: they run in the compiler, not in nightd
     seen, todo = set(), [start]
     while todo:
         n = nodes[todo.pop()]
@@ -25,7 +25,7 @@ def shipped(start):  # proc macros are left out: they run in the compiler, not i
                 seen.add(d["pkg"]); todo.append(d["pkg"])
     return seen
 
-for i in sorted(shipped(loomd) - ours, key=lambda i: (pkgs[i]["name"], pkgs[i]["version"])):
+for i in sorted(shipped(nightd) - ours, key=lambda i: (pkgs[i]["name"], pkgs[i]["version"])):
     p = pkgs[i]
     crates.append({"name": p["name"], "version": p["version"], "license": p.get("license") or "See its repository",
                    "url": p.get("repository") or p.get("homepage") or f"https://crates.io/crates/{p['name']}", "direct": i in direct})

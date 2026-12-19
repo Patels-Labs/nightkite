@@ -13,7 +13,7 @@ set -euo pipefail
 cd "${0:A:h}/../.."
 APP=${1:?"which Nightkite.app?"}; APP=${APP:A}
 O=$PWD/build/demo; H=$O/h; B=$O/bin; ID=com.heetpatel.nightkite.demo
-SOCKET="$H/Library/Application Support/Nightkite/loomd.sock"
+SOCKET="$H/Library/Application Support/Nightkite/nightd.sock"
 (( ${#SOCKET} <= 103 )) || { echo "This checkout is too deep for the stand-in home's socket: $SOCKET" >&2; exit 1; }
 mkdir -p $B $H/Projects "$H/Library/Application Support/Code/User/globalStorage"
 for t in rec drive render score; do [[ $B/$t -nt scripts/demo/$t.swift ]] || swiftc -O -suppress-warnings -o $B/$t scripts/demo/$t.swift; done
@@ -23,13 +23,13 @@ if [[ -z "${KEEP:-}" ]]; then
   [[ -d $H/Projects/Nightkite ]] || { git clone -q --no-local . $H/Projects/Nightkite; git -C $H/Projects/Nightkite remote remove origin; }
   [[ -d $H/Projects/Serenity ]] || { git clone -q ~/Development/Serenity $H/Projects/Serenity; git -C $H/Projects/Serenity remote remove origin 2>/dev/null || true; }
   print -r -- '{"lastKnownMenubarData":{"menus":{"File":{"items":[{"label":"Open Recent","submenu":{"items":[{"id":"openRecentFolder","uri":{"path":"'$H/Projects/Nightkite'","scheme":"file"}}]}}]}}}}' > "$H/Library/Application Support/Code/User/globalStorage/storage.json"
-  rm -rf "$H/Library/Application Support/Nightkite" "$H/Library/Application Support/Loom"
+  rm -rf "$H/Library/Application Support/Nightkite"
 
   rm -rf $O/Nightkite.app; cp -R $APP $O/Nightkite.app
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $ID" $O/Nightkite.app/Contents/Info.plist
   /usr/libexec/PlistBuddy -c "Delete :SUPublicEDKey" $O/Nightkite.app/Contents/Info.plist 2>/dev/null || true  # it never looks for updates
   SIGN=$(security find-identity -v -p codesigning | awk '/Apple Development/ {print $2; exit}')
-  codesign --force --sign "${SIGN:--}" $O/Nightkite.app/Contents/Helpers/loomd
+  codesign --force --sign "${SIGN:--}" $O/Nightkite.app/Contents/Helpers/nightd
   codesign --force --sign "${SIGN:--}" $O/Nightkite.app
 
   # The copy and its core, and nothing else; gone before its folder is cleared.

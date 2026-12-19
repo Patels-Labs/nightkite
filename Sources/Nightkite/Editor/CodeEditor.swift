@@ -3,7 +3,7 @@ import AppKit
 import NightKit
 import SwiftUI
 
-/// Code in the code font, 20 pt lines, numbered in a gutter, never wrapped, coloured by `loomd highlight` (as
+/// Code in the code font, 20 pt lines, numbered in a gutter, never wrapped, coloured by `nightd highlight` (as
 /// rendering attributes: the text, its undo and its saved state are untouched). Lines an agent changed are marked
 /// with a bar in the gutter. TextKit 2, so only what's on screen is laid out.
 struct CodeEditor: NSViewRepresentable {

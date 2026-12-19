@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import Shuttle
 
-// Byte-level checks against the Rust side's own tests (core/loom-proto), so the two stay in step.
+// Byte-level checks against the Rust side's own tests (core/night-proto), so the two stay in step.
 
 @Test func frameLayoutMatchesRust() throws {
     var f = Wire.frame(.input, channel: 7, Data("ls\n".utf8))
@@ -42,13 +42,13 @@ import Testing
     #expect(!refused && huge.cols == 0)
 }
 
-/// The real thing: Swift client ↔ Rust daemon on a temp socket. Skipped if loomd hasn't been built.
+/// The real thing: Swift client ↔ Rust daemon on a temp socket. Skipped if nightd hasn't been built.
 @Test func talksToARealDaemon() throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
-    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
-    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    let helper = root.appending(path: "target/debug/nightd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p nightd` first")
     let dir = FileManager.default.temporaryDirectory.appending(path: "shuttle-\(getpid())")
-    let socket = dir.appending(path: "loomd.sock").path
+    let socket = dir.appending(path: "nightd.sock").path
     defer { try? FileManager.default.removeItem(at: dir) }
 
     let conn = try DaemonLauncher.connect(socket: socket, helper: helper)
@@ -63,8 +63,8 @@ import Testing
     }, onClose: {})
     conn.send(.open(program: "/bin/sh", cwd: "/tmp", cols: 80, rows: 24))
     let id = try #require(wait { state.read { $1.compactMap { if case let .opened(id) = $0 { id } else { nil } }.first } })
-    conn.input(Data("printf 'loom-%s\\n' swift\n".utf8), to: id)
-    let seen = wait { state.read { g, _ in (0..<g.rows).contains { g.text(row: $0).contains("loom-swift") } ? true : nil } }
+    conn.input(Data("printf 'nightkite-%s\\n' swift\n".utf8), to: id)
+    let seen = wait { state.read { g, _ in (0..<g.rows).contains { g.text(row: $0).contains("nightkite-swift") } ? true : nil } }
     #expect(seen == true)
 }
 
@@ -86,11 +86,11 @@ private final class Mutex: @unchecked Sendable {
 /// Keystroke → echoed screen frame, socket only (no UI): the daemon's share of the §3 latency budget.
 @Test func echoRoundTripIsFast() throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
-    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
-    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    let helper = root.appending(path: "target/debug/nightd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p nightd` first")
     let dir = FileManager.default.temporaryDirectory.appending(path: "shuttle-echo-\(getpid())")
     defer { try? FileManager.default.removeItem(at: dir) }
-    let conn = try DaemonLauncher.connect(socket: dir.appending(path: "loomd.sock").path, helper: helper)
+    let conn = try DaemonLauncher.connect(socket: dir.appending(path: "nightd.sock").path, helper: helper)
     defer { DaemonLauncher.stop(pid: conn.daemonPID) }
 
     let frames = Mutex(Grid(), [DaemonMsg]())
@@ -123,11 +123,11 @@ private final class Mutex: @unchecked Sendable {
 /// Folders and sessions end to end: replies pair with requests by `req`, models decode from the daemon's JSON.
 @Test func sessionsOverTheWire() throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
-    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
-    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    let helper = root.appending(path: "target/debug/nightd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p nightd` first")
     let dir = FileManager.default.temporaryDirectory.appending(path: "shuttle-sessions-\(getpid())")
     defer { try? FileManager.default.removeItem(at: dir) }
-    let conn = try DaemonLauncher.connect(socket: dir.appending(path: "loomd.sock").path, helper: helper)
+    let conn = try DaemonLauncher.connect(socket: dir.appending(path: "nightd.sock").path, helper: helper)
     defer { DaemonLauncher.stop(pid: conn.daemonPID) }
 
     let replies = Mutex(Grid(), [DaemonMsg]())
@@ -154,7 +154,7 @@ private final class Mutex: @unchecked Sendable {
     // Watching the folder sends its files as an event (the socket's own files are there).
     guard case .done = ask(5, .watchFiles(folder: folder.id)) else { Issue.record("watch failed"); return }
     let files = wait { replies.read { _, m in m.lazy.compactMap { if case let .files(f, _, list, _) = $0, f == folder.id { list } else { nil } }.first } }
-    #expect(files?.contains { $0.path == "loomd.sock" && !$0.dir } == true)
+    #expect(files?.contains { $0.path == "nightd.sock" && !$0.dir } == true)
 }
 
 @Test func fileTreeOrdersFoldersFirstAndOpensOnlyExpanded() {
@@ -182,7 +182,7 @@ private final class Mutex: @unchecked Sendable {
     #expect(!s.chat && !s.archived && s.detail.isEmpty)
 }
 
-@Test func limitsDecodeAsLoomdSendsThem() throws {
+@Test func limitsDecodeAsNightdSendsThem() throws {
     let json = #"{"type":"limits","limits":[{"window":"five_hour","used":21.0,"resetsAt":1796762400}],"updated":1796760677}"#
     let msg = try #require(DaemonMsg(json: Data(json.utf8)))
     guard case let .limits(l, updated) = msg else { Issue.record("not limits: \(msg)"); return }
@@ -192,7 +192,7 @@ private final class Mutex: @unchecked Sendable {
     #expect(l[0].used(at: Date(timeIntervalSince1970: 1796762400)) == 0)
 }
 
-@Test func relayMessagesMatchLoomd() throws {
+@Test func relayMessagesMatchNightd() throws {
     let json = #"{"type":"relay","connect":true,"answer":false,"port":7347,"devices":[{"name":"Phone","key":"ab","added":5,"online":true}]}"#
     #expect(DaemonMsg(json: Data(json.utf8)) == .relay(connect: true, answer: false, port: 7347, devices: [RelayDevice(name: "Phone", key: "ab", added: 5, online: true)]))
     #expect(DaemonMsg(json: Data(#"{"type":"relay","connect":false,"answer":false,"port":null,"devices":[]}"#.utf8)) == .relay(connect: false, answer: false, port: nil, devices: []))

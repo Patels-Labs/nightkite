@@ -9,7 +9,6 @@ struct NightkiteApp: App {
     @State private var shortcuts: Shortcuts
     init() {
         SelfTest.runIfRequested()  // exits: a check of the build never touches your folder
-        Moved.run()  // before anything reads a setting
         _shortcuts = State(initialValue: Shortcuts.shared)
     }
 
@@ -29,7 +28,7 @@ struct NightkiteApp: App {
     }
 
     var body: some Scene {
-        // One window. Closing it quits; sessions live on in loomd.
+        // One window. Closing it quits; sessions live on in nightd.
         Window("Nightkite", id: "main") {
             if Bench.latencyRequested {
                 TerminalPane(session: nil).frame(minWidth: 480, minHeight: 280)
@@ -95,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppIcon.apply()
         Notifier.shared.start()
         if Snapshot.path == nil, Snapshot.settings == nil, !CommandLine.arguments.contains("--self-test") { Updates.start() }
-        // Closing the main window quits, even with Settings open: sessions live on in loomd.
+        // Closing the main window quits, even with Settings open: sessions live on in nightd.
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
             let window = note.object as? NSWindow
             MainActor.assumeIsolated {

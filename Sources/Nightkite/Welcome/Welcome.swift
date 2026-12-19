@@ -25,7 +25,7 @@ import SwiftUI
             shown = true
             step = Step(rawValue: s) ?? .hello
         } else {
-            let override = ProcessInfo.processInfo.environment["LOOM_INTRO"]
+            let override = ProcessInfo.processInfo.environment["NIGHTKITE_INTRO"]
             shown = override != "0" && !Intro.automated && (override == "1" || !UserDefaults.standard.bool(forKey: Self.key))
             step = .hello
         }

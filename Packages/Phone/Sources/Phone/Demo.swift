@@ -172,7 +172,7 @@ import Shuttle
         decode(["id": id, "folder": folder, "agent": agent.rawValue, "title": title, "state": state, "detail": detail, "created": created, "active": created, "chat": true])
     }
 
-    /// A terminal screen's payload, as loomd packs one.
+    /// A terminal screen's payload, as nightd packs one.
     private static func screen(cols: Int, rows: Int, lines: [String], cursor: (Int, Int)) -> Data {
         var d = Data()
         func u16(_ v: Int) { d.append(UInt8(v & 0xFF)); d.append(UInt8(v >> 8)) }

@@ -37,7 +37,7 @@ enum Render {
 
     static func remote(answered: Bool = false) -> Remote {
         let r = Remote(macName: "MacBook Pro", dial: nil)
-        let folders: [Folder] = [decode(#"{"id":1,"path":"/Users/you/code/atlas-api","name":"atlas-api"}"#), decode(#"{"id":2,"path":"/Users/you/code/loom-site","name":"loom-site"}"#)]
+        let folders: [Folder] = [decode(#"{"id":1,"path":"/Users/you/code/atlas-api","name":"atlas-api"}"#), decode(#"{"id":2,"path":"/Users/you/code/nightkite-site","name":"nightkite-site"}"#)]
         let sessions = [
             session("csv", 1, "codex", "Add CSV export", answered ? "working" : "needsYou", chat: true, active: 100),
             session("auth", 1, "claude", "Fix flaky auth tests", "working", chat: true, active: 90),
@@ -87,7 +87,7 @@ enum Render {
         return r
     }
 
-    /// What Claude offers in a chat, as loomd describes it, for the model and mode sheets.
+    /// What Claude offers in a chat, as nightd describes it, for the model and mode sheets.
     static var choices: ChatInfo {
         var i = ChatInfo()
         i.models = [ChatChoice(id: "haiku", name: "Haiku", detail: "Fastest, for quick answers"), ChatChoice(id: "sonnet", name: "Sonnet", detail: "Fast and capable, for everyday tasks"),

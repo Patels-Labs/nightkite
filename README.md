@@ -52,14 +52,14 @@ xcodegen                   # writes Nightkite.xcodeproj from project.yml
 | `Sources/Nightkite` | The Mac app (SwiftUI) |
 | `Sources/NightkitePhone`, `Packages/Phone` | The iPhone app |
 | `Packages/NightKit` | The design system: [its own package](https://github.com/Patels-Labs/NightKit) |
-| `Packages/Shuttle` | The app's client for loomd's protocol |
-| `core/loomd` | The background service: sessions, terminals, chats, search, Relay (Rust) |
-| `core/loom-proto` | The protocol between app and service |
-| `core/loom-remote` | The phone's end of Relay |
+| `Packages/Shuttle` | The app's client for nightd's protocol |
+| `core/nightd` | The background service: sessions, terminals, chats, search, Relay (Rust) |
+| `core/night-proto` | The protocol between app and service |
+| `core/night-remote` | The phone's end of Relay |
 | `core/nightkite-relay` | The relay server: [its own repo](https://github.com/Patels-Labs/nightkite-relay) |
 | `docs/architecture.md` | How it all fits together |
 
-Sessions live in loomd, not the app: quit Nightkite and your agents keep running, then pick up where they were when you reopen it.
+Sessions live in nightd, not the app: quit Nightkite and your agents keep running, then pick up where they were when you reopen it.
 
 ## License
 

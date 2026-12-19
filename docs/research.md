@@ -76,7 +76,7 @@ Everything else is extra.
 | Command palette, Settings, session restore | Table stakes |
 | Auto-update (Sparkle, as in Glint); keep the Mac awake while agents work | Both apps have them; both are small |
 | Relay (milestone 2, with an iOS companion): direct over LAN or Tailscale, or through `nightkite-relay`, a separate open-source server users host themselves | Your one must-keep from Orca, with no running costs for us |
-| Tiny `loom` CLI (hooks, `loom new`, `loom open`) | Hooks need it; scripting comes almost free |
+| Tiny `nightkite` CLI (hooks, `nightkite new`, `nightkite open`) | Hooks need it; scripting comes almost free |
 
 **Later**
 | Feature | Why not now |
@@ -93,7 +93,7 @@ Everything else is extra.
 | MCP server and skills management (Orca) | Agents manage their own MCP config; Nightkite shouldn't own it |
 | Multiple accounts per agent (Orca) | Agents handle sign-in themselves |
 | Port forwarding and localhost labels (Orca) | Only matters with remote hosts |
-| Public socket API for agents to drive Nightkite (Herdr) | The `loom` CLI covers hooks; a fuller API waits for the core to settle |
+| Public socket API for agents to drive Nightkite (Herdr) | The `nightkite` CLI covers hooks; a fuller API waits for the core to settle |
 
 **Leave out**
 | Feature | Why |
@@ -190,11 +190,11 @@ Two switches cover all devices: "Allow devices to connect" and "Let devices answ
 - The Mac stores each device's key. Revoking deletes the key on the Mac, so it works at once, online or not.
 
 **Encryption**
-- Noise protocol (the `snow` crate, XX/IK patterns) end to end between `loomd` and the device.
+- Noise protocol (the `snow` crate, XX/IK patterns) end to end between `nightd` and the device.
 - Hand-rolled framing like Orca's isn't needed.
 
 **Paths, tried in order**
-1. Direct: Bonjour `_loom._tcp` on the LAN, or the Mac's Tailscale address.
+1. Direct: Bonjour `_nightkite._tcp` on the LAN, or the Mac's Tailscale address.
 2. Through a relay.
 
 QUIC (`quinn`) carries both paths, so a phone moving from Wi-Fi to cellular migrates its connection instead of reconnecting.
@@ -202,7 +202,7 @@ QUIC (`quinn`) carries both paths, so a phone moving from Wi-Fi to cellular migr
 **The relay server is dumb**
 - A separate open-source project, `nightkite-relay`: one stateless Rust binary (estimated at 1–2k lines) that splices two QUIC streams by an opaque routing token.
 - No database and no accounts, unlike Orca's relay (Postgres, ~44 tables, hosted at `relay.onorca.dev`).
-- **Users host it themselves**: a single binary or `docker run loom/relay` on any small VPS, home server or Tailscale node. Nightkite has no default server, so Relay costs us nothing to run. Settings → Relay: "Direct only" or "Through a relay" plus the server URL and a Test button.
+- **Users host it themselves**: a single binary or `docker run nightkite/relay` on any small VPS, home server or Tailscale node. Nightkite has no default server, so Relay costs us nothing to run. Settings → Relay: "Direct only" or "Through a relay" plus the server URL and a Test button.
 - Because the relay only forwards sealed bytes, hosting a public one later is cheap (bandwidth only). We would do it only if usage shows it stays negligible.
 - Abuse limits: per-token rate and bytes.
 
@@ -397,4 +397,4 @@ Nothing visual is reused: no layouts, icons, colours or copy.
 | Persistence | node:sqlite + JSON | JSON snapshots | `rusqlite` (WAL): folders, agents and settings in one file; scrollback in compressed per-agent spill files |
 | IPC | Electron IPC, 414 handlers | bincode over Unix socket | Length-prefixed frames over a Unix socket: binary for screen deltas, JSON for control (architecture §1) |
 | Relay | ~104k lines of TS + Postgres | none | `quinn` + `snow`, a stateless relay binary |
-| Hook server | Loopback HTTP | Socket API | `loom hook` CLI writing to the daemon's socket; no HTTP server |
+| Hook server | Loopback HTTP | Socket API | `nightkite hook` CLI writing to the daemon's socket; no HTTP server |

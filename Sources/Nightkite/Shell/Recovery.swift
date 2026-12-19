@@ -4,7 +4,7 @@ import Shuttle
 
 /// Ways back from what went wrong: an agent the shell couldn't find, a folder that moved; and the folders you had.
 @MainActor enum Recovery {
-    /// Asks for the agent's program and has loomd run it from there. True once it's set.
+    /// Asks for the agent's program and has nightd run it from there. True once it's set.
     static func choose(_ agent: Agent) async -> Bool {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true

@@ -13,24 +13,24 @@ What the toolchain gives us (updated 7 Dec 2026, when Xcode replaced Command Lin
 - **`.icon` files compile directly.** Icon Composer packages in `Resources/` become the app icon (`NightkiteDev` for Debug, `Nightkite` for Release, `NightkitePreview` for preview builds); no hand-made `.icns`.
 - **Instruments and `xctrace`** are available to check the §3 numbers (Metal System Trace, Time Profiler), alongside the app's own `--bench-*` flags.
 - **XCTest** is available for Swift unit tests; `--self-test` stays as the quick check `build.sh` runs on every build.
-- **cargo** comes from rustup; the Xcode build phase sources `~/.cargo/env` and builds `loomd` into `Contents/Helpers/`.
+- **cargo** comes from rustup; the Xcode build phase sources `~/.cargo/env` and builds `nightd` into `Contents/Helpers/`.
 
 ## 0. Shape of the system
 
 ```
-Nightkite.app (Swift, AppKit + SwiftUI)          loomd (Rust, one per user)
+Nightkite.app (Swift, AppKit + SwiftUI)          nightd (Rust, one per user)
   windows, panels + tabs, palette, settings  ◄──►   PTYs, terminal state (alacritty_terminal)
   Metal terminal renderer                     agents: launch, hooks, state machine
   code/diff view (CoreText)                   folder status and diffs (gix, read-only), FSEvents
   Shuttle: protocol client (Swift)            tree-sitter highlighting, diffs
             ▲  Unix socket, framed            sqlite (rusqlite), scrollback spill
-            │                                 Relay endpoint (quinn + snow, loom-remote)
+            │                                 Relay endpoint (quinn + snow, night-remote)
             │                                 chat sessions (Agent SDK / codex app-server)
             │                                 usage limits, session index (FTS5)
-  loom (Rust CLI): hooks, `loom new`, … ──────►
+  nightkite (Rust CLI): hooks, `nightkite new`, … ──────►
 ```
 
-- **`loomd` owns everything that must outlive a window.** Agents keep running when Nightkite quits, crashes or updates. The app is a client.
+- **`nightd` owns everything that must outlive a window.** Agents keep running when Nightkite quits, crashes or updates. The app is a client.
 - **One daemon process serves every window and every agent.** There is no thread per pane: one tokio runtime, with all PTYs on a single `kqueue`.
 
 ---
@@ -42,29 +42,29 @@ Nightkite.app (Swift, AppKit + SwiftUI)          loomd (Rust, one per user)
 | **UniFFI (in process)** | ~100 ns calls | Generated bindings; async support; but every type crosses a generated layer, and Swift 6 concurrency annotations are awkward | None: a Rust panic or abort kills the UI | Generated Swift + a static library or XCFramework linked into the app target, rebuilt by a cargo build phase | No, unless we add a daemon anyway |
 | **swift-bridge (in process)** | ~100 ns | Hand-written bridge modules; less mature async | None | Same: a cargo build phase plus a static library | No |
 | **Plain C ABI (in process)** | ~50 ns | Most control, most boilerplate; we write `extern "C"` and Swift wrappers | None | Hand-written header and a static library | No |
-| **Separate process over a Unix socket** | 10–40 µs per round trip, under 1% of an 8.3 ms frame at 120 Hz | Plain protocol, no FFI build glue; Swift and Rust each own their own memory | Full: the UI can crash or restart and agents keep running; the core can crash and the UI shows "reconnecting" (Error artboard) | None: two binaries, `loomd` copied into the bundle | **Yes** |
+| **Separate process over a Unix socket** | 10–40 µs per round trip, under 1% of an 8.3 ms frame at 120 Hz | Plain protocol, no FFI build glue; Swift and Rust each own their own memory | Full: the UI can crash or restart and agents keep running; the core can crash and the UI shows "reconnecting" (Error artboard) | None: two binaries, `nightd` copied into the bundle | **Yes** |
 
-**Recommendation: a separate process (`loomd`) over a Unix socket.**
+**Recommendation: a separate process (`nightd`) over a Unix socket.**
 
 **Why it wins**
 - **Survival.** Orca built a daemon for exactly this, and then a second one for its kept relay. Herdr built fd handoff for it. In-process FFI would force us to add a daemon later anyway, and then we'd have FFI *and* IPC.
 - **Latency.** 10–40 µs is invisible next to a frame. The terminal hot path is bulk screen deltas, not chatty calls.
 - **Crash isolation in both directions.**
 - **The simplest build:** no generated bindings, no module maps, no FFI ownership rules.
-- **The same protocol later serves Relay devices and the `loom` CLI**, so it's written once.
+- **The same protocol later serves Relay devices and the `nightkite` CLI**, so it's written once.
 
 **Wire protocol**
-- **Socket:** `~/Library/Application Support/Nightkite/loomd.sock`, mode 0600. The daemon checks the peer's UID with `getpeereid`.
+- **Socket:** `~/Library/Application Support/Nightkite/nightd.sock`, mode 0600. The daemon checks the peer's UID with `getpeereid`.
 - **Framing:** `u32 len | u8 kind | u32 channel | payload`. Frames are at most 1 MiB; anything larger is chunked.
 - **Control messages:** JSON. They are low volume: agent created, state changed, settings, git results. Swift decodes them with `Codable`, and Rust uses `serde`. The schema lives once in Rust; a small `cargo xtask gen-swift` emits the Swift `Codable` structs so the two sides can't drift. Hand-written at first if that is quicker.
 - **Screen deltas:** binary, little-endian, packed cells (see §2). Swift reads them in place with `withUnsafeBytes` and doesn't copy.
 - **Backpressure:** each terminal subscription has credits. A slow client gets the latest screen, never a growing queue.
 
 **Daemon lifecycle**
-- The app connects to the socket. If no daemon is there, it spawns `Contents/Helpers/loomd` detached with `posix_spawn` + `setsid`.
-- `loomd` exits on its own once it has had no agents and no clients for 10 minutes.
-- On update (a protocol change, or in debug builds a newer loomd), the app starts the new loomd with `--takeover` instead of stopping the old one (`core/loomd/src/handover.rs`):
-  - The new daemon sends the old one a fixed frame (`loom-handover-1`, checked before hello, so it never depends on the protocol). The old one parks its terminals, saves its store, and passes over its socket a JSON manifest (id, pid and a restore string per terminal), then its lock, its listening socket and each PTY master (`SCM_RIGHTS`, one per message).
+- The app connects to the socket. If no daemon is there, it spawns `Contents/Helpers/nightd` detached with `posix_spawn` + `setsid`.
+- `nightd` exits on its own once it has had no agents and no clients for 10 minutes.
+- On update (a protocol change, or in debug builds a newer nightd), the app starts the new nightd with `--takeover` instead of stopping the old one (`core/nightd/src/handover.rs`):
+  - The new daemon sends the old one a fixed frame (`nightd-handover-1`, checked before hello, so it never depends on the protocol). The old one parks its terminals, saves its store, and passes over its socket a JSON manifest (id, pid and a restore string per terminal), then its lock, its listening socket and each PTY master (`SCM_RIGHTS`, one per message).
   - The new daemon adopts them (close-on-exec at once) and acks. The old one then `_exit`s without dropping anything, so no program is hung up. With no ack it un-parks and carries on.
   - Nothing is unbound and the lock is never free, so clients queue on the same listener and reconnect. Programs keep their pid.
   - The screen is replayed from the restore string: the visible text, the modes a program set (alternate screen, cursor keys, mouse, bracketed paste…) and the cursor. Scrollback stays behind. A resize and back makes the program redraw in colour.
@@ -74,8 +74,8 @@ Nightkite.app (Swift, AppKit + SwiftUI)          loomd (Rust, one per user)
 - No LaunchAgent or SMAppService, so there's no login-item prompt.
 
 **Crash handling**
-- If `loomd` crashes, the PTY master fds die with it and the agents get SIGHUP. Two mitigations:
-  1. Each PTY is held by a tiny per-agent `loom-hold` process (~200 lines of Rust: holds the master fd, keeps a ring of recent output) that the daemon reattaches to. This is Orca's terminal-host idea, minus the Node.
+- If `nightd` crashes, the PTY master fds die with it and the agents get SIGHUP. Two mitigations:
+  1. Each PTY is held by a tiny per-agent `nightkite-hold` process (~200 lines of Rust: holds the master fd, keeps a ring of recent output) that the daemon reattaches to. This is Orca's terminal-host idea, minus the Node.
   2. Agents are relaunched with their session ID (`claude --resume <id>`, Codex equivalent), as Herdr does.
 - **Default:** ship with (1) from the start, because the design promises that agents keep running when the core restarts (the Error artboard). (2) is the fallback when a holder itself dies. A holder costs about 1 MB per agent.
 
@@ -140,12 +140,12 @@ Nightkite.app (Swift, AppKit + SwiftUI)          loomd (Rust, one per user)
 - Selection, copy and find are implemented over line indices (find runs in the daemon).
 - Accessibility exposes the visible range as an `NSAccessibility` text area.
 - **Editing:** files under 10 MB open in a TextKit 2 editor (STTextView-style line handling, tree-sitter spans as rendering attributes). Larger files and all diffs use the read-only line view.
-- **Agent and you in one file:** `loomd` watches open files on FSEvents. If an agent writes while the buffer is clean, the editor reloads in place and marks the agent's lines. If the buffer is dirty, a banner offers Compare (a three-way diff: base, yours, agent's), Keep Mine or Take Agent's. Saving never silently overwrites an agent's write.
+- **Agent and you in one file:** `nightd` watches open files on FSEvents. If an agent writes while the buffer is clean, the editor reloads in place and marks the agent's lines. If the buffer is dirty, a banner offers Compare (a three-way diff: base, yours, agent's), Keep Mine or Take Agent's. Saving never silently overwrites an agent's write.
 - **Markdown:** the same editor plus a preview (`swift-markdown` → native text), as Source, Split or Preview.
 - **Notebooks (`.ipynb`):** cells edited in place, Markdown cells rendered, outputs shown from the file (text, tables, PNG/SVG). No kernel in v1: running is "ask the agent to rerun". Saves keep the JSON's key order and unknown fields.
 
 **Highlighting**
-- `tree-sitter` + `tree-sitter-highlight` in `loomd highlight`, a process of its own the app keeps running (`core/loomd/src/highlight.rs`), not the daemon: the editor's text (unsaved too) can be far larger than a frame, a parse mustn't hold up terminals, and a grammar that crashes takes nothing with it. Grammars compile once per process (Swift's query takes a quarter second); after that a request is a few milliseconds.
+- `tree-sitter` + `tree-sitter-highlight` in `nightd highlight`, a process of its own the app keeps running (`core/nightd/src/highlight.rs`), not the daemon: the editor's text (unsaved too) can be far larger than a frame, a parse mustn't hold up terminals, and a grammar that crashes takes nothing with it. Grammars compile once per process (Swift's query takes a quarter second); after that a request is a few milliseconds.
 - Requests on stdin carry a revision, the file's extension and the text; replies carry the revision and packed spans in UTF-16 offsets. The editor drops a reply whose revision isn't its latest, and applies spans as TextKit 2 rendering attributes, so the text, undo and the saved state are untouched. Re-highlighted 150 ms after typing stops, and on reload.
 - Rust, Swift, JavaScript/JSX, TypeScript/TSX, Python, Go, Ruby, JSON, TOML, YAML, shell, HTML (with its `<script>` and `<style>`) and CSS. Markdown has its preview instead.
 - Whole-file and not incremental; files over 2 MB stay plain.
@@ -176,14 +176,14 @@ Every target has a self-measuring flag in the app, in the style of Glint's `--se
 | Launch with 8 agents already running | **≤ 350 ms** to all visible terminals painted | Same flag, with `--bench-seed 8` running first |
 | Keystroke to pixel (echo) | **p50 ≤ 6 ms, p99 ≤ 12 ms** at 120 Hz | `--bench-latency`: a PTY running `cat`. Timestamps at `keyDown`, socket write, daemon PTY read, delta send, and the present callback (`MTLDrawable.addPresentedHandler`). Spot-checked with a 240 fps camera. |
 | Throughput | `cat` of a 100 MB log in **≤ 1.5 s** with the UI holding frame rate | `--bench-throughput`: frame-time histogram and bytes/s |
-| Memory: daemon per agent | **≤ 12 MB** with 10,000 lines of scrollback at 160 columns, idle | `--bench-memory 16`: `proc_pid_rusage` `ri_phys_footprint` of `loomd` before and after spawning N `sh` agents with seeded scrollback. Cold scrollback is LZ4-compressed in 64-row blocks. |
+| Memory: daemon per agent | **≤ 12 MB** with 10,000 lines of scrollback at 160 columns, idle | `--bench-memory 16`: `proc_pid_rusage` `ri_phys_footprint` of `nightd` before and after spawning N `sh` agents with seeded scrollback. Cold scrollback is LZ4-compressed in 64-row blocks. |
 | Memory: UI per visible terminal | **≤ 6 MB** (cell buffer + per-terminal state; the atlas is shared) | Same run, footprint of the app |
 | Memory: app baseline | **≤ 90 MB** with one window and no agents | Same run |
 | Idle CPU | **< 0.3%** for the daemon with 16 idle agents; 0 timers firing | `--bench-idle 60`: `proc_pid_rusage` CPU time over 60 s. Nothing polls; everything is event-driven (kqueue, FSEvents, hooks). |
 | Open a large file | 10 MB source: first highlighted paint **≤ 40 ms**. 200 MB log: first paint **≤ 120 ms**, scrolling holds frame rate. | `--bench-open <file>`: time from open request to the first present that includes text |
 | Diff of a 2,000-line change set | First paint **≤ 50 ms** | `--bench-diff <repo> <base>` |
 | Agents at once without a dropped frame | **16 agents** all streaming 1 MB/s, 4 visible, **0 frames over 1.5× vsync for 60 s**. Usable to 64 agents. | `--bench-agents 16`: `CADisplayLink` timestamps; counts frames whose interval exceeds 1.5× the target. Also run at 32 and 64 to find the cliff. |
-| State change to UI | Agent hook fires → agents panel updates in **≤ 30 ms** | `--bench-hooks`: `loom hook` timestamp to the agents-panel row's next present |
+| State change to UI | Agent hook fires → agents panel updates in **≤ 30 ms** | `--bench-hooks`: `nightkite hook` timestamp to the agents-panel row's next present |
 | Relay | Prompt on Mac → visible on phone in **≤ 150 ms** on the same LAN and ≤ 400 ms through the relay. Resume after 30 s offline in **≤ 1 s**. | A Relay test harness with a simulated device (Rust) and `tc`-style shaping via `dnctl`/`pfctl` |
 
 Every PR runs `--self-test` (logic asserts). The benches run on demand, and before each release with results committed to `bench/history.jsonl`.
@@ -193,29 +193,29 @@ Every PR runs `--self-test` (logic asserts). The benches run on demand, and befo
 ## 4. Repo layout and build
 
 ```
-loom/
+nightkite/
 ├── build.sh                 # local CI: Rust + Xcode → signed, self-tested build/Nightkite.app (release: notarized DMG)
 ├── project.yml              # XcodeGen spec → Nightkite.xcodeproj (app target; Shuttle as a local Swift package)
 ├── .githooks/pre-push       # main → ./build.sh, v* tags → ./build.sh release
 ├── Cargo.toml               # Rust workspace
 ├── core/
-│   ├── loomd/               # the daemon (bin)
-│   ├── loom-cli/            # `loom` (bin): hooks, new, open, wait
-│   ├── loom-proto/          # message types + framing; xtask emits Swift Codable
-│   ├── loom-term/           # PTY (rustix), alacritty_terminal wrapper, scrollback spill
-│   ├── loom-git/            # read-only: gix branch/status/diff/blob, imara-diff
-│   ├── loom-agents/         # launch, hooks, OSC, manifest detector (ported from Herdr, Apache-2.0)
-│   ├── loom-code/           # mmap line index, tree-sitter highlighting
-│   ├── loom-chat/           # chat sessions: Claude Agent SDK bridge, codex app-server client
-│   ├── loom-usage/          # rate limits from the stream and statusline
-│   ├── loom-index/          # transcript index (SQLite FTS5), archive policy
-│   └── loom-remote/         # quinn + snow endpoint in loomd (milestone 5)
+│   ├── nightd/               # the daemon (bin)
+│   ├── nightkite-cli/            # `nightkite` (bin): hooks, new, open, wait
+│   ├── night-proto/          # message types + framing; xtask emits Swift Codable
+│   ├── nightkite-term/           # PTY (rustix), alacritty_terminal wrapper, scrollback spill
+│   ├── nightkite-git/            # read-only: gix branch/status/diff/blob, imara-diff
+│   ├── nightkite-agents/         # launch, hooks, OSC, manifest detector (ported from Herdr, Apache-2.0)
+│   ├── nightkite-code/           # mmap line index, tree-sitter highlighting
+│   ├── nightkite-chat/           # chat sessions: Claude Agent SDK bridge, codex app-server client
+│   ├── nightkite-usage/          # rate limits from the stream and statusline
+│   ├── nightkite-index/          # transcript index (SQLite FTS5), archive policy
+│   └── night-remote/         # quinn + snow endpoint in nightd (milestone 5)
 │   # The relay server lives in its own repo, nightkite-relay (MIT): one binary + Docker image.
 ├── Sources/
 │   ├── Nightkite/                # app: App/, Sidebar/, Chat/, Terminal/ (Metal), Editor/, Review/, Search/, Relay/, Settings/, Palette/
 │   │   ├── App/SelfTest.swift, Bench.swift, Demo.swift   # --self-test, --bench-*, --demo-*
 │   │   └── Terminal/Terminal.metal                       # compiled to default.metallib at build time
-│   ├── NightkitePhone/           # the iPhone app: pairing, the Keychain, the camera; links core/loom-remote
+│   ├── NightkitePhone/           # the iPhone app: pairing, the Keychain, the camera; links core/night-remote
 │   └── Shuttle/             # socket client, frames, generated Codable types (Package.swift of its own)
 │   # Packages/Phone: the iPhone app's model and screens (iOS and macOS, so they render and test on a Mac)
 ├── Resources/               # Nightkite.icon, NightkiteDev.icon, NightkitePreview.icon (from design/icon/build.py), Nightkite.entitlements
@@ -224,20 +224,20 @@ loom/
 └── NOTICES.md               # Orca (MIT), Herdr (Apache-2.0), alacritty_terminal, tree-sitter grammars…
 ```
 
-There is no Rust-to-Swift linking at all: the app and the daemon are separate binaries that share only the protocol. Xcode never compiles Rust; it only copies `loomd` and `loom` into the bundle.
+There is no Rust-to-Swift linking at all: the app and the daemon are separate binaries that share only the protocol. Xcode never compiles Rust; it only copies `nightd` and `nightkite` into the bundle.
 
 **`./build.sh` (Glint's pattern, on Xcode; the cargo and helper lines arrive with the daemon)**
 ```zsh
 set -euo pipefail
-cargo build --release --locked -p loomd -p loom-cli          # → target/release/{loomd,loom}
+cargo build --release --locked -p nightd -p nightkite-cli          # → target/release/{nightd,nightkite}
 xcodebuild -project Nightkite.xcodeproj -scheme Nightkite -configuration Release \
   -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO build   # Info.plist generated, .icon and .metal compiled
 APP=build/Nightkite.app; rm -rf $APP; cp -R build/DerivedData/Build/Products/Release/Nightkite.app $APP
 mkdir -p $APP/Contents/Helpers
-cp target/release/loomd target/release/loom $APP/Contents/Helpers/   # `loom` CLI; Settings offers a symlink into ~/.local/bin
+cp target/release/nightd target/release/nightkite $APP/Contents/Helpers/   # `nightkite` CLI; Settings offers a symlink into ~/.local/bin
 # sign inside-out: helpers, then the app (same identity logic as Glint: Apple Development locally,
 # Developer ID + --options runtime --timestamp for `./build.sh release`)
-codesign --force $FLAGS --sign "$ID" $APP/Contents/Helpers/loomd $APP/Contents/Helpers/loom
+codesign --force $FLAGS --sign "$ID" $APP/Contents/Helpers/nightd $APP/Contents/Helpers/nightkite
 codesign --force $FLAGS --entitlements Resources/Nightkite.entitlements --sign "$ID" $APP
 $APP/Contents/MacOS/Nightkite --self-test
 ```
@@ -249,7 +249,7 @@ $APP/Contents/MacOS/Nightkite --self-test
 - **No special entitlements** beyond the defaults.
 
 **Flags**
-- `--self-test`: pure-logic asserts on both sides. `loomd --self-test` covers the protocol round-trip, detection manifests, change attribution and the diff anchors.
+- `--self-test`: pure-logic asserts on both sides. `nightd --self-test` covers the protocol round-trip, detection manifests, change attribution and the diff anchors.
 - `--demo-main`, `--demo-review`, `--demo-relay`, `--demo-settings [page]`: open a surface on a fake daemon with seeded agents, for UI work without real agents. Mirrors Glint's `--demo-*`.
 - `--bench-*`: §3.
 
@@ -259,7 +259,7 @@ $APP/Contents/MacOS/Nightkite --self-test
 
 Nightkite works like the Claude Code app: you open a folder and agents run in it. The agents create, switch and push branches themselves.
 - **Nightkite only reads git:** the current branch (shown read-only beside the folder), status and diffs, through `gix`, refreshed on FSEvents.
-- **Change attribution:** Claude Code's `PostToolUse` hook reports the path of each Edit or Write. Whether Codex's hooks report paths is still to confirm in milestone 2; if not, a change seen on FSEvents while only one agent in the folder is working goes to that agent. `loomd` records path → agent per folder, so Review can label each file with the agent that changed it. Files nobody reported (edited by hand or by a shell command) show as "changed outside an agent".
+- **Change attribution:** Claude Code's `PostToolUse` hook reports the path of each Edit or Write. Whether Codex's hooks report paths is still to confirm in milestone 2; if not, a change seen on FSEvents while only one agent in the folder is working goes to that agent. `nightd` records path → agent per folder, so Review can label each file with the agent that changed it. Files nobody reported (edited by hand or by a shell command) show as "changed outside an agent".
 - **Two agents in one folder** can edit the same file. Nightkite doesn't prevent it; it flags it in Review when two agents report the same path, so you can see the overlap.
 - **Committing** is done by asking the agent ("Ask agent to commit" sends a message to it). Nightkite never runs `git commit`, `merge` or `push`.
 - **A missing folder** (moved or deleted) stops its agents and shows "Locate…" in the agents panel.
@@ -267,45 +267,45 @@ Nightkite works like the Claude Code app: you open a folder and agents run in it
 ## Chat sessions, usage, search and archive
 
 **Chat is the same session as the terminal.** Orca does this (research §4) and Nightkite follows its proven transports:
-- **Claude Code:** `loomd` runs the user's own `claude` with `-p --input-format stream-json --output-format stream-json --permission-prompts host`. This is the protocol the Agent SDK (which Orca uses) speaks underneath, so there is no Node sidecar: sign-in, settings, hooks and limits are the CLI's. With `--permission-prompts host`, permission requests arrive as control requests on the stream and `loomd` answers them from the permission card. In chat sessions this replaces the `PermissionRequest` hook; terminal sessions keep the hook (below).
+- **Claude Code:** `nightd` runs the user's own `claude` with `-p --input-format stream-json --output-format stream-json --permission-prompts host`. This is the protocol the Agent SDK (which Orca uses) speaks underneath, so there is no Node sidecar: sign-in, settings, hooks and limits are the CLI's. With `--permission-prompts host`, permission requests arrive as control requests on the stream and `nightd` answers them from the permission card. In chat sessions this replaces the `PermissionRequest` hook; terminal sessions keep the hook (below).
 - **Codex:** `codex app-server` over JSON-RPC. Approvals are its `item/commandExecution/requestApproval` and `item/fileChange/requestApproval` requests, answered from the same card.
 - **Switching:** both views resume one session id (`claude --resume <id>` in the PTY, `-r <id>` on the stream; the Codex resume command is to confirm in milestone 2). One holder owns a session at a time. Switching while the agent is mid-turn waits for the turn to end, with an "Interrupt and switch" option; nothing in the transcript is lost either way.
 - **What the chat shows:** user bubbles; assistant text; tool calls folded into "Worked for 1m 12s"; edit cards with a mini diff that open in the editor; the agent's plan; long-running commands as a run row; permission cards; a composer with permission mode, model, context ring, attachments, `@` files and `/` commands.
 - "Any command" agents are terminal-only.
 
-**Usage and rate limits** come from Claude itself, with no token and no polling (`core/loomd/src/limits.rs`):
+**Usage and rate limits** come from Claude itself, with no token and no polling (`core/nightd/src/limits.rs`):
 - Chat sessions: the stream carries a `rate_limit_event` after each request, with `rate_limit_info.unifiedWindows.{five_hour,seven_day,…}`, each `{utilization (0–1), resetsAt}`.
-- Terminal sessions: Nightkite's per-session settings make `loomd statusline` Claude's statusline. Its input carries `rate_limits.{window}.{used_percentage, resets_at}`; it tells the daemon, then runs your own statusline command (found as Claude finds it: the folder's `.claude/settings.local.json`, then `.claude/settings.json`, then `~/.claude/settings.json`, passed in `LOOM_STATUSLINE`) on the same input and prints its output, so your statusline is unchanged.
-- loomd keeps the latest of each window in its store, broadcasts only when a rounded percent or a reset time changes, and sends them on subscribe. Use outside Nightkite shows up after the next turn in Nightkite.
+- Terminal sessions: Nightkite's per-session settings make `nightd statusline` Claude's statusline. Its input carries `rate_limits.{window}.{used_percentage, resets_at}`; it tells the daemon, then runs your own statusline command (found as Claude finds it: the folder's `.claude/settings.local.json`, then `.claude/settings.json`, then `~/.claude/settings.json`, passed in `NIGHTKITE_STATUSLINE`) on the same input and prints its output, so your statusline is unchanged.
+- nightd keeps the latest of each window in its store, broadcasts only when a rounded percent or a reset time changes, and sends them on subscribe. Use outside Nightkite shows up after the next turn in Nightkite.
 - Codex is not covered (not in use).
 
-**Files tree.** `loomd` lists the folder (respecting `.gitignore`) and keeps it current on FSEvents. Each file row carries git status from `gix` and presence from the attribution map (the agent whose hooks last touched it, and whether it is writing now). Rows are virtualised, so large trees stay instant.
+**Files tree.** `nightd` lists the folder (respecting `.gitignore`) and keeps it current on FSEvents. Each file row carries git status from `gix` and presence from the attribution map (the agent whose hooks last touched it, and whether it is writing now). Rows are virtualised, so large trees stay instant.
 
 **Window layout.** Agents panel on the left, Files on the right, both always shown. The centre holds tabs (sessions, files, Changes, search, archive; the overview is a pinned first tab) and a breadcrumb row that starts from provenance. The client keeps a file→session map from the same attribution data, so each panel can answer the other's selection or hover without a daemon round trip. Tab switches by keyboard are not animated; opening something travels from where it came from.
 
 **Search and archive**
-- `loomd` indexes every session's transcript (Claude Code JSONL, Codex rollouts, terminal scrollback text) into SQLite FTS5 as it is written. Search covers active and archived sessions, with folder and agent filters and highlighted snippets.
+- `nightd` indexes every session's transcript (Claude Code JSONL, Codex rollouts, terminal scrollback text) into SQLite FTS5 as it is written. Search covers active and archived sessions, with folder and agent filters and highlighted snippets.
 - Sessions are never deleted automatically. After a period you choose (Never, 1, 3, 7 or 30 days without activity; default 7) a session moves to Archived: out of the agents panel, still searchable and restorable. Deleting is manual (right-click → Delete…), with an optional "delete archived sessions after…" (default Never).
 
 **Relay as its own project.** `nightkite-relay` is a separate MIT repo: one stateless binary and Docker image that forwards sealed QUIC streams and stores nothing. Users host it; Nightkite ships no default server, so there are no running costs. Direct paths (LAN, Tailscale) need no server at all.
 
 ## 5. Milestones
 
-1. **Skeleton.** `loomd` + socket + one shell PTY rendered by the Metal renderer; `build.sh`; `--self-test`; `--bench-latency`.
-   - **Done (daemon side):** `core/loom-proto` (frames, JSON control messages, 12-byte cells with symbolic colours so each client applies its own theme) and `core/loomd`:
+1. **Skeleton.** `nightd` + socket + one shell PTY rendered by the Metal renderer; `build.sh`; `--self-test`; `--bench-latency`.
+   - **Done (daemon side):** `core/night-proto` (frames, JSON control messages, 12-byte cells with symbolic colours so each client applies its own theme) and `core/nightd`:
      - one socket per user, held by a lock file; directory 0700, socket 0600; peers must be the same user;
      - terminals are owned by the daemon: open, attach, detach, resize, close; a client can disconnect and re-attach to a full snapshot;
      - each subscriber has its own pending rows and gets the latest screen when it has room, never a queue; output is parsed with a per-wake budget so one flooding terminal can't stall the others;
-     - `loomd --self-test`, and end-to-end tests on a temp socket (output, re-attach, resize, exit, a 20 MB flood, bad frames, Hello first, a second daemon stepping aside), run by `./build.sh`;
+     - `nightd --self-test`, and end-to-end tests on a temp socket (output, re-attach, resize, exit, a 20 MB flood, bad frames, Hello first, a second daemon stepping aside), run by `./build.sh`;
      - Measured: an `alacritty_terminal` cell is 24 bytes, as §2.1 assumed.
    - **Done (app side):**
-     - `Packages/Shuttle`: the Swift protocol client (frames, control messages, screen grid, connect-or-spawn). Its tests check the bytes against the Rust side and talk to a real `loomd`, including an echo round trip (0.6 ms p50).
-     - The app builds `loomd` in an Xcode build phase into `Contents/Helpers/`, spawns it detached, and reattaches to the last terminal on relaunch. Debug builds use `loomd-dev.sock` and replace the dev daemon when `loomd` was rebuilt.
+     - `Packages/Shuttle`: the Swift protocol client (frames, control messages, screen grid, connect-or-spawn). Its tests check the bytes against the Rust side and talk to a real `nightd`, including an echo round trip (0.6 ms p50).
+     - The app builds `nightd` in an Xcode build phase into `Contents/Helpers/`, spawns it detached, and reattaches to the last terminal on relaunch. Debug builds use `nightd-dev.sock` and replace the dev daemon when `nightd` was rebuilt.
      - Metal renderer: CoreText glyph atlas (with Nerd Font fallback for prompt icons), two instanced draws (backgrounds, glyphs), the palette resolved per appearance, the cursor in ink. `--self-test` renders offscreen and checks the pixels.
      - Keyboard: printable text, control keys, cursor and editing keys, paste.
      - `--bench-latency` (Release, this Mac, five runs of 200 keys): **p50 4.5–6.3 ms, p99 10.9–14.2 ms** keystroke to present (target ≤ 6 / ≤ 12: met at p50, borderline at p99); 0.2 ms of that is the socket. Two drawables and no vsync wait got it from 51 ms. The bench runs its own daemon on a temp socket and counts any frame that was never presented. Re-measured 17 December with the window behind other apps (the bench now opts out of App Nap): p50 5.2–5.6 ms, and Nightkite's own part, keystroke to frame ready, 0.25 ms p50 and under 1.3 ms p99. The p99 tail (15–30 ms there) is the window server presenting a background window a refresh or two later, not Nightkite; it needs the window in front to measure against the target.
    - **NightKit** is a separate repo (`Patels-Labs/NightKit`): the Glass & Motion UI components, shared with other apps. Nightkite depends on it from milestone 2.
-   - **Deferred, on purpose:** application cursor-key mode (DECCKM) and other terminal modes in the screen header, underline/strikeout drawing, colour emoji, `loom-hold` per-agent holders, exit after 10 idle minutes, combining marks (dropped for now), pacing screens to the client's display cadence (fixed 8 ms tick for now).
+   - **Deferred, on purpose:** application cursor-key mode (DECCKM) and other terminal modes in the screen header, underline/strikeout drawing, colour emoji, `nightkite-hold` per-agent holders, exit after 10 idle minutes, combining marks (dropped for now), pacing screens to the client's display cadence (fixed 8 ms tick for now).
 2. **Agents.** Folders, Claude Code and Codex in a folder as chat and terminal (one session, switchable), hooks plus state, the agents and Files panels, tabs and breadcrumbs, ⌘J to the next agent that needs you, the overview tab, notifications, permission prompts in chat and tiles.
    - **Done** (PRs 4–11): folders, Claude and Codex sessions as chat or terminal, hooks and state, the Agents and Files panels, tabs, ⌘J, the overview, notifications, permission prompts. Tried against a real Claude on 8 December: permission prompts in chat and terminal, interrupts in both, notifications. Codex is untested (not installed).
 3. **Editor and review.** Editor (code, Markdown, notebooks) with the agent-conflict banner, the folder's diffs with per-agent attribution, review notes, "Ask agent to commit", the palette.
@@ -316,15 +316,15 @@ Nightkite works like the Claude Code app: you open a folder and agents run in it
    - **Done** (PRs 12, 13, 16): search and archive, Settings (with acknowledgements and the icon changer), empty and error states (missing agent with Choose…, moved folder with Locate…, core restarted note, recent folders).
    - **Done later:** usage meters (no token: Claude's own stream event and statusline), handover on update.
 5. **Relay.** The `nightkite-relay` repo and direct paths, then the iOS companion, then push. With no second Mac to test on, the iPhone app is the first real device; a Mac viewer comes later if anyone needs it. The iOS SDK ships with Xcode, so the companion builds and runs on a real iPhone; simulator runtimes aren't installed and won't be (too large), so it's tested on device.
-   - **Done:** the endpoint in `loomd` (`relay.rs`; the wire in `loom-remote`'s `wire.rs`). QUIC on UDP 7347, only while "Allow devices to connect" is on. Inside it, Noise end to end: `IKpsk1` to pair (the code's one-time secret, checked on the device's first message; good once, for 10 minutes; a wrong secret leaves it in place), `IK` to connect as a paired device. Sealed messages carry the ordinary frame protocol in chunks under Noise's 64 KiB cap, through a socket pair into `connection`, so devices get the same latest-screen-wins delivery as the app. Both screens show 4 digits from the handshake hash before you accept. A device counts as connected only once it sends something sealed (an IK first message can be replayed), and the digits name which pairing a Confirm answers. Handshakes have a 10 s deadline and at most 16 run at once. Devices may watch (attach, peek, subscribe, diffs, chats; not search yet, which is one at a time daemon-wide); with "Let devices control agents" on they may also type into terminals, answer, message and stop chats, start and resume agents, end them and switch their view. Raw programs, resizing, folders, deleting, settings and Relay itself stay local. Forgetting a device cuts it off at once. A handover stops the endpoint first (devices are told) and the new daemon binds the same port. The Mac's key and paired devices live in `loomd.relay.json` (0600). Tested in `tests/socket.rs` on 127.0.0.1 with the device's own code: `core/loom-remote` (the wire, plus the device's end: read the pairing link, reach the Mac directly then through its relay, the handshake, then a plain socket carrying the frame protocol; C functions in `include/loom_remote.h` for the iPhone app, which links it as a static library).
-   - **Done:** Settings → Relay (the switches, the QR code and the 4 digits, paired devices, the relay server's address). The relay server, `nightkite-relay` (its own MIT repo, a submodule at `core/nightkite-relay`): QUIC with a token; a Mac proves its key with Noise XN and waits under it (a newer registration replaces an older one, so a handover or a network change is back at once); a device names the Mac's key and gets a pipe, inside which the ordinary handshake runs untouched; either end going cuts the other's stream at once. loomd stays registered while devices may connect and an address is set, retrying from 1 s up to 30 s; the pairing code carries the address. The library holds both ends, so loomd and the tests use the same code.
-   - **Done:** the iPhone app (`Sources/NightkitePhone`, its model and screens in `Packages/Phone`), from the design's "Nightkite on iPhone" boards. Pair by the QR code (or a pasted or opened `nightkite://pair` link) and compare 4 digits; then Agents (asks that need you on top, answered there; folders and their sessions), each session's chat (the Mac's own blocks, shared from Shuttle: steps folded, edits with their diff, asks in place, the composer, Stop) or terminal (the Mac's terminal at its size, fitted and pinch-zoomed; a key row with esc, ^C, tab, ctrl and ⌥ latches and arrows; typing live; a "needs you" bar answering with Return or Esc), the Chat/Terminal switch, and New Agent (prompt, folder, Claude Code or Codex, chat or terminal). It links `core/loom-remote` as a static library, built for the phone in a build phase. The key and the paired Mac are in the Keychain (this device only). It connects while in front and drops the link in the background. `swift run PhoneRender` draws each screen at 390×844 on a Mac to check against the design; the model's tests drive a real loomd. Built for a device by build.sh, and run on an iPhone 16 Pro Max.
+   - **Done:** the endpoint in `nightd` (`relay.rs`; the wire in `night-remote`'s `wire.rs`). QUIC on UDP 7347, only while "Allow devices to connect" is on. Inside it, Noise end to end: `IKpsk1` to pair (the code's one-time secret, checked on the device's first message; good once, for 10 minutes; a wrong secret leaves it in place), `IK` to connect as a paired device. Sealed messages carry the ordinary frame protocol in chunks under Noise's 64 KiB cap, through a socket pair into `connection`, so devices get the same latest-screen-wins delivery as the app. Both screens show 4 digits from the handshake hash before you accept. A device counts as connected only once it sends something sealed (an IK first message can be replayed), and the digits name which pairing a Confirm answers. Handshakes have a 10 s deadline and at most 16 run at once. Devices may watch (attach, peek, subscribe, diffs, chats; not search yet, which is one at a time daemon-wide); with "Let devices control agents" on they may also type into terminals, answer, message and stop chats, start and resume agents, end them and switch their view. Raw programs, resizing, folders, deleting, settings and Relay itself stay local. Forgetting a device cuts it off at once. A handover stops the endpoint first (devices are told) and the new daemon binds the same port. The Mac's key and paired devices live in `nightd.relay.json` (0600). Tested in `tests/socket.rs` on 127.0.0.1 with the device's own code: `core/night-remote` (the wire, plus the device's end: read the pairing link, reach the Mac directly then through its relay, the handshake, then a plain socket carrying the frame protocol; C functions in `include/night_remote.h` for the iPhone app, which links it as a static library).
+   - **Done:** Settings → Relay (the switches, the QR code and the 4 digits, paired devices, the relay server's address). The relay server, `nightkite-relay` (its own MIT repo, a submodule at `core/nightkite-relay`): QUIC with a token; a Mac proves its key with Noise XN and waits under it (a newer registration replaces an older one, so a handover or a network change is back at once); a device names the Mac's key and gets a pipe, inside which the ordinary handshake runs untouched; either end going cuts the other's stream at once. nightd stays registered while devices may connect and an address is set, retrying from 1 s up to 30 s; the pairing code carries the address. The library holds both ends, so nightd and the tests use the same code.
+   - **Done:** the iPhone app (`Sources/NightkitePhone`, its model and screens in `Packages/Phone`), from the design's "Nightkite on iPhone" boards. Pair by the QR code (or a pasted or opened `nightkite://pair` link) and compare 4 digits; then Agents (asks that need you on top, answered there; folders and their sessions), each session's chat (the Mac's own blocks, shared from Shuttle: steps folded, edits with their diff, asks in place, the composer, Stop) or terminal (the Mac's terminal at its size, fitted and pinch-zoomed; a key row with esc, ^C, tab, ctrl and ⌥ latches and arrows; typing live; a "needs you" bar answering with Return or Esc), the Chat/Terminal switch, and New Agent (prompt, folder, Claude Code or Codex, chat or terminal). It links `core/night-remote` as a static library, built for the phone in a build phase. The key and the paired Mac are in the Keychain (this device only). It connects while in front and drops the link in the background. `swift run PhoneRender` draws each screen at 390×844 on a Mac to check against the design; the model's tests drive a real nightd. Built for a device by build.sh, and run on an iPhone 16 Pro Max.
    - **Not yet:** Bonjour, the replay ring, per-stream credit and the priority stream, push notifications, a published relay image (it has a Dockerfile and a systemd unit to build and run your own). Asks have no "Always allow" (it isn't on the wire).
 
 **Permission prompts (verified against the docs, to test in milestone 1)**
 - **Claude Code** has a `PermissionRequest` hook that can return `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"|"deny"}}}`. Hooks may block for up to 600 s by default.
 - **Codex** documents a `PermissionRequest` hook event too. Its exact decision schema still needs confirming.
-- `loom hook` blocks on the daemon's socket until you answer in the tile, on a Relay device or in the terminal, then prints the decision. Settings deny rules still win, as the docs say.
+- `nightkite hook` blocks on the daemon's socket until you answer in the tile, on a Relay device or in the terminal, then prints the decision. Settings deny rules still win, as the docs say.
 - **Tested against Claude Code 2.1.322 (8 December 2026):**
   1. The TUI prompt is *not* suppressed while a `PermissionRequest` hook is pending: "Do you want to proceed?" shows at once beside it, and whichever answers first wins (a hook's allow dismisses the TUI prompt).
   2. On hook timeout nothing is decided: the TUI prompt simply stays and waits for you.

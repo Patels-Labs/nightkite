@@ -41,7 +41,7 @@ def say(t): out({"type":"assistant","message":{"model":"claude-opus-5-5","conten
 M=[("default","claude-opus-5-5","Default"),("opus","claude-opus-5-5","Opus 5.5"),("sonnet","claude-sonnet-5-5","Sonnet 5.5")]
 for l in sys.stdin:
     if '"initialize"' in l:
-        out({"type":"control_response","response":{"subtype":"success","request_id":"loom-init","response":{"models":[{"value":v,"resolvedModel":r,"displayName":d,"supportedEffortLevels":["low","medium","high"],"supportsAutoMode":True} for v,r,d in M],"commands":[]}}}); continue
+        out({"type":"control_response","response":{"subtype":"success","request_id":"nightkite-init","response":{"models":[{"value":v,"resolvedModel":r,"displayName":d,"supportedEffortLevels":["low","medium","high"],"supportsAutoMode":True} for v,r,d in M],"commands":[]}}}); continue
     if '"type":"user"' not in l.replace(' ',''): continue
     out({"type":"system","subtype":"init","model":"claude-opus-5-5","permissionMode":"default"})
     now=int(time.time())
@@ -60,12 +60,12 @@ for l in sys.stdin:
     else:
         say("Done: the colours come from one set of tokens now."); out({"type":"result","subtype":"success","is_error":False,"num_turns":1,"duration_ms":72500})
 ''' % (R,csv)); os.chmod(fake,0o755)
-json.dump({"folders":[{"id":1,"path":os.path.realpath(R),"name":"atlas-api"},{"id":2,"path":os.path.realpath(H+'/code/storefront'),"name":"storefront"}],"sessions":[],"archive_after":0,"agent_paths":{"claude":fake},"next_folder":3},open(L+'/loomd.json','w'))
+json.dump({"folders":[{"id":1,"path":os.path.realpath(R),"name":"atlas-api"},{"id":2,"path":os.path.realpath(H+'/code/storefront'),"name":"storefront"}],"sessions":[],"archive_after":0,"agent_paths":{"claude":fake},"next_folder":3},open(L+'/nightd.json','w'))
 C=H+'/Nightkite.app'; subprocess.run(['cp','-R',APP,C],check=True)
 subprocess.run(['/usr/libexec/PlistBuddy','-c','Set :CFBundleIdentifier '+B,C+'/Contents/Info.plist'],check=True)
-for x in (C+'/Contents/Helpers/loomd',C): subprocess.run(['codesign','--force','--sign','-',x],check=True,stderr=subprocess.DEVNULL)
-env=dict(os.environ,LOOM_HOME=H,CLAUDE_CONFIG_DIR=H+'/.claude',LOOM_INTRO='0'); SOCK=L+'/loomd.sock'
-d=subprocess.Popen([C+'/Contents/Helpers/loomd','--socket',SOCK],env=env,stderr=subprocess.DEVNULL)
+for x in (C+'/Contents/Helpers/nightd',C): subprocess.run(['codesign','--force','--sign','-',x],check=True,stderr=subprocess.DEVNULL)
+env=dict(os.environ,NIGHTKITE_HOME=H,CLAUDE_CONFIG_DIR=H+'/.claude',NIGHTKITE_INTRO='0'); SOCK=L+'/nightd.sock'
+d=subprocess.Popen([C+'/Contents/Helpers/nightd','--socket',SOCK],env=env,stderr=subprocess.DEVNULL)
 try:
     end=time.time()+10
     while True:
@@ -85,7 +85,7 @@ try:
             got=s.recv(65536)
             if not got: sys.exit('the core stopped')
             buf+=got
-    ask({"type":"hello","version":int(re.search(r"PROTOCOL_VERSION: u32 = (\d+)",open(ROOT+"/core/loom-proto/src/lib.rs").read())[1])})
+    ask({"type":"hello","version":int(re.search(r"PROTOCOL_VERSION: u32 = (\d+)",open(ROOT+"/core/night-proto/src/lib.rs").read())[1])})
     ids=[]
     for f,p in [(2,"Dark mode for the product page"),(1,"Fix the flaky upload test"),(1,"Add CSV export to the reports page")]:
         r=ask({"type":"newSession","folder":f,"agent":"claude","prompt":p,"chat":True,"cols":100,"rows":30}); assert r['type']=='sessionChanged',r; ids.append(r['session']['id'])

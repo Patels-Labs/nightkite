@@ -28,7 +28,7 @@ final class Screen: @unchecked Sendable {
     }
 }
 
-/// The app's one connection to loomd, shared by every view: requests, terminal screens, and a live copy of the
+/// The app's one connection to nightd, shared by every view: requests, terminal screens, and a live copy of the
 /// daemon's folders and sessions (the daemon is the source of truth; this mirrors it).
 @MainActor @Observable
 final class Daemon {
@@ -37,9 +37,9 @@ final class Daemon {
     enum Event { case draw(Grid, appliedAt: CFTimeInterval), exited, disconnected }
     typealias Handler = (Event) -> Void
 
-    /// Where Nightkite keeps its daemon and looks for other editors' records: your home, or `LOOM_HOME` (a stand-in
+    /// Where Nightkite keeps its daemon and looks for other editors' records: your home, or `NIGHTKITE_HOME` (a stand-in
     /// home, for demos and recordings that mustn't show your own folders).
-    nonisolated static let home: URL = ProcessInfo.processInfo.environment["LOOM_HOME"]
+    nonisolated static let home: URL = ProcessInfo.processInfo.environment["NIGHTKITE_HOME"]
         .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
         ?? FileManager.default.homeDirectoryForCurrentUser
 
@@ -52,14 +52,14 @@ final class Daemon {
     /// Where this build's daemon lives. Debug and the bench get their own, so they never touch your real sessions.
     nonisolated static let socket: String = {
         let support = home.appending(path: "Library/Application Support/Nightkite")
-        if Bench.latencyRequested { return FileManager.default.temporaryDirectory.appending(path: "loom-bench-\(getpid())/loomd.sock").path }
+        if Bench.latencyRequested { return FileManager.default.temporaryDirectory.appending(path: "nightkite-bench-\(getpid())/nightd.sock").path }
         #if DEBUG
-        let path = support.appending(path: "loomd-dev.sock").path
+        let path = support.appending(path: "nightd-dev.sock").path
         #else
-        let path = support.appending(path: "loomd.sock").path
+        let path = support.appending(path: "nightd.sock").path
         #endif
-        // A Unix socket's path is at most 103 bytes; a deep LOOM_HOME passes that and the daemon can't be reached.
-        if path.utf8.count > 103 { print("Nightkite: LOOM_HOME is too long for the daemon's socket (\(path.utf8.count) bytes, max 103): \(path)") }
+        // A Unix socket's path is at most 103 bytes; a deep NIGHTKITE_HOME passes that and the daemon can't be reached.
+        if path.utf8.count > 103 { print("Nightkite: NIGHTKITE_HOME is too long for the daemon's socket (\(path.utf8.count) bytes, max 103): \(path)") }
         return path
     }()
 
@@ -92,7 +92,7 @@ final class Daemon {
     private(set) var agents: [AcpAgent] = []
     /// Claude's rate limits as it last reported them (empty: not yet).
     private(set) var limits: [Limit] = []
-    /// Relay as loomd last sent it (nil: not yet).
+    /// Relay as nightd last sent it (nil: not yet).
     private(set) var relay: Relay?
     struct Relay: Equatable {
         var connect: Bool, answer: Bool
@@ -111,7 +111,7 @@ final class Daemon {
     struct Pairing: Equatable { let name: String, digits: String }
     /// The running daemon's process id, for Settings → About.
     private(set) var pid: Int32?
-    /// A session's detail when its agent's program couldn't be found (as loomd spells it).
+    /// A session's detail when its agent's program couldn't be found (as nightd spells it).
     static let notFound = "Couldn’t find it"
     /// When a different daemon answered a reconnect: Nightkite's core restarted (or was replaced) while the app ran.
     var restarted: Date?
@@ -201,8 +201,8 @@ final class Daemon {
         draw(terminal)
     }
 
-    /// Connects (spawning loomd if needed) and subscribes, so the mirror fills.
-    /// Connects, starting loomd if it isn't running. If that fails (it wouldn't start, or didn't answer), keeps trying.
+    /// Connects (spawning nightd if needed) and subscribes, so the mirror fills.
+    /// Connects, starting nightd if it isn't running. If that fails (it wouldn't start, or didn't answer), keeps trying.
     func start() async {
         if await connection() == nil { Task { await reconnect() } }
     }
@@ -294,7 +294,7 @@ final class Daemon {
             return c
         } catch {
             connecting = nil
-            FileHandle.standardError.write(Data("Nightkite: cannot reach loomd: \(error)\n".utf8))
+            FileHandle.standardError.write(Data("Nightkite: cannot reach nightd: \(error)\n".utf8))
             return nil
         }
     }
@@ -376,10 +376,10 @@ final class Daemon {
         case let .relay(connect, answer, port, devices, waiting, server, reached, problem):
             relay = Relay(connect: connect, answer: answer, port: port, devices: devices, pairing: waiting,
                           server: server, reached: reached, problem: problem)
-            // Answered, refused, timed out, or the device gave up: loomd no longer waits on it.
+            // Answered, refused, timed out, or the device gave up: nightd no longer waits on it.
             if pairing?.digits != waiting { pairing = nil }
         case let .relayPairing(name, digits):
-            // Only while loomd still waits on it (its status, sent first, names it).
+            // Only while nightd still waits on it (its status, sent first, names it).
             if relay?.pairing == digits { pairing = Pairing(name: name, digits: digits) }
         case let .found(query, archived, hits):
             let key = SearchKey(query: query, archived: archived)
@@ -401,7 +401,7 @@ final class Daemon {
             screens.remove(id)
             terminals.removeValue(forKey: id)?(.exited)
         case let .error(message):
-            FileHandle.standardError.write(Data("loomd: \(message)\n".utf8))
+            FileHandle.standardError.write(Data("nightd: \(message)\n".utf8))
         default: break
         }
     }
@@ -429,13 +429,12 @@ final class Daemon {
     }
 
     nonisolated private static func connect() throws -> DaemonConnection {
-        let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/loomd")
+        let helper = Bundle.main.bundleURL.appending(path: "Contents/Helpers/nightd")
         #if DEBUG
-        // Replace a dev daemon older than the loomd just built, so Rust changes take effect.
+        // Replace a dev daemon older than the nightd just built, so Rust changes take effect.
         return try DaemonLauncher.connect(socket: socket, helper: helper) { isStale(pid: $0, helper: helper) }
         #else
-        // One Loom.app left running goes too: it would be lost with that app (`Moved`).
-        return try DaemonLauncher.connect(socket: socket, helper: helper) { Moved.isLooms(pid: $0) }
+        return try DaemonLauncher.connect(socket: socket, helper: helper)
         #endif
     }
 

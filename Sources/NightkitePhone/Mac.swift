@@ -36,12 +36,12 @@ final class Paired {
         case let .found(k) where k.count == 32: return [UInt8](k)
         case .missing:
             var k = [UInt8](repeating: 0, count: 32)
-            loom_new_key(&k)
+            night_new_key(&k)
             Keychain.set("device-key", Data(k))
             return k
         default:
             var k = [UInt8](repeating: 0, count: 32)
-            loom_new_key(&k)
+            night_new_key(&k)
             return k
         }
     }
@@ -60,7 +60,7 @@ final class Paired {
     func pair(_ url: String) {
         guard waiting == nil else { return }
         if let ignored, ignored.code == url, Date() < ignored.until { return }
-        guard url.hasPrefix("nightkite://pair?") || url.hasPrefix("loom://pair?") else { failure = "That isn’t a Nightkite pairing code."; return }
+        guard url.hasPrefix("nightkite://pair?") else { failure = "That isn’t a Nightkite pairing code."; return }
         failure = nil
         lastScanned = url
         pairing = .reaching
@@ -71,7 +71,7 @@ final class Paired {
             defer { if mine == attempt { waiting = nil } }
             do {
                 let handshake = try await Task.detached { try Link.dial(url, pair: true, name: device) }.value
-                guard mine == attempt else { loom_link_free(handshake.link); return }
+                guard mine == attempt else { night_link_free(handshake.link); return }
                 pairing = .compare(digits: handshake.digits)
                 let fd = try await Task.detached { try Link.verdict(handshake.link) }.value
                 close(fd)  // the link it gave is dropped; Agents connects as a paired device
@@ -140,16 +140,16 @@ enum Link {
     }
 
     static func dial(_ url: String, pair: Bool, name: String = "iPhone") throws -> Handshake {
-        var out = LoomResult()
+        var out = NightResult()
         let key = Paired.key
-        guard let link = loom_dial(url, key, name, pair, &out) else { throw Failure(message: text(out.error)) }
+        guard let link = night_dial(url, key, name, pair, &out) else { throw Failure(message: text(out.error)) }
         return Handshake(link: link, digits: text(out.digits), via: text(out.via))
     }
 
     /// Let in: the socket carrying the frame protocol.
     static func verdict(_ link: OpaquePointer) throws -> Int32 {
-        var out = LoomResult()
-        let fd = loom_verdict(link, &out)
+        var out = NightResult()
+        let fd = night_verdict(link, &out)
         guard fd >= 0 else { throw Failure(message: text(out.error)) }
         return fd
     }
@@ -173,11 +173,10 @@ enum Link {
 
 
 /// The device key and the paired Mac, in the Keychain: this device only, readable after its first unlock (so
-/// the app can reconnect in the background). They keep the name they were saved under when the app was called Loom, and
-/// the app may read that app's items (`keychain-access-groups`), so a paired iPhone stays paired.
+/// the app can reconnect in the background).
 enum Keychain {
     private static func query(_ account: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.heetpatel.loom.phone", kSecAttrAccount as String: account]
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.heetpatel.nightkite.phone", kSecAttrAccount as String: account]
     }
 
     enum Read { case found(Data), missing, unreadable }

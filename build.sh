@@ -14,16 +14,16 @@ cd "${0:A:h}"
 MODE="${1:-}"
 
 # Rust first: the daemon's tests (real shells on a temp socket) gate the build. Then the Swift client's,
-# which talk to a real debug loomd. The Xcode build itself compiles loomd into Contents/Helpers.
+# which talk to a real debug nightd. The Xcode build itself compiles nightd into Contents/Helpers.
 cargo test --locked --workspace -q
-cargo build --locked -p loomd -q
-python3 scripts/acknowledgements.py --check   # Settings → Acknowledgements lists what loomd really ships
+cargo build --locked -p nightd -q
+python3 scripts/acknowledgements.py --check   # Settings → Acknowledgements lists what nightd really ships
 # Every source file says its license: Nightkite's Apache-2.0, NightKit's and nightkite-relay's (their own repos) MIT.
 spdx() { (cd "$1" && git ls-files '*.swift' '*.rs' '*.metal' '*.sh' '*.py' '*.h' ':!Packages/NightKit' ':!core/nightkite-relay' | xargs grep -L "SPDX-License-Identifier: $2" | sed "s|^|$1/|") || true; }
 MISSING=$(spdx . Apache-2.0; spdx Packages/NightKit MIT; spdx core/nightkite-relay MIT)
 [[ -z "$MISSING" ]] || { echo "Add a 'SPDX-License-Identifier' comment line (Apache-2.0, or MIT in NightKit and nightkite-relay) to:"$'\n'"$MISSING" >&2; exit 1; }
 swift test --package-path Packages/Shuttle -q 2>&1 | grep -E "error|failed|passed after" | tail -3
-swift test --package-path Packages/Phone -q 2>&1 | grep -E "error|failed|passed after" | tail -3   # the iPhone app's model, against a real loomd
+swift test --package-path Packages/Phone -q 2>&1 | grep -E "error|failed|passed after" | tail -3   # the iPhone app's model, against a real nightd
 
 [[ project.yml -nt Nightkite.xcodeproj/project.pbxproj ]] && xcodegen -q
 xcodebuild -project Nightkite.xcodeproj -scheme Nightkite -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' \
@@ -31,7 +31,7 @@ xcodebuild -project Nightkite.xcodeproj -scheme Nightkite -configuration Release
 APP=build/Nightkite.app
 rm -rf "$APP"
 cp -R build/DerivedData/Build/Products/Release/Nightkite.app "$APP"
-strip "$APP/Contents/MacOS/Nightkite" "$APP/Contents/Helpers/loomd"   # before signing; the symbols stay in the dSYM and target/release/loomd
+strip "$APP/Contents/MacOS/Nightkite" "$APP/Contents/Helpers/nightd"   # before signing; the symbols stay in the dSYM and target/release/nightd
 # The iPhone app, built for a device (it links the Rust core, built for the phone first). Running it on a phone is
 # Xcode's job: pick the NightkitePhone scheme and your iPhone.
 xcodebuild -project Nightkite.xcodeproj -scheme NightkitePhone -configuration Release -derivedDataPath build/PhoneData -destination 'generic/platform=iOS' \
@@ -39,7 +39,7 @@ xcodebuild -project Nightkite.xcodeproj -scheme NightkitePhone -configuration Re
 
 # A stable identity keeps permission grants across rebuilds; release needs Developer ID for notarization.
 KIND="Apple Development"; [[ "$MODE" == release ]] && KIND="Developer ID Application"
-IDENTITY="${LOOM_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -v k="$KIND" 'index($0, k) {print $2; exit}')}"
+IDENTITY="${NIGHTKITE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -v k="$KIND" 'index($0, k) {print $2; exit}')}"
 if [[ "$MODE" == release ]]; then
   [[ -n "$IDENTITY" ]] || { echo "No Developer ID Application certificate in the keychain" >&2; exit 1; }
   SIGN=(codesign --force --options runtime --timestamp --sign "$IDENTITY")
@@ -54,10 +54,10 @@ for f in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater; do   # as the ap
 done
 "${SIGN[@]}" "$SPK/Versions/B/Autoupdate" "$SPK/Versions/B/Updater.app"
 "${SIGN[@]}" "$SPK"
-"${SIGN[@]}" "$APP/Contents/Helpers/loomd"
+"${SIGN[@]}" "$APP/Contents/Helpers/nightd"
 "${SIGN[@]}" "$APP"
 codesign --verify --deep --strict "$APP"
-"$APP/Contents/Helpers/loomd" --self-test
+"$APP/Contents/Helpers/nightd" --self-test
 "$APP/Contents/MacOS/Nightkite" --self-test
 echo "Built $APP (signed: ${IDENTITY:-ad-hoc})"
 
@@ -70,7 +70,7 @@ if [[ "$MODE" == release ]]; then
   VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")
   DMG="build/Nightkite-$VERSION.dmg"
   SYMS="$PWD/build/Nightkite-$VERSION-symbols.zip"; rm -f "$SYMS"   # keep it: this release's crash reports need it
-  (cd build/DerivedData/Build/Products/Release && zip -qry "$SYMS" Nightkite.app.dSYM); zip -qj "$SYMS" target/release/loomd
+  (cd build/DerivedData/Build/Products/Release && zip -qry "$SYMS" Nightkite.app.dSYM); zip -qj "$SYMS" target/release/nightd
   scripts/dmg.sh "$APP" "$DMG"
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 
@@ -103,7 +103,7 @@ if [[ "$MODE" == release ]]; then
     exit 0
   fi
   SIGN_UPDATE=build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
-  SIG=$("$SIGN_UPDATE" --account loom "$DMG")   # the private key is in the login keychain, account "loom" (generate_keys --account loom)
+  SIG=$("$SIGN_UPDATE" --account nightkite "$DMG")   # the private key is in the login keychain, account "nightkite" (generate_keys --account nightkite)
   REPO=Patels-Labs/nightkite
   TAG="v$VERSION"
   URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")"

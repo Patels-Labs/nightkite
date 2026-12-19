@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import Foundation
 
-/// Syntax spans from `loomd highlight`, one process for the whole app that keeps its grammars compiled. Requests run
+/// Syntax spans from `nightd highlight`, one process for the whole app that keeps its grammars compiled. Requests run
 /// one at a time off the main thread; a process that dies is started again on the next request.
 /// ponytail: no watchdog, so a grammar that hangs stalls highlighting (only) until the app restarts.
 final class Highlighter: @unchecked Sendable {
@@ -70,7 +70,7 @@ final class Highlighter: @unchecked Sendable {
         if let process, process.isRunning, let input, let output { return (input, output) }
         stop()
         let p = Process()
-        p.executableURL = Bundle.main.bundleURL.appending(path: "Contents/Helpers/loomd")
+        p.executableURL = Bundle.main.bundleURL.appending(path: "Contents/Helpers/nightd")
         p.arguments = ["highlight"]
         let i = Pipe(), o = Pipe()
         p.standardInput = i
