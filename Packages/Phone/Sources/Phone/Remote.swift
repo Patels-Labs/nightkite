@@ -53,6 +53,18 @@ public final class Remote {
         self.dial = dial
     }
 
+    /// Set when this is the demo: it answers in the Mac's place.
+    @ObservationIgnored private var demo: DemoMac?
+    public var isDemo: Bool { demo != nil }
+
+    /// A made-up Mac with sample sessions, to try the app before pairing.
+    public static func demo(beat: Duration = .seconds(1)) -> Remote {
+        let r = Remote(macName: "Demo Mac", dial: nil)
+        r.demo = DemoMac(r, beat: beat)
+        r.demo?.fill()
+        return r
+    }
+
     // MARK: Connection
 
     /// Keeps the link up (trying again from 1 s, doubling to 15 s) until `stop`. Call when the app comes forward.
@@ -140,6 +152,7 @@ public final class Remote {
     /// Sends a request and waits for its reply; without a link, the reply is an error.
     @discardableResult
     public func request(_ msg: ClientMsg) async -> DaemonMsg {
+        if let demo { return demo.answer(msg) }
         guard let conn else { return .error("Not connected to \(macName)") }
         nextReq &+= 1
         let req = nextReq
@@ -205,7 +218,10 @@ public final class Remote {
     /// Keystrokes to a terminal.
     /// ponytail: writes on the main thread to a blocking socket; a stalled link that fills its buffer would stall
     /// the UI too. Move writes to a queue if that shows.
-    public func input(_ bytes: Data, to terminal: UInt32) { conn?.input(bytes, to: terminal) }
+    public func input(_ bytes: Data, to terminal: UInt32) {
+        if isDemo { tell("This is a demo, so typing goes nowhere") }
+        conn?.input(bytes, to: terminal)
+    }
 
     // MARK: Following
 
@@ -254,7 +270,7 @@ public final class Remote {
 
     // MARK: Mirror
 
-    private func screen(_ terminal: UInt32, _ payload: Data) {
+    func screen(_ terminal: UInt32, _ payload: Data) {
         guard watched[terminal] != nil else { return }
         grids[terminal, default: Shuttle.Grid()].apply(payload)
     }
@@ -264,11 +280,15 @@ public final class Remote {
         if let req = r.req, req != 0, let p = pending.removeValue(forKey: req) {
             p.resume(returning: r.msg)
         } else if r.req == nil, case let .error(m) = r.msg {
-            notice = m
-            Task {
-                try? await Task.sleep(for: .seconds(4))
-                if notice == m { notice = nil }
-            }
+            tell(m)
+        }
+    }
+
+    private func tell(_ m: String) {
+        notice = m
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if notice == m { notice = nil }
         }
     }
 

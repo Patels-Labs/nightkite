@@ -122,6 +122,49 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     remote.stop()
 }
 
+/// The demo does what a Mac would for everything the app offers, and never needs one.
+@MainActor @Test func theDemoAnswersLikeAMac() async throws {
+    let r = Remote.demo(beat: .milliseconds(1))
+    r.start()  // as the app does: nothing to dial
+    #expect(r.isDemo && r.session("csv")?.state == .needsYou)
+    let ask = try #require(r.ask(in: "csv"))
+    #expect(await r.answer(ask.request, allow: true, in: "csv") == nil)
+    #expect(r.ask(in: "csv") == nil && r.session("csv")?.state == .working)
+    try await until { r.session("csv")?.state == .idle }
+    #expect(await r.answer(ask.request, allow: true, in: "csv") != nil, "answered once")
+
+    guard case let .success(s) = await r.start(in: 1, agent: .claude, prompt: "Say hello", chat: true) else { Issue.record("not started"); return }
+    try await until { r.session(s.id)?.state == .idle }
+    #expect(r.chats[s.id]?.contains { if case let .text(t) = $0.kind { t.contains("demo") } else { false } } == true, "says it's a demo")
+
+    #expect(await r.send("Wait", to: s.id) == nil)
+    #expect(await r.interrupt(s.id) == nil)
+    #expect(r.session(s.id)?.state == .idle)
+    #expect(await r.set(s.id, model: "sonnet") == nil)
+    #expect(r.chatInfo[s.id]?.model == "sonnet")
+    for (folder, f) in r.files { for c in f.changed {
+        guard case let .success(d) = await r.diff(c.path, in: folder) else { Issue.record("no diff"); return }
+        #expect(!d.lines.isEmpty, "\(c.path) has something to show")
+    } }
+    #expect(await r.setView("dark", chat: false) == nil)
+    let t = try #require(r.session("dark")?.terminal)
+    #expect(r.grids[t].map { g in (0..<g.rows).contains { g.text(row: $0).contains("demo terminal") } } == true)
+    guard case let .success(shell) = await r.start(in: 1, agent: .codex, prompt: "", chat: false) else { Issue.record("no terminal"); return }
+    #expect(shell.agent == .codex && !shell.chat && shell.terminal != nil && shell.terminal != t, "a screen of its own")
+    #expect(await r.end("flaky") == nil)
+    #expect(r.session("flaky")?.state == .ended)
+}
+
+/// Leaving the demo while a reply is still being written must not bring the app down.
+@MainActor @Test func theDemoCanBeLeftMidReply() async throws {
+    var r: Remote? = .demo(beat: .milliseconds(40))
+    _ = await r?.send("Hello", to: "dark")
+    try await Task.sleep(for: .milliseconds(60))  // the words are coming
+    weak let gone = r
+    r = nil
+    try await until { gone == nil }  // it finishes, then goes
+}
+
 /// Claude signed out, against a real loomd and a stand-in `claude`: the chat's turn fails to authenticate, so it shows
 /// the sign-in card; switching to the terminal (the card's button) starts Claude there and types its /login.
 @MainActor @Test func aSignedOutChatSignsInInItsTerminal() async throws {

@@ -47,8 +47,11 @@ public struct MacView: View {
                     }
                     .padding(.horizontal, 16)
                     .frame(height: 52)
-                    Button { forgetting = true } label: {
-                        Text("Forget This Mac").foregroundStyle(P.removed).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).padding(.horizontal, 16).contentShape(Rectangle())
+                    Link(destination: URL(string: "https://github.com/Patels-Labs/loom/blob/main/PRIVACY.md")!) {
+                        Text("Privacy Policy").foregroundStyle(Color.primary).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).padding(.horizontal, 16).contentShape(Rectangle())
+                    }
+                    Button { if remote.isDemo { forget() } else { forgetting = true } } label: {
+                        Text(remote.isDemo ? "Leave the Demo" : "Forget This Mac").foregroundStyle(P.removed).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).padding(.horizontal, 16).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -66,7 +69,8 @@ public struct MacView: View {
     }
 
     private var link: String {
-        switch remote.link {
+        if remote.isDemo { return "Sample agents. Nothing here is real." }
+        return switch remote.link {
         case .connecting: "Connecting"
         case let .online(via): "\(via.prefix(1).uppercased() + via.dropFirst()) · encrypted"
         case .offline: "Can’t reach it just now"
