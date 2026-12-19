@@ -8,7 +8,7 @@ Please report security problems privately, through [GitHub's private vulnerabili
 
 ## What's in scope
 
-- **Nightkite and loomd:** the app and its background service, including the local socket and the session store.
+- **Nightkite and nightd:** the app and its background service, including the local socket and the session store.
 - **Relay:** pairing (the QR code and the 4 digits), the Noise handshakes, what a paired device can do, and anything that lets someone reach your Mac without pairing.
 - **[nightkite-relay](https://github.com/Patels-Labs/nightkite-relay):** the self-hosted relay server.
 

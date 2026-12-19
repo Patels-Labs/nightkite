@@ -786,63 +786,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
-name = "loom-proto"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "loom-remote"
-version = "0.1.0"
-dependencies = [
- "libc",
- "loom-proto",
- "nightkite-relay",
- "quinn",
- "rustls",
- "snow",
- "tokio",
-]
-
-[[package]]
-name = "loomd"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "base64",
- "ignore",
- "libc",
- "loom-proto",
- "loom-remote",
- "nightkite-relay",
- "notify",
- "quinn",
- "rcgen",
- "rustls",
- "serde",
- "serde_json",
- "snow",
- "tokio",
- "tree-sitter",
- "tree-sitter-bash",
- "tree-sitter-css",
- "tree-sitter-go",
- "tree-sitter-highlight",
- "tree-sitter-html",
- "tree-sitter-javascript",
- "tree-sitter-json",
- "tree-sitter-python",
- "tree-sitter-ruby",
- "tree-sitter-rust",
- "tree-sitter-swift",
- "tree-sitter-toml-ng",
- "tree-sitter-typescript",
- "tree-sitter-yaml",
-]
-
-[[package]]
 name = "lru-slab"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -879,6 +822,63 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "536bfad37a309d62069485248eeaba1e8d9853aaf951caaeaed0585a95346f08"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "night-proto"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "night-remote"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "night-proto",
+ "nightkite-relay",
+ "quinn",
+ "rustls",
+ "snow",
+ "tokio",
+]
+
+[[package]]
+name = "nightd"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "base64",
+ "ignore",
+ "libc",
+ "night-proto",
+ "night-remote",
+ "nightkite-relay",
+ "notify",
+ "quinn",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "snow",
+ "tokio",
+ "tree-sitter",
+ "tree-sitter-bash",
+ "tree-sitter-css",
+ "tree-sitter-go",
+ "tree-sitter-highlight",
+ "tree-sitter-html",
+ "tree-sitter-javascript",
+ "tree-sitter-json",
+ "tree-sitter-python",
+ "tree-sitter-ruby",
+ "tree-sitter-rust",
+ "tree-sitter-swift",
+ "tree-sitter-toml-ng",
+ "tree-sitter-typescript",
+ "tree-sitter-yaml",
 ]
 
 [[package]]

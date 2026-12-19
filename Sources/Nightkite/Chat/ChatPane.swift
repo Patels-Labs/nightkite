@@ -638,7 +638,7 @@ struct ChatPane: View {
     }
 
     /// Signing in happens in a terminal: a shell in this folder, with the agent's sign-in command typed for you. A
-    /// slash command (Claude's /login) is the agent's own: this chat switches to its terminal, and loomd types it there.
+    /// slash command (Claude's /login) is the agent's own: this chat switches to its terminal, and nightd types it there.
     private func signIn(_ command: String) {
         if command.hasPrefix("/") {
             Task { if case let .error(m) = await daemon.request(.setView(session: session.id, chat: false)) { failure = m } }

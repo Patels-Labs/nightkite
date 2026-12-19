@@ -13,7 +13,7 @@ import SwiftUI
 /// The window is the destination: it's held clear from its first frame and shown through the light, never replaced.
 /// The light lives in a click-through carrier window around it, over a dimmer that covers the screen. Anything that
 /// could strand the window hidden (no first frame, losing focus, moving it, Escape) ends the opening at once.
-/// `LOOM_INTRO=1` plays it again; `0` never. Snapshots (but `--snapshot-opening`), the latency bench
+/// `NIGHTKITE_INTRO=1` plays it again; `0` never. Snapshots (but `--snapshot-opening`), the latency bench
 /// and Reduce Motion skip it.
 @MainActor @Observable final class Intro {
     static let shared = Intro()
@@ -82,7 +82,7 @@ import SwiftUI
     /// The opening's sound (`scripts/opening-sound.swift` renders it), in step with the light. Off in Settings.
     static var soundOn: Bool { UserDefaults.standard.object(forKey: soundKey) as? Bool ?? true }
 
-    private static var override: String? { ProcessInfo.processInfo.environment["LOOM_INTRO"] }
+    private static var override: String? { ProcessInfo.processInfo.environment["NIGHTKITE_INTRO"] }
     static var automated: Bool { Snapshot.path != nil && !Snapshot.opening || Bench.latencyRequested }
 
     private func eligible(replay: Bool) -> Bool {

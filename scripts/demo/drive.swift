@@ -95,7 +95,7 @@ settings.synchronize()
 CGWarpMouseCursorPosition(pos); log(pos, "m")
 wait(1.0)
 let p = Process(); p.executableURL = URL(fileURLWithPath: a[3])
-p.environment = ProcessInfo.processInfo.environment.merging(["LOOM_HOME": a[4], "LOOM_INTRO": "1"]) { $1 }
+p.environment = ProcessInfo.processInfo.environment.merging(["NIGHTKITE_HOME": a[4], "NIGHTKITE_INTRO": "1"]) { $1 }
 try! p.run(); mark("launch")
 app = AXUIElementCreateApplication(p.processIdentifier)
 for _ in 0..<200 { if let r = NSRunningApplication(processIdentifier: p.processIdentifier), r.isFinishedLaunching { r.activate(); break }; wait(0.02) }

@@ -13,13 +13,12 @@ enum SelfTest {
             "version": info["CFBundleShortVersionString"] is String,
             "icon": ["Nightkite", "NightkiteDev", "NightkitePreview"].contains(info["CFBundleIconName"] as? String ?? ""),
             "iconPreviews": MainActor.assumeIsolated { AppIcon.allCases.allSatisfy(showsKite) },
-            "helper": FileManager.default.isExecutableFile(atPath: Bundle.main.bundleURL.appending(path: "Contents/Helpers/loomd").path),
+            "helper": FileManager.default.isExecutableFile(atPath: Bundle.main.bundleURL.appending(path: "Contents/Helpers/nightd").path),
             "render": MainActor.assumeIsolated { renders() },
             "underline": MainActor.assumeIsolated { underlines() },
             "emoji": MainActor.assumeIsolated { emoji() },
             "keys": MainActor.assumeIsolated { keys() },
             "importers": Importers.selfTest(),
-            "moved": Moved.works(),
             "openingSound": Bundle.main.url(forResource: "Opening", withExtension: "m4a") != nil,
             "keymap": Keymap.allCases.allSatisfy { k in Set(Keymap.Command.allCases.map { k.keys($0).caps }).count == Keymap.Command.allCases.count }
                 && Keymap.vscode.moved == [.palette, .review]

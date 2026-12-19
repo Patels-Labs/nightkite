@@ -5,7 +5,7 @@ import Sparkle
 /// Updates, with Sparkle, as Glint and Cubby do it: a daily check, Nightkite › Check for Updates…, and a switch in Settings.
 /// A build without a public key (`SPARKLE_PUBLIC_KEY` in project.yml) never checks, and shows none of it.
 ///
-/// Installing an update relaunches Nightkite; its new loomd takes over the running terminals (`--takeover`), so agents keep
+/// Installing an update relaunches Nightkite; its new nightd takes over the running terminals (`--takeover`), so agents keep
 /// going. Chats pick up their conversation on the next message.
 @MainActor
 enum Updates {

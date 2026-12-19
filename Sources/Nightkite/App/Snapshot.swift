@@ -19,7 +19,7 @@ enum Snapshot {
     static var popover: String? { argument("--snapshot-popover") }
     /// `--snapshot-welcome hello|bring|keys|agents|look|start`: with the welcome open on that step.
     static var welcome: String? { argument("--snapshot-welcome") }
-    /// `--snapshot-opening` (with `LOOM_INTRO=1`): the Mac's opening, all of this app's windows on the screen, from its
+    /// `--snapshot-opening` (with `NIGHTKITE_INTRO=1`): the Mac's opening, all of this app's windows on the screen, from its
     /// start to its end; each frame is named for its moment (out-1.234.png). Half size, as fast as it can.
     static var opening: Bool { CommandLine.arguments.contains("--snapshot-opening") }
     /// (`--snapshot-draft <text>`: see `runIfRequested`.)
@@ -142,7 +142,7 @@ enum Snapshot {
             try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
             frames += 1
         }
-        guard frames > 0 else { throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "the opening didn't play (LOOM_INTRO=1?)"]) }
+        guard frames > 0 else { throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "the opening didn't play (NIGHTKITE_INTRO=1?)"]) }
         print("snapshot: \(path)")
     }
 

@@ -1,0 +1,21 @@
+[package]
+name = "night-remote"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# rlib for nightd and the tests; staticlib for the iPhone app, which calls the C functions in include/night_remote.h.
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+libc = "0.2.191"
+nightkite-relay = { path = "../nightkite-relay" }
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
+snow = { version = "0.10.3", default-features = false, features = ["std", "default-resolver", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "io-util", "macros", "time", "sync"] }
+
+[dev-dependencies]
+night-proto = { path = "../night-proto" }

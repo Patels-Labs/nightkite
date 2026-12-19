@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import Foundation
 
-/// Swift side of `core/loom-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
+/// Swift side of `core/night-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
     public static let protocolVersion: UInt32 = 20
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
     public static let screenHeader = 12
-    /// The daemon's `clamp_size` limits (core/loom-proto).
+    /// The daemon's `clamp_size` limits (core/night-proto).
     public static let maxSide = 1000, maxCells = 80_000
 
     public enum Kind: UInt8, Sendable {
@@ -50,7 +50,7 @@ public enum Wire {
 
 public enum Agent: String, Decodable, Sendable, CaseIterable { case shell, claude, codex, acp }
 
-/// An ACP agent Nightkite can start (core/loom-proto `AcpAgent`): one it knows, or one you added.
+/// An ACP agent Nightkite can start (core/night-proto `AcpAgent`): one it knows, or one you added.
 public struct AcpAgent: Decodable, Sendable, Equatable, Hashable, Identifiable {
     public let id: String
     public let name: String
@@ -160,7 +160,7 @@ public struct Session: Decodable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// One thing in a chat (core/loom-proto `ChatItem`).
+/// One thing in a chat (core/night-proto `ChatItem`).
 public struct ChatItem: Sendable, Equatable, Identifiable, Decodable {
     public let id: UInt32
     public internal(set) var kind: Kind
@@ -676,7 +676,7 @@ public struct Grid: Sendable {
     /// The terminal's modes, for sending the right bytes (`Modes`).
     public private(set) var modes: Modes = []
 
-    /// What the program running in the terminal has asked for (the daemon's `loom_proto::modes`).
+    /// What the program running in the terminal has asked for (the daemon's `night_proto::modes`).
     public struct Modes: OptionSet, Sendable {
         public let rawValue: UInt8
         public init(rawValue: UInt8) { self.rawValue = rawValue }

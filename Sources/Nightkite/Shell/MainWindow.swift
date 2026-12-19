@@ -103,7 +103,7 @@ struct MainWindow: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !daemon.loaded {
-            // Starting loomd, or retrying it: say so rather than show an empty window.
+            // Starting nightd, or retrying it: say so rather than show an empty window.
             VStack(spacing: Space.s12) {
                 ProgressView().controlSize(.small)
                 Text("Connecting to Nightkite’s core…").nightText(.body).foregroundStyle(.secondary)
@@ -263,7 +263,7 @@ private struct Breadcrumb: View {
     }
 }
 
-/// Nightkite's core (loomd) restarted while the app ran: say so, and what it did to the agents, for a minute.
+/// Nightkite's core (nightd) restarted while the app ran: say so, and what it did to the agents, for a minute.
 private struct RestartNote: View {
     let daemon: Daemon
 

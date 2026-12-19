@@ -132,7 +132,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1802A77DFC035D8E36D9DFCD /* Build configuration list for PBXNativeTarget "NightkitePhone" */;
 			buildPhases = (
-				A21BA2D59956121F4536AE4F /* Build loom-remote */,
+				AC8E29EB9853C4C19E889A8C /* Build night-remote */,
 				510A0EAD7A0C2377CFED96F8 /* Sources */,
 				9B029545318D7C38D3B6011F /* Resources */,
 				A0CDB3D4E5D1631C4AB7E59E /* Frameworks */,
@@ -159,7 +159,7 @@
 			buildPhases = (
 				8FB64EDA892DDC4499C10C06 /* Render icon previews */,
 				6D86C633E7A1EF7137A9B9BE /* Sources */,
-				7F7993B32643EED7BB825891 /* Build loomd */,
+				0DE8E4C6C2B9AD91544A608A /* Build nightd */,
 				4BE782C581A83E9D1CD4C678 /* Resources */,
 				D2722AB43B948B8A26A28055 /* Frameworks */,
 			);
@@ -244,7 +244,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		7F7993B32643EED7BB825891 /* Build loomd */ = {
+		0DE8E4C6C2B9AD91544A608A /* Build nightd */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -254,14 +254,14 @@
 			);
 			inputPaths = (
 			);
-			name = "Build loomd";
+			name = "Build nightd";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$CONFIGURATION\" = Release ]; then P=release; F=--release; else P=debug; F=; fi\ncargo build --locked -q -p loomd $F\nH=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers\"\nmkdir -p \"$H\"\ncp \"target/$P/loomd\" \"$H/\"\nif [ \"$CODE_SIGNING_ALLOWED\" = YES ]; then codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$H/loomd\"; fi\n";
+			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$CONFIGURATION\" = Release ]; then P=release; F=--release; else P=debug; F=; fi\ncargo build --locked -q -p nightd $F\nH=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers\"\nmkdir -p \"$H\"\ncp \"target/$P/nightd\" \"$H/\"\nif [ \"$CODE_SIGNING_ALLOWED\" = YES ]; then codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$H/nightd\"; fi\n";
 		};
 		8FB64EDA892DDC4499C10C06 /* Render icon previews */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -282,7 +282,7 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\nI=\"$DEVELOPER_DIR/../Applications/Icon Composer.app/Contents/Executables/ictool\"\nO=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/IconPreviews\"\nrm -rf \"$O\"; mkdir -p \"$O\"   # nothing left from an older build ships\nfor n in Nightkite NightkitePreview NightkiteDev; do\n  \"$I\" \"$PROJECT_DIR/Resources/$n.icon\" --export-image --output-file \"$O/$n.png\" --platform macOS --rendition Default --width 256 --height 256 --scale 2 > /dev/null\n  # ictool writes 16 bits a channel; the app draws them at 8, which a BMP holds. (Xcode's pngcrush scrambles them.)\n  sips -s format bmp \"$O/$n.png\" --out \"$O/$n.bmp\" > /dev/null\n  sips -s format png \"$O/$n.bmp\" --out \"$O/$n.png\" > /dev/null\n  rm \"$O/$n.bmp\"\ndone\n";
 		};
-		A21BA2D59956121F4536AE4F /* Build loom-remote */ = {
+		AC8E29EB9853C4C19E889A8C /* Build night-remote */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -292,14 +292,14 @@
 			);
 			inputPaths = (
 			);
-			name = "Build loom-remote";
+			name = "Build night-remote";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$PLATFORM_NAME\" = iphonesimulator ]; then T=aarch64-apple-ios-sim; else T=aarch64-apple-ios; fi\nrustup target list --installed | grep -qx \"$T\" || { echo \"error: run: rustup target add $T\"; exit 1; }\n# Xcode's iOS SDK settings would make cargo build its host-side build scripts for the phone.\nenv -u SDKROOT -u PLATFORM_NAME IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked -q -p loom-remote --release --target \"$T\"\n";
+			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$PLATFORM_NAME\" = iphonesimulator ]; then T=aarch64-apple-ios-sim; else T=aarch64-apple-ios; fi\nrustup target list --installed | grep -qx \"$T\" || { echo \"error: run: rustup target add $T\"; exit 1; }\n# Xcode's iOS SDK settings would make cargo build its host-side build scripts for the phone.\nenv -u SDKROOT -u PLATFORM_NAME IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked -q -p night-remote --release --target \"$T\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -488,7 +488,7 @@
 				DEVELOPMENT_TEAM = XS64NY3897;
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/core/loom-remote/include";
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/core/night-remote/include";
 				INFOPLIST_FILE = "Resources/NightkitePhone-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -497,14 +497,14 @@
 				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios/release";
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios-sim/release";
 				OTHER_LDFLAGS = (
-					"-lloom_remote",
+					"-lnight_remote",
 					"-framework",
 					Security,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.heetpatel.nightkite.phone;
 				PRODUCT_NAME = Nightkite;
 				SDKROOT = iphoneos;
-				SWIFT_OBJC_BRIDGING_HEADER = Sources/NightkitePhone/LoomRemote.h;
+				SWIFT_OBJC_BRIDGING_HEADER = Sources/NightkitePhone/NightRemote.h;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
@@ -542,7 +542,7 @@
 				DEVELOPMENT_TEAM = XS64NY3897;
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/core/loom-remote/include";
+				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/core/night-remote/include";
 				INFOPLIST_FILE = "Resources/NightkitePhone-Info.plist";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -551,14 +551,14 @@
 				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios/release";
 				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = "$(PROJECT_DIR)/target/aarch64-apple-ios-sim/release";
 				OTHER_LDFLAGS = (
-					"-lloom_remote",
+					"-lnight_remote",
 					"-framework",
 					Security,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.heetpatel.nightkite.phone;
 				PRODUCT_NAME = Nightkite;
 				SDKROOT = iphoneos;
-				SWIFT_OBJC_BRIDGING_HEADER = Sources/NightkitePhone/LoomRemote.h;
+				SWIFT_OBJC_BRIDGING_HEADER = Sources/NightkitePhone/NightRemote.h;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;

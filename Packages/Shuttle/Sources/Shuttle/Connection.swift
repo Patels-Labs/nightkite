@@ -12,14 +12,14 @@ public enum ShuttleError: Error, CustomStringConvertible {
     public var description: String {
         switch self {
         case let .system(what, err): "\(what): \(String(cString: strerror(err)))"
-        case let .daemon(msg): "loomd: \(msg)"
-        case .closed: "loomd closed the connection"
-        case let .versionMismatch(v, pid): "loomd \(pid) speaks protocol \(v), this app \(Wire.protocolVersion)"
+        case let .daemon(msg): "nightd: \(msg)"
+        case .closed: "nightd closed the connection"
+        case let .versionMismatch(v, pid): "nightd \(pid) speaks protocol \(v), this app \(Wire.protocolVersion)"
         }
     }
 }
 
-/// A connection to loomd over its Unix socket. Reads on a dedicated thread (lowest latency for screen frames);
+/// A connection to nightd over its Unix socket. Reads on a dedicated thread (lowest latency for screen frames);
 /// writes are serialised by a lock and may come from any thread.
 public final class DaemonConnection: @unchecked Sendable {
     public let daemonPID: Int32
@@ -55,7 +55,7 @@ public final class DaemonConnection: @unchecked Sendable {
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         var buffer = Data()
-        // Something that isn't loomd (or a wedged one) must not hang the caller: bound the handshake.
+        // Something that isn't nightd (or a wedged one) must not hang the caller: bound the handshake.
         var timeout = timeval(tv_sec: 2, tv_usec: 0), none = timeval()
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         do {
@@ -182,7 +182,7 @@ public enum DaemonLauncher {
         for _ in 0..<100 where kill(pid, 0) == 0 { usleep(20_000) }
     }
 
-    /// `posix_spawn` with `POSIX_SPAWN_SETSID`, stdio to /dev/null and stderr to ~/Library/Logs/Nightkite/loomd.log.
+    /// `posix_spawn` with `POSIX_SPAWN_SETSID`, stdio to /dev/null and stderr to ~/Library/Logs/Nightkite/nightd.log.
     public static func spawn(helper: URL, socket: String, takeover: Bool = false) throws {
         let logs = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Nightkite")
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
@@ -190,7 +190,7 @@ public enum DaemonLauncher {
         posix_spawn_file_actions_init(&actions); defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
-        posix_spawn_file_actions_addopen(&actions, 2, logs.appending(path: "loomd.log").path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        posix_spawn_file_actions_addopen(&actions, 2, logs.appending(path: "nightd.log").path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
         var attr: posix_spawnattr_t?
         posix_spawnattr_init(&attr); defer { posix_spawnattr_destroy(&attr) }
         // Own session; default signal handling and an empty mask whatever ours are; no inherited fds but 0–2.

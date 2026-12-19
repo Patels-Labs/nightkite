@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core/loom-proto", "core/loom-remote", "core/loomd"]
+members = ["core/night-proto", "core/night-remote", "core/nightd"]
 
 [workspace.package]
 edition = "2024"

@@ -65,15 +65,15 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     #expect(c.queryItems?.first { $0.name == "name" }?.value == "Mac mini")
 }
 
-/// The phone's model against a real loomd (over its local socket here, where Relay carries the same frames):
+/// The phone's model against a real nightd (over its local socket here, where Relay carries the same frames):
 /// it connects, mirrors what the Mac has, starts a session, watches its terminal and types into it.
 @MainActor @Test func theModelMirrorsARealMacAndDrivesIt() async throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
-    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
-    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    let helper = root.appending(path: "target/debug/nightd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p nightd` first")
     let dir = FileManager.default.temporaryDirectory.appending(path: "phone-\(getpid())")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let socket = dir.appending(path: "loomd.sock").path
+    let socket = dir.appending(path: "nightd.sock").path
     defer { try? FileManager.default.removeItem(at: dir) }
     let pid = Mutex<Int32>(0)
     let remote = Remote(macName: "Test Mac") {
@@ -155,12 +155,12 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     try await until { gone == nil }  // it finishes, then goes
 }
 
-/// Claude signed out, against a real loomd and a stand-in `claude`: the chat's turn fails to authenticate, so it shows
+/// Claude signed out, against a real nightd and a stand-in `claude`: the chat's turn fails to authenticate, so it shows
 /// the sign-in card; switching to the terminal (the card's button) starts Claude there and types its /login.
 @MainActor @Test func aSignedOutChatSignsInInItsTerminal() async throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
-    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
-    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    let helper = root.appending(path: "target/debug/nightd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p nightd` first")
     let dir = FileManager.default.temporaryDirectory.appending(path: "signin-\(getpid())").resolvingSymlinksInPath()
     let config = dir.appending(path: "config"), folder = dir.appending(path: "work")
     try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
@@ -182,11 +182,11 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     esac
     """#.write(to: fake, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
-    setenv("LOOM_CLAUDE", fake.path, 1)
+    setenv("NIGHTKITE_CLAUDE", fake.path, 1)
     setenv("CLAUDE_CONFIG_DIR", config.path, 1)
-    defer { unsetenv("LOOM_CLAUDE"); unsetenv("CLAUDE_CONFIG_DIR") }
+    defer { unsetenv("NIGHTKITE_CLAUDE"); unsetenv("CLAUDE_CONFIG_DIR") }
 
-    let socket = dir.appending(path: "loomd.sock").path
+    let socket = dir.appending(path: "nightd.sock").path
     let pid = Mutex<Int32>(0)
     let remote = Remote(macName: "Test Mac") {
         let c = try DaemonLauncher.connect(socket: socket, helper: helper)
@@ -197,7 +197,7 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     remote.start()
     try await until { remote.link == .online("on this Mac") }
     guard case let .folderChanged(f) = await remote.request(.addFolder(path: folder.path)) else { Issue.record("no folder"); return }
-    // Trusted as loomd names the folder (/private/var/…, not /var/…).
+    // Trusted as nightd names the folder (/private/var/…, not /var/…).
     try #"{"projects":{"\#(f.path)":{"hasTrustDialogAccepted":true}}}"#.write(to: config.appending(path: ".claude.json"), atomically: true, encoding: .utf8)
     guard case let .sessionChanged(s) = await remote.request(.newSession(folder: f.id, agent: .claude, prompt: "hello", chat: true, cols: 80, rows: 24)) else {
         Issue.record("no session"); return
@@ -216,14 +216,14 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     remote.stop()
 }
 
-/// What Claude offers (the model and mode controls) is there at once after loomd restarts, though Claude takes a while
+/// What Claude offers (the model and mode controls) is there at once after nightd restarts, though Claude takes a while
 /// to say: the last answer shows first, then the fresh one replaces it.
 @MainActor @Test func theControlsAreThereAtOnceAfterARestart() async throws {
     let root = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../")
-    let helper = root.appending(path: "target/debug/loomd").standardizedFileURL
-    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p loomd` first")
+    let helper = root.appending(path: "target/debug/nightd").standardizedFileURL
+    try #require(FileManager.default.isExecutableFile(atPath: helper.path), "run `cargo build -p nightd` first")
     // Short: a socket's path has to fit in 104 bytes.
-    let dir = URL(filePath: "/tmp/loom-offers-\(getpid())")
+    let dir = URL(filePath: "/tmp/nightkite-offers-\(getpid())")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     let fake = dir.appending(path: "claude"), wait = dir.appending(path: "wait"), model = dir.appending(path: "model")
@@ -231,7 +231,7 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
     #!/bin/sh
     while read -r line; do case "$line" in *initialize*)
       sleep "$(cat '\#(wait.path)')"; m=$(cat '\#(model.path)')
-      echo '{"type":"control_response","response":{"subtype":"success","request_id":"loom-init","response":{"models":[{"value":"'$m'","resolvedModel":"claude-'$m'","displayName":"'$m'"}],"commands":[]}}}' ;;
+      echo '{"type":"control_response","response":{"subtype":"success","request_id":"nightkite-init","response":{"models":[{"value":"'$m'","resolvedModel":"claude-'$m'","displayName":"'$m'"}],"commands":[]}}}' ;;
     esac; done
     """#.write(to: fake, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
@@ -239,7 +239,7 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
         try m.write(to: model, atomically: true, encoding: .utf8)
         try s.write(to: wait, atomically: true, encoding: .utf8)
     }
-    let socket = dir.appending(path: "loomd.sock").path
+    let socket = dir.appending(path: "nightd.sock").path
     let pid = Mutex<Int32>(0)
     let mac = { @MainActor in
         Remote(macName: "Test Mac") {
@@ -259,7 +259,7 @@ private func session(_ id: String, folder: UInt32 = 1, state: String = "idle", a
           case let .sessionChanged(s) = await before.request(.newSession(folder: f.id, agent: .claude, cols: 80, rows: 24)) else { Issue.record("no session"); return }
     before.follow(s.id)
     try await until { before.chatInfo[s.id]?.models.first?.id == "first" }
-    try await until { FileManager.default.fileExists(atPath: dir.appending(path: "loomd.offers.json").path) }
+    try await until { FileManager.default.fileExists(atPath: dir.appending(path: "nightd.offers.json").path) }
     before.stop()
     DaemonLauncher.stop(pid: pid.read())
 
