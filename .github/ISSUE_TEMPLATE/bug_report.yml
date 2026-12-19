@@ -60,4 +60,4 @@ body:
     id: logs
     attributes:
       label: Anything else
-      description: Screenshots, or the end of the log from Console.app (search for "loom"). Check it for anything private first.
+      description: Screenshots, or the end of the log from Console.app (search for "nightkite"). Check it for anything private first.

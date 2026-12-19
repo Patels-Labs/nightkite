@@ -38,7 +38,7 @@ You need Xcode 27, [XcodeGen](https://github.com/yonaskolb/XcodeGen), and Rust (
 
 ```bash
 git clone --recurse-submodules https://github.com/Patels-Labs/nightkite.git
-cd loom
+cd nightkite
 xcodegen                   # writes Nightkite.xcodeproj from project.yml
 ./build.sh                 # tests the Rust core, builds Nightkite.app, runs its self-test → build/Nightkite.app
 ```
