@@ -198,10 +198,19 @@ enum Snapshot {
             let own = (actions as? [String] ?? []).filter { $0 != "AXScrollToVisible" && $0 != "AXShowMenu" }
                 .map { $0.hasPrefix("Name:") ? String($0.dropFirst(5).prefix { $0 != "\n" }) : $0 }
             let words = [get(e, kAXDescriptionAttribute) as? String, get(e, kAXTitleAttribute) as? String, (get(e, kAXValueAttribute) as? String).map { "= \($0)" },
-                         (get(e, kAXPlaceholderValueAttribute) as? String).map { "“\($0)”" }, (get(e, kAXHelpAttribute) as? String).map { "(\($0))" }, get(e, kAXSelectedAttribute) as? Bool == true ? "[selected]" : nil,
+                         (get(e, kAXPlaceholderValueAttribute) as? String).map { "“\($0)”" }, (get(e, kAXHelpAttribute) as? String).map { "(\($0))" }, get(e, kAXSelectedAttribute) as? Bool == true ? "[selected]" : nil, get(e, kAXEnabledAttribute) as? Bool == false ? "[disabled]" : nil,
                          own.isEmpty ? nil : "{\(own.joined(separator: ", "))}"].compactMap { $0 }.filter { !$0.isEmpty && $0 != "= " && $0 != "()" }
             if !words.isEmpty || role == "AXButton" || role == "AXImage" {
                 out += String(repeating: " ", count: depth) + role + " " + words.joined(separator: " ").replacingOccurrences(of: "\n", with: " ⏎ ") + "\n"
+            }
+            // A text area (the terminal): what VoiceOver's line keys read, and where it puts the cursor.
+            if role == "AXTextArea" {
+                func ask(_ name: String, _ arg: CFTypeRef) -> CFTypeRef? {
+                    var v: CFTypeRef?
+                    return AXUIElementCopyParameterizedAttributeValue(e, name as CFString, arg, &v) == .success ? v : nil
+                }
+                let lines = (0..<40).compactMap { ask(kAXRangeForLineParameterizedAttribute, $0 as CFNumber).flatMap { ask(kAXStringForRangeParameterizedAttribute, $0) as? String } }
+                out += String(repeating: " ", count: depth + 1) + "cursor on line \(get(e, kAXInsertionPointLineNumberAttribute) as? Int ?? -1), lines \(lines)\n"
             }
             for c in get(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] where get(c, kAXRoleAttribute) as? String != "AXMenuBar" { walk(c, depth + 1) }
         }

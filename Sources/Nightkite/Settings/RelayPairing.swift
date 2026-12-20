@@ -5,6 +5,12 @@ import NightKit
 import Shuttle
 import SwiftUI
 
+/// The iPhone app isn't on the App Store yet: until it is, Relay shows greyed out with this note. Flip to ship.
+enum Phone {
+    static let released = false
+    static let note = "The iPhone app isn’t released yet. Relay turns on when it is."
+}
+
 /// Pairing a device: Show Code, its QR code while it lasts, then the 4 digits to compare. In Settings → Relay and in
 /// the sidebar's Relay popover.
 struct RelayPairing: View {

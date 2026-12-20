@@ -19,7 +19,14 @@ struct RelayPage: View {
         let relay = daemon.relay
         let connect = relay?.connect ?? false
 
-        Group { content(relay, connect) }
+        Group {
+            if !Phone.released {
+                SettingsGroup(title: "iPhone App") {
+                    SettingsRow(label: "Coming soon", detail: Phone.note) { EmptyView() }
+                }
+            }
+            Group { content(relay, connect) }.disabled(!Phone.released)
+        }
             .animation(Motion.smooth.animation, value: connect)
             // Relay went off (here, or by a restart of Nightkite's core): what went wrong goes too.
             .onChange(of: connect) { if !connect { problem = nil } }
