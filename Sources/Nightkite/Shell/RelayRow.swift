@@ -64,14 +64,14 @@ private struct RelayPopover: View {
                 NightSwitch("Relay", isOn: Binding(get: { connect }, set: { on in Task { problem = await daemon.failure(.relaySet(connect: on)) } }))
                     .disabled(!Phone.released)
             }
-            if connect {
+            if connect && Phone.released {
                 RelayPairing(daemon: daemon, problem: $problem)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
                     .transition(.opacity)
             }
             if let problem { Text(problem).nightText(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             let devices = relay?.devices ?? []
-            if !devices.isEmpty {
+            if !devices.isEmpty && Phone.released {
                 VStack(alignment: .leading, spacing: Space.s4) {
                     Text("Devices").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).padding(.horizontal, Space.s12)
                     VStack(spacing: 0) {

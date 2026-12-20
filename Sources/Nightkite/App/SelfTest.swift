@@ -37,6 +37,7 @@ enum SelfTest {
             "markdown": MarkdownView.blocks("# A\n\nOne\ntwo\n\n- x\n2. y\n```\ncode\n```") == [.heading(1, "A"), .paragraph("One two"), .item("•", "x"), .item("2.", "y"), .code("code")],
             "markdownBreaks": MarkdownView.blocks("Changed:\nfoo.swift", breaks: true) == [.paragraph("Changed:\nfoo.swift")],
             "terminalSpeech": TerminalView.fresh(old: ["$ ls", "✻ Thinking… (2s)"], new: ["$ ls", "a.txt", "✻ Thinking… (3s)", "$ ec"], cursor: 3) == ["a.txt"]
+                && TerminalView.fresh(old: ["Step 2/5", "---"], new: ["Step 3/5", "---", "42"], cursor: 9) == ["Step 3/5", "42"]
                 && TerminalView.starts(["ab", "", "c"]) == [0, 3, 4],
             "changedLines": FileDoc.changedLines(from: "a\nb\nc", to: "a\nB\nc\nd") == [1, 3],
         ]

@@ -195,7 +195,7 @@ final class TerminalView: NSView {
     override func accessibilitySelectedTextRange() -> NSRange {
         let lines = Self.lines(grid), starts = Self.starts(lines), row = min(grid.cursor.row, lines.count - 1)
         guard row >= 0 else { return NSRange(location: 0, length: 0) }
-        return NSRange(location: starts[row] + min(grid.cursor.col, lines[row].utf16.count), length: 0)
+        return NSRange(location: starts[row] + String(lines[row].unicodeScalars.prefix(grid.cursor.col)).utf16.count, length: 0)
     }
     override func accessibilityLine(for index: Int) -> Int {
         max(0, (Self.starts(Self.lines(grid)).lastIndex { $0 <= index }) ?? 0)
@@ -207,7 +207,8 @@ final class TerminalView: NSView {
     }
     override func accessibilityString(for range: NSRange) -> String? {
         let text = Self.words(grid) as NSString
-        return NSIntersectionRange(range, NSRange(location: 0, length: text.length)) == range ? text.substring(with: range) : nil
+        guard range.location != NSNotFound, range.location <= text.length else { return nil }
+        return text.substring(with: NSIntersectionRange(range, NSRange(location: 0, length: text.length)))
     }
     /// The rows the range covers, full width: VoiceOver's cursor box.
     override func accessibilityFrame(for range: NSRange) -> NSRect {
@@ -233,11 +234,16 @@ final class TerminalView: NSView {
     }
 
     /// Lines worth speaking: on screen now, not before, and not the cursor's line (VoiceOver echoes typing itself).
-    /// Lines are compared by their letters only, so a spinner or a ticking "(3s)" isn't news.
+    /// Compared without what's in brackets or isn't a letter or digit, so a spinner or a ticking "(3s · 1.2k tokens)"
+    /// isn't news. ponytail: "(2 passed)" → "(3 passed)" stays quiet too; a smarter key if that's missed.
     nonisolated static func fresh(old: [String], new: [String], cursor: Int) -> [String] {
-        func key(_ line: String) -> String { String(line.lowercased().unicodeScalars.filter(CharacterSet.letters.contains).map(Character.init)) }
+        func key(_ line: String) -> String {
+            let bare = line.replacingOccurrences(of: "\\([^)]*\\)", with: "", options: .regularExpression).lowercased()
+            let k = String(bare.unicodeScalars.filter(CharacterSet.alphanumerics.contains).map(Character.init))
+            return k.isEmpty ? line.trimmingCharacters(in: .whitespaces) : k
+        }
         let seen = Set(old.map(key))
-        return new.enumerated().filter { $0.offset != cursor && !key($0.element).isEmpty && !seen.contains(key($0.element)) }.map(\.element)
+        return new.enumerated().filter { $0.offset != cursor && !$0.element.trimmingCharacters(in: .whitespaces).isEmpty && !seen.contains(key($0.element)) }.map(\.element)
     }
 
     private var changeTold = true
@@ -251,7 +257,8 @@ final class TerminalView: NSView {
             changeTold = true
             NSAccessibility.post(element: self, notification: .valueChanged)
             let now = Self.lines(grid)
-            let fresh = Self.fresh(old: told, new: now, cursor: grid.cursor.row)
+            // The first look only learns what's there: the screen as it was isn't news.
+            let fresh = told.isEmpty ? [] : Self.fresh(old: told, new: now, cursor: grid.cursor.row)
             told = now
             // ponytail: the last 4 new lines a second; a flood (a build log) would otherwise talk for minutes.
             if window?.firstResponder === self, !fresh.isEmpty { announce(fresh.suffix(4).joined(separator: "\n")) }
