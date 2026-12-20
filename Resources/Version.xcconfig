@@ -1,0 +1,2 @@
+// Nightkite's version, for the Mac and iPhone apps. release-please raises it in the release PR.
+MARKETING_VERSION = 0.1.0 // x-release-please-version

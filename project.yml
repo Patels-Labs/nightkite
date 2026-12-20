@@ -16,11 +16,13 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.1     # as Glint and Cubby
+configFiles:                       # MARKETING_VERSION, for every target
+  Debug: Resources/Version.xcconfig
+  Release: Resources/Version.xcconfig
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "1"     # build.sh passes the commit count: Sparkle only offers a build with a higher number
     CODE_SIGN_STYLE: Automatic
     CODE_SIGN_IDENTITY: "-"          # sign to run locally until a team is set
     ENABLE_HARDENED_RUNTIME: YES
