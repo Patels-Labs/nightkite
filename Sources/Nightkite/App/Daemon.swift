@@ -86,6 +86,8 @@ final class Daemon {
 
     /// Days before a quiet session that isn't running is archived; 0: never. The daemon keeps it.
     private(set) var archiveAfter: UInt32 = 7
+    /// The permission mode new Claude sessions start in; empty: Claude's own default.
+    private(set) var newMode = ""
     /// Agents run from a path you chose, not the PATH.
     private(set) var agentPaths: [Agent: String] = [:]
     /// The ACP agents Nightkite can start: those it knows, then yours.
@@ -366,9 +368,10 @@ final class Daemon {
         case let .peek(id, lines):
             // A reply that outlived its terminal is dropped.
             if peeks[id] != lines, sessions.contains(where: { $0.terminal == id }) { peeks[id] = lines }
-        case let .prefs(days, paths):
+        case let .prefs(days, paths, mode):
             archiveAfter = days
             agentPaths = paths
+            newMode = mode
         case let .agents(a):
             if agents != a { agents = a }
         case let .limits(l, _):

@@ -145,6 +145,17 @@ private struct GeneralPage: View {
                     Task { await daemon.request(.setArchiveAfter(days: UInt32(id) ?? 7)) }
                 }
             }
+            SettingsRow(label: "New sessions start in", detail: "Claude’s permission mode; each session can still change its own") {
+                MenuPicker("New sessions start in",
+                           options: [.init(id: "", name: "Claude’s default", detail: "As set in Claude Code")]
+                               + [("default", "Ask before edits", "Asks before each edit and command"),
+                                  ("acceptEdits", "Accept edits", "Edits files without asking; asks before commands"),
+                                  ("plan", "Plan first", "Reads and plans; changes nothing until you approve"),
+                                  ("auto", "Auto", "Asks only before risky or irreversible actions")].map { .init(id: $0.0, name: $0.1, detail: $0.2) },
+                           chosen: daemon.newMode) { id in
+                    Task { await daemon.request(.setNewMode(mode: id)) }
+                }
+            }
         }
 
         SettingsGroup(title: "Startup", foot: loginError ?? "") {

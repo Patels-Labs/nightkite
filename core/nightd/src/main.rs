@@ -549,6 +549,19 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             Ok(state)
         }
+        ClientMsg::SetNewMode { mode } => {
+            if !mode.is_empty() && chat::mode_flag(&mode).is_empty() {
+                return Err(format!("no such permission mode: {mode}"));
+            }
+            {
+                let mut d = daemon.borrow_mut();
+                d.store.new_mode = mode;
+                d.store.save();
+            }
+            let prefs = daemon.borrow().store.prefs();
+            broadcast(daemon, prefs);
+            Ok(DaemonMsg::Done)
+        }
         ClientMsg::SetArchiveAfter { days } => {
             {
                 let mut d = daemon.borrow_mut();
@@ -1377,6 +1390,7 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
             env.push((var.into(), p.clone()));
         }
     }
+    let mode = daemon.borrow().store.new_mode.clone();  // new Claude sessions only; a resumed one keeps its own
     let started = if let Some(a) = &acp {
         // Its own id for the conversation, to load it again.
         let backend = chat::acp::Acp::new(&a.name, &a.command, &cwd, session.acp_session.clone().filter(|_| resume));
@@ -1384,10 +1398,10 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         start_chat(daemon, &session.id, login_shell(), args, cwd, env, prompt, Some(backend))
     } else if chat {
         // Chat reports through its own output, and takes the prompt as its first message.
-        let args = vec!["-l".into(), "-i".into(), "-c".into(), chat::command(&session.id, resume)];
+        let args = vec!["-l".into(), "-i".into(), "-c".into(), chat::command(&session.id, resume, &mode)];
         start_chat(daemon, &session.id, login_shell(), args, cwd, env, prompt, None)
     } else {
-        let (program, args) = match agent_command(&session, resume, prompt) {
+        let (program, args) = match agent_command(&session, resume, prompt, &mode) {
             None => (None, vec![]),
             Some(cmd) => (Some(login_shell()), vec!["-l".into(), "-i".into(), "-c".into(), cmd]),
         };
@@ -1461,12 +1475,12 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
 
 /// The command line for an agent session, or None for a plain login shell.
 /// ponytail: Codex resume reopens the newest session; `codex resume <id>` once Nightkite records Codex's own id.
-fn agent_command(s: &Session, resume: bool, prompt: Option<&str>) -> Option<String> {
+fn agent_command(s: &Session, resume: bool, prompt: Option<&str>, mode: &str) -> Option<String> {
     // The prompt rides in $NIGHTKITE_PROMPT, so no shell (sh, zsh, fish) parses its text.
     let prompt = if prompt.is_some() { " -- \"$NIGHTKITE_PROMPT\"" } else { "" };
     match (s.agent, resume) {
         (Agent::Shell, _) => None,
-        (Agent::Claude, false) => Some(format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --session-id {}{prompt}", s.id)),
+        (Agent::Claude, false) => Some(format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --session-id {}{}{prompt}", s.id, chat::mode_flag(mode))),
         (Agent::Claude, true) => Some(format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --resume {}", s.id)),
         (Agent::Codex, false) => Some(format!("exec \"${{NIGHTKITE_CODEX:-codex}}\"{prompt}")),
         (Agent::Codex, true) => Some("exec \"${NIGHTKITE_CODEX:-codex}\" resume --last".into()),
@@ -1514,8 +1528,10 @@ mod tests {
     #[test]
     fn prompts_travel_in_the_environment_and_name_the_session() {
         let s = store::Store::load(std::env::temp_dir().join("never-saved.json")).new_session(1, Agent::Claude, None, None);
-        assert_eq!(agent_command(&s, false, Some("it's $HOME")).unwrap(), format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --session-id {} -- \"$NIGHTKITE_PROMPT\"", s.id));
-        assert_eq!(agent_command(&s, true, None).unwrap(), format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --resume {}", s.id));
+        assert_eq!(agent_command(&s, false, Some("it's $HOME"), "").unwrap(), format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --session-id {} -- \"$NIGHTKITE_PROMPT\"", s.id));
+        assert!(agent_command(&s, false, None, "plan").unwrap().contains(" --permission-mode plan"), "a new session starts in the chosen mode");
+        assert!(!agent_command(&s, false, None, "anything; rm -rf ~").unwrap().contains("permission-mode"), "only known modes reach the shell");
+        assert_eq!(agent_command(&s, true, None, "plan").unwrap(), format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --resume {}", s.id));
         assert_eq!(title_from("  Fix the login bug\nmore detail"), "Fix the login bug");
         let long = "Add a dark mode toggle to the Settings page using the existing theme tokens please";
         assert_eq!(title_from(long), "Add a dark mode toggle to the Settings page using the…");
