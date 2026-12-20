@@ -91,10 +91,12 @@ if [[ "$MODE" == release ]]; then
   # Upload, then poll: a long --wait dies on any network blip, and first submissions can take an hour.
   ID=$(xcrun notarytool submit "$DMG" "${AUTH[@]}" --output-format json | plutil -extract id raw -)
   echo "Submitted $DMG to Apple's notary service ($ID); waiting…"
-  STATUS=""
+  STATUS="" MISSES=0
   while [[ -z "$STATUS" || "$STATUS" == "In Progress" ]]; do
     sleep 30
     STATUS=$(xcrun notarytool info "$ID" "${AUTH[@]}" --output-format json 2>/dev/null | plutil -extract status raw - 2>/dev/null || true)
+    # A blip is fine; ten unanswered polls in a row (five minutes) is a wrong key or no network, not a slow notary.
+    if [[ -z "$STATUS" ]]; then (( ++MISSES < 10 )) || { echo "notarytool stopped answering about $ID" >&2; exit 1; }; else MISSES=0; fi
   done
   if [[ "$STATUS" != Accepted ]]; then
     echo "Notarization $STATUS:" >&2
@@ -102,7 +104,8 @@ if [[ "$MODE" == release ]]; then
     exit 1
   fi
   xcrun stapler staple "$DMG"
-  xcrun stapler staple "$APP"
+  # Apple can take a minute to serve a new ticket for the app inside (error 73 meanwhile).
+  for try in 1 2 3 4 5; do xcrun stapler staple "$APP" && break; (( try < 5 )) || exit 1; sleep 30; done
   spctl --assess --type open --context context:primary-signature -v "$DMG"
   echo "Notarized $DMG"
 
