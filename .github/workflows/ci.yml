@@ -25,4 +25,17 @@ jobs:
           brew install xcodegen
           rustup target add aarch64-apple-ios
           xcodebuild -downloadComponent MetalToolchain   # the terminal's shaders
+      - id: rust
+        run: echo "version=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      # Rust builds three times a run (tests, the Mac's nightd, the phone's core): keep its output between runs, so
+      # each only redoes what changed. Saved on main, read by PRs; a new Cargo.lock or Rust starts a fresh one.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-
       - run: ./build.sh

@@ -277,14 +277,13 @@ public struct ChatView: View {
                 .padding(.top, 8)
             HStack(spacing: 0) {
                 if info.images {
-                    let plus = Image(systemName: "plus").font(.system(size: 17, weight: .medium)).replyControl()
                     Group {
                         #if os(iOS)
-                        PhotosPicker(selection: $picked, maxSelectionCount: 6, matching: .images) { plus }
+                        PhotosPicker(selection: $picked, maxSelectionCount: 6, matching: .images) { PlusIcon() }
                             .buttonStyle(.plain)
                             .onChange(of: picked) { _, items in Task { await take(items) } }
                         #else
-                        plus  // the renders on the Mac show it in its place
+                        PlusIcon()  // the renders on the Mac show it in its place
                         #endif
                     }
                     .foregroundStyle(P.secondary)
@@ -687,4 +686,9 @@ private struct EditCard: View {
         .clipped()
         .card(P.radiusInner)
     }
+}
+
+/// The reply box's + for photos: a type of its own, so the picker's label closure captures nothing.
+private struct PlusIcon: View {
+    var body: some View { Image(systemName: "plus").font(.system(size: 17, weight: .medium)).replyControl() }
 }

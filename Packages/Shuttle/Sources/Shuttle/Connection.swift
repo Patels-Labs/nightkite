@@ -205,7 +205,7 @@ public enum DaemonLauncher {
         let rc = posix_spawn(&pid, helper.path, &actions, &attr, args, environ)
         guard rc == 0 else { throw ShuttleError.system("spawn \(helper.path)", rc) }
         // It's our child until we exit: reap it if it dies first, so `kill(pid, 0)` doesn't see a zombie.
-        Thread.detachNewThread { var status: Int32 = 0; waitpid(pid, &status, 0) }
+        Thread.detachNewThread { [pid] in var status: Int32 = 0; waitpid(pid, &status, 0) }
     }
 }
 #endif
