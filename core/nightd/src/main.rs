@@ -1028,7 +1028,7 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
     // The last thing it said on stderr, for when it fails (earlier lines are mostly the shell's).
     let tail = Rc::new(RefCell::new(String::new()));
     let t = tail.clone();
-    tokio::task::spawn_local(async move {
+    let reading = tokio::task::spawn_local(async move {
         let mut r = tokio::io::BufReader::new(stderr).lines();
         while let Ok(Some(l)) = r.next_line().await {
             if !l.trim().is_empty() {
@@ -1085,6 +1085,9 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
         }
         let _ = child.start_kill(); // closed its output but kept running: it's done either way
         let status = child.wait().await;
+        // Its last words may still be in the pipe: read them before quoting them (a stray child holding stderr open
+        // gets half a second).
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), reading).await;
         let failed = !killed && !status.is_ok_and(|s| s.success());
         d.borrow_mut().procs.remove(&id);
         if let Some(c) = d.borrow_mut().chats.get_mut(&session) {

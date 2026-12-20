@@ -263,7 +263,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$CONFIGURATION\" = Release ]; then P=release; F=--release; else P=debug; F=; fi\ncargo build --locked -q -p nightd $F\nH=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers\"\nmkdir -p \"$H\"\ncp \"target/$P/nightd\" \"$H/\"\nif [ \"$CODE_SIGNING_ALLOWED\" = YES ]; then codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$H/nightd\"; fi\n";
+			shellScript = "set -e\n[ -f \"$HOME/.cargo/env\" ] && . \"$HOME/.cargo/env\"  # rustup on a Mac; CI has cargo on its PATH\ncd \"$PROJECT_DIR\"\nif [ \"$CONFIGURATION\" = Release ]; then P=release; F=--release; else P=debug; F=; fi\ncargo build --locked -q -p nightd $F\nH=\"$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers\"\nmkdir -p \"$H\"\ncp \"target/$P/nightd\" \"$H/\"\nif [ \"$CODE_SIGNING_ALLOWED\" = YES ]; then codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$H/nightd\"; fi\n";
 		};
 		8FB64EDA892DDC4499C10C06 /* Render icon previews */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -301,7 +301,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\n. \"$HOME/.cargo/env\"\ncd \"$PROJECT_DIR\"\nif [ \"$PLATFORM_NAME\" = iphonesimulator ]; then T=aarch64-apple-ios-sim; else T=aarch64-apple-ios; fi\nrustup target list --installed | grep -qx \"$T\" || { echo \"error: run: rustup target add $T\"; exit 1; }\n# Xcode's iOS SDK settings would make cargo build its host-side build scripts for the phone.\nenv -u SDKROOT -u PLATFORM_NAME IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked -q -p night-remote --release --target \"$T\"\n";
+			shellScript = "set -e\n[ -f \"$HOME/.cargo/env\" ] && . \"$HOME/.cargo/env\"  # rustup on a Mac; CI has cargo on its PATH\ncd \"$PROJECT_DIR\"\nif [ \"$PLATFORM_NAME\" = iphonesimulator ]; then T=aarch64-apple-ios-sim; else T=aarch64-apple-ios; fi\nrustup target list --installed | grep -qx \"$T\" || { echo \"error: run: rustup target add $T\"; exit 1; }\n# Xcode's iOS SDK settings would make cargo build its host-side build scripts for the phone.\nenv -u SDKROOT -u PLATFORM_NAME IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked -q -p night-remote --release --target \"$T\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

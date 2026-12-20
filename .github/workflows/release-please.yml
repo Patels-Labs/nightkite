@@ -1,6 +1,6 @@
 # Keeps a release PR open with the next version and changelog, from the Conventional Commit titles of merged PRs.
-# Merging that PR tags the version and makes its GitHub release, as a draft:
-# `PUBLISH=1 ./build.sh release` on a Mac then adds the DMG and publishes it.
+# Merging that PR tags the version and makes its GitHub release, as a draft; release.yml then builds the DMG on a
+# macOS runner, adds it and the appcast, and publishes it.
 name: release-please
 on:
   push:
@@ -13,5 +13,16 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      created: ${{ steps.rp.outputs.release_created }}
+      tag: ${{ steps.rp.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        id: rp
+  dmg:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag }}
+    secrets: inherit
