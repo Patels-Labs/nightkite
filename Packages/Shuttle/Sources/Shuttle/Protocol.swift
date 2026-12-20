@@ -353,6 +353,8 @@ public enum ClientMsg: Sendable, Equatable {
     case peek(id: UInt32)
     case search(query: String, archived: Bool? = nil)
     case setArchiveAfter(days: UInt32)
+    /// The permission mode new Claude sessions start in; empty: Claude's own default.
+    case setNewMode(mode: String)
     /// Run `agent` from `path`; nil: find it on the PATH again.
     case setAgentPath(agent: Agent, path: String?)
     /// The folder moved: it keeps its id and sessions at `path`. Replies `folderChanged`.
@@ -408,6 +410,7 @@ public enum ClientMsg: Sendable, Equatable {
         case let .search(query, archived): ["type": "search", "query": query, "archived": archived as Any? ?? null]
         case .subscribe: ["type": "subscribe"]
         case let .setArchiveAfter(days): ["type": "setArchiveAfter", "days": days]
+        case let .setNewMode(mode): ["type": "setNewMode", "mode": mode]
         case let .setAgentPath(agent, path): ["type": "setAgentPath", "agent": agent.rawValue, "path": path as Any? ?? null]
         case let .moveFolder(id, path): ["type": "moveFolder", "id": id, "path": path]
         case let .addFolder(path): ["type": "addFolder", "path": path]
@@ -541,7 +544,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     /// A terminal's last lines as text.
     case peek(id: UInt32, lines: [String])
     case found(query: String, archived: Bool?, hits: [SearchHit])
-    case prefs(archiveAfter: UInt32, agentPaths: [Agent: String])
+    case prefs(archiveAfter: UInt32, agentPaths: [Agent: String], newMode: String)
     /// The ACP agents Nightkite can start.
     case agents([AcpAgent])
     /// Claude's rate limits as last reported; `updated` 0 with none: never yet.
@@ -557,7 +560,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case relayPairing(name: String, digits: String)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, item, at, text, info, lines, query, hits, archived, archiveAfter, agentPaths, agents, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, item, at, text, info, lines, query, hits, archived, archiveAfter, agentPaths, newMode, agents, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -588,7 +591,8 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
         case "prefs":
             let paths = try c.decodeIfPresent([String: String].self, forKey: .agentPaths) ?? [:]
             self = .prefs(archiveAfter: try c.decode(UInt32.self, forKey: .archiveAfter),
-                          agentPaths: Dictionary(uniqueKeysWithValues: paths.compactMap { k, v in Agent(rawValue: k).map { ($0, v) } }))
+                          agentPaths: Dictionary(uniqueKeysWithValues: paths.compactMap { k, v in Agent(rawValue: k).map { ($0, v) } }),
+                          newMode: try c.decodeIfPresent(String.self, forKey: .newMode) ?? "")
         case "agents": self = .agents(try c.decode([AcpAgent].self, forKey: .agents))
         case "found":
             self = .found(query: try c.decode(String.self, forKey: .query), archived: try c.decodeIfPresent(Bool.self, forKey: .archived),

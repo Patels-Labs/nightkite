@@ -127,6 +127,9 @@ pub enum ClientMsg {
     MoveFolder { id: u32, path: String },
     /// Archive sessions that aren't running after this many days without activity; 0: never. Sends `Prefs` to all.
     SetArchiveAfter { days: u32 },
+    /// The permission mode new Claude sessions start in (`default`, `acceptEdits`, `plan`, `auto`); empty: Claude's own
+    /// default. Sends `Prefs` to all.
+    SetNewMode { mode: String },
 
     /// Get every folder and session now (`State`), then a message whenever one changes.
     Subscribe,
@@ -277,6 +280,9 @@ pub enum DaemonMsg {
         /// Agents run from a chosen path rather than the PATH.
         #[serde(rename = "agentPaths", default)]
         agent_paths: std::collections::BTreeMap<Agent, String>,
+        /// The permission mode new Claude sessions start in; empty: Claude's own default.
+        #[serde(rename = "newMode", default)]
+        new_mode: String,
     },
     /// Claude's rate limits as last reported (by any session, chat or terminal): on `Subscribe`, then whenever
     /// they change. `updated`: when, in Unix seconds; 0 and no limits: never yet.

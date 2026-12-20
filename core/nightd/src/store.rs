@@ -20,6 +20,8 @@ struct Saved {
     /// By agent name, so a store from a build that knows other agents still loads.
     #[serde(default)]
     agent_paths: BTreeMap<String, String>,
+    #[serde(default)]
+    new_mode: String,
     /// The next folder's id: never reused, so a client's tab naming a removed folder can't land in a new one.
     #[serde(default)]
     next_folder: u32,
@@ -38,7 +40,7 @@ fn week() -> u32 {
 
 impl Default for Saved {
     fn default() -> Saved {
-        Saved { folders: vec![], sessions: vec![], archive_after: week(), agent_paths: BTreeMap::new(), next_folder: 0, limits: vec![], limits_updated: 0, acp_agents: vec![] }
+        Saved { folders: vec![], sessions: vec![], archive_after: week(), agent_paths: BTreeMap::new(), new_mode: String::new(), next_folder: 0, limits: vec![], limits_updated: 0, acp_agents: vec![] }
     }
 }
 
@@ -50,6 +52,8 @@ pub struct Store {
     pub archive_after: u32,
     /// Agents run from a path you chose, not the PATH.
     pub agent_paths: BTreeMap<Agent, String>,
+    /// The permission mode new Claude sessions start in; empty: Claude's own default.
+    pub new_mode: String,
     next_folder: u32,
     /// Claude's rate limits as last reported, and when.
     pub limits: Vec<Limit>,
@@ -81,7 +85,7 @@ impl Store {
         };
         // A store from before `next_folder`: start past every id it has.
         let next_folder = saved.next_folder.max(saved.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1);
-        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect(), next_folder, limits: saved.limits, limits_updated: saved.limits_updated, acp_agents: saved.acp_agents, progress: Instant::now() };
+        let mut store = Store { path, folders: saved.folders, sessions: saved.sessions, archive_after: saved.archive_after, new_mode: saved.new_mode, agent_paths: saved.agent_paths.into_iter().filter_map(|(a, p)| Some((serde_json::from_value(serde_json::Value::String(a)).ok()?, p))).collect(), next_folder, limits: saved.limits, limits_updated: saved.limits_updated, acp_agents: saved.acp_agents, progress: Instant::now() };
         for s in &mut store.sessions {
             if s.terminal.is_some_and(|t| adopted.contains(&t)) {
                 continue;
@@ -96,7 +100,7 @@ impl Store {
 
     /// Writes atomically (temp file + rename), so a crash mid-write never loses the list.
     pub fn save(&self) {
-        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after, agent_paths: self.agent_paths.iter().map(|(a, p)| (serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), p.clone())).collect(), next_folder: self.next_folder, limits: self.limits.clone(), limits_updated: self.limits_updated, acp_agents: self.acp_agents.clone() };
+        let saved = Saved { folders: self.folders.clone(), sessions: self.sessions.clone(), archive_after: self.archive_after, new_mode: self.new_mode.clone(), agent_paths: self.agent_paths.iter().map(|(a, p)| (serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), p.clone())).collect(), next_folder: self.next_folder, limits: self.limits.clone(), limits_updated: self.limits_updated, acp_agents: self.acp_agents.clone() };
         let tmp = self.path.with_extension("json.tmp");
         let ok = serde_json::to_vec_pretty(&saved).map_err(io::Error::other).and_then(|b| {
             let mut f = fs::File::create(&tmp)?;
@@ -109,7 +113,7 @@ impl Store {
     }
 
     pub fn prefs(&self) -> night_proto::DaemonMsg {
-        night_proto::DaemonMsg::Prefs { archive_after: self.archive_after, agent_paths: self.agent_paths.clone() }
+        night_proto::DaemonMsg::Prefs { archive_after: self.archive_after, agent_paths: self.agent_paths.clone(), new_mode: self.new_mode.clone() }
     }
 
     pub fn limits(&self) -> night_proto::DaemonMsg {

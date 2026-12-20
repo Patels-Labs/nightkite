@@ -982,12 +982,17 @@ impl Chat {
 }
 
 /// The command line for a chat session, through `$NIGHTKITE_CLAUDE` when set (else `claude` on the user's PATH).
-pub fn command(session: &str, resume: bool) -> String {
-    let id = if resume { format!("--resume {session}") } else { format!("--session-id {session}") };
+pub fn command(session: &str, resume: bool, mode: &str) -> String {
+    let id = if resume { format!("--resume {session}") } else { format!("--session-id {session}{}", mode_flag(mode)) };
     format!(
         "exec \"${{NIGHTKITE_CLAUDE:-claude}}\" -p --input-format stream-json --output-format stream-json --verbose \
          --include-partial-messages --permission-prompts host --permission-prompt-tool stdio {id}"
     )
+}
+
+/// ` --permission-mode <mode>` for one of the modes Nightkite offers; nothing for Claude's own default (or anything else).
+pub fn mode_flag(mode: &str) -> String {
+    if CLAUDE_MODES.iter().any(|m| m.0 == mode) { format!(" --permission-mode {mode}") } else { String::new() }
 }
 
 /// Starts Claude just to ask what it offers (models, commands): no message is sent, so it saves no conversation. No
