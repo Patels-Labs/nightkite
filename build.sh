@@ -104,8 +104,9 @@ if [[ "$MODE" == release ]]; then
     exit 1
   fi
   xcrun stapler staple "$DMG"
-  # Apple can take a minute to serve a new ticket for the app inside (error 73 meanwhile).
-  for try in 1 2 3 4 5; do xcrun stapler staple "$APP" && break; (( try < 5 )) || exit 1; sleep 30; done
+  # Only the DMG ships, stapled above; the app's own ticket is a nicety. macOS refuses to write into an app it has seen
+  # launched from this path (App Management), so a Mac you've run build/Nightkite.app on gets error 73 here.
+  xcrun stapler staple "$APP" || echo "Couldn't staple $APP (the DMG is stapled; it's what ships)" >&2
   spctl --assess --type open --context context:primary-signature -v "$DMG"
   echo "Notarized $DMG"
 

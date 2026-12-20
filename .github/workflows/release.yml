@@ -34,6 +34,7 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_27.2.app
           brew install xcodegen
           rustup target add aarch64-apple-ios
+          xcodebuild -downloadComponent MetalToolchain   # the terminal's shaders
       - name: Signing keys
         env:
           P12: ${{ secrets.DEVELOPER_ID_P12 }}

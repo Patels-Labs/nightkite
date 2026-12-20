@@ -24,4 +24,5 @@ jobs:
           sudo xcode-select -s /Applications/Xcode_27.2.app
           brew install xcodegen
           rustup target add aarch64-apple-ios
+          xcodebuild -downloadComponent MetalToolchain   # the terminal's shaders
       - run: ./build.sh

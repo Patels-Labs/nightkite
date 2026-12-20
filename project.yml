@@ -70,7 +70,7 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           set -e
-          . "$HOME/.cargo/env"
+          [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"  # rustup on a Mac; CI has cargo on its PATH
           cd "$PROJECT_DIR"
           if [ "$CONFIGURATION" = Release ]; then P=release; F=--release; else P=debug; F=; fi
           cargo build --locked -q -p nightd $F
@@ -135,7 +135,7 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           set -e
-          . "$HOME/.cargo/env"
+          [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"  # rustup on a Mac; CI has cargo on its PATH
           cd "$PROJECT_DIR"
           if [ "$PLATFORM_NAME" = iphonesimulator ]; then T=aarch64-apple-ios-sim; else T=aarch64-apple-ios; fi
           rustup target list --installed | grep -qx "$T" || { echo "error: run: rustup target add $T"; exit 1; }
