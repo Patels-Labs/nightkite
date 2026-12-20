@@ -14,6 +14,8 @@ jobs:
   build:
     runs-on: xcode-27
     timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"   # no use on a fresh runner, and it would only swell the cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
