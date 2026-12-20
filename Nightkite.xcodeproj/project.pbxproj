@@ -25,6 +25,7 @@
 		5AF0ED9F23E6D6BB6F2F0E55 /* Shuttle */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Shuttle; path = Packages/Shuttle; sourceTree = SOURCE_ROOT; };
 		5EF02E038A1880D4C2AE6FEE /* NightkitePhone.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = NightkitePhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7DF8B5C12045F6FDDFF40C38 /* Nightkite.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = Nightkite.icon; sourceTree = "<group>"; };
+		B67E9DA757DBC83B463CCADB /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 		D9E1D384F35F0789C28EB752 /* Phone */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Phone; path = Packages/Phone; sourceTree = SOURCE_ROOT; };
 		DC0B1BB058E48C83D11E71B3 /* Nightkite.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Nightkite.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F27EFB656A72652DDE6CB85C /* NightkiteDev.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = NightkiteDev.icon; sourceTree = "<group>"; };
@@ -83,6 +84,7 @@
 				7DF8B5C12045F6FDDFF40C38 /* Nightkite.icon */,
 				F27EFB656A72652DDE6CB85C /* NightkiteDev.icon */,
 				472A7E38DBB86F0FF3FF918C /* NightkitePreview.icon */,
+				B67E9DA757DBC83B463CCADB /* Version.xcconfig */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -323,6 +325,7 @@
 /* Begin XCBuildConfiguration section */
 		50E96B9249ED43F518C36011 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = B67E9DA757DBC83B463CCADB /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ARCHS = arm64;
@@ -373,7 +376,6 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -410,6 +412,7 @@
 		};
 		7676C993AF471106B8C1B5A6 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = B67E9DA757DBC83B463CCADB /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ARCHS = arm64;
@@ -466,7 +469,6 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

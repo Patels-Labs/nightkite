@@ -6,12 +6,22 @@
 #   ./build.sh run       the same, then launch it
 #   ./build.sh release   Developer ID + hardened runtime, self-test, DMG, notarize, staple → build/Nightkite-<version>.dmg,
 #                        then the Sparkle appcast and release notes (build/appcast.xml, build/notes.md)
-#   PUBLISH=1 ./build.sh release   …and creates the GitHub release v<version> with the DMG and appcast
+#   PUBLISH=1 ./build.sh release   …and publishes the draft GitHub release v<version> with the DMG and appcast.
+#                        The draft and its tag come from merging release-please's PR; run this on that commit.
 # Notarization uses the notarytool keychain profile "notary" (same as Glint); override with NOTARY_PROFILE.
 # The appcast is signed with Sparkle's EdDSA key from the login keychain (made once with Sparkle's generate_keys).
 set -euo pipefail
 cd "${0:A:h}"
 MODE="${1:-}"
+REPO=Patels-Labs/nightkite
+if [[ "$MODE" == release && "${PUBLISH:-}" == 1 ]]; then   # before the long build: is this really the release's commit?
+  TAG="v$(sed -nE 's/^MARKETING_VERSION = ([0-9.]+).*/\1/p' Resources/Version.xcconfig)"
+  git fetch -q --tags origin
+  [[ "$(git rev-parse HEAD)" == "$(git rev-parse -q --verify "$TAG^{commit}")" ]] || { echo "HEAD isn't $TAG. Merge the release PR, then: git checkout $TAG && git submodule update" >&2; exit 1; }
+  [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "Uncommitted changes (or submodules not at $TAG's commits)" >&2; exit 1; }
+  [[ "$(gh release view "$TAG" --repo "$REPO" --json isDraft -q .isDraft)" == true ]] || { echo "$TAG has no draft release (already published?)" >&2; exit 1; }
+fi
+BUILD_NUMBER=$(git rev-list --count HEAD)   # rises with every release, as Sparkle needs
 
 # Rust first: the daemon's tests (real shells on a temp socket) gate the build. Then the Swift client's,
 # which talk to a real debug nightd. The Xcode build itself compiles nightd into Contents/Helpers.
@@ -27,7 +37,7 @@ swift test --package-path Packages/Phone -q 2>&1 | grep -E "error|failed|passed 
 
 [[ project.yml -nt Nightkite.xcodeproj/project.pbxproj ]] && xcodegen -q
 xcodebuild -project Nightkite.xcodeproj -scheme Nightkite -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' \
-  CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
 APP=build/Nightkite.app
 rm -rf "$APP"
 cp -R build/DerivedData/Build/Products/Release/Nightkite.app "$APP"
@@ -35,7 +45,7 @@ strip "$APP/Contents/MacOS/Nightkite" "$APP/Contents/Helpers/nightd"   # before 
 # The iPhone app, built for a device (it links the Rust core, built for the phone first). Running it on a phone is
 # Xcode's job: pick the NightkitePhone scheme and your iPhone.
 xcodebuild -project Nightkite.xcodeproj -scheme NightkitePhone -configuration Release -derivedDataPath build/PhoneData -destination 'generic/platform=iOS' \
-  CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
 
 # A stable identity keeps permission grants across rebuilds; release needs Developer ID for notarization.
 KIND="Apple Development"; [[ "$MODE" == release ]] && KIND="Developer ID Application"
@@ -104,12 +114,14 @@ if [[ "$MODE" == release ]]; then
   fi
   SIGN_UPDATE=build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
   SIG=$("$SIGN_UPDATE" --account nightkite "$DMG")   # the private key is in the login keychain, account "nightkite" (generate_keys --account nightkite)
-  REPO=Patels-Labs/nightkite
   TAG="v$VERSION"
   URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")"
   NOTES_MD="release-notes/$VERSION.md"
+  # Hand-written notes if there are any, else release-please's (less its PR and commit links), else none yet.
   if [[ -f "$NOTES_MD" ]]; then cp "$NOTES_MD" build/notes.md
-  else gh api "repos/$REPO/releases/generate-notes" -f tag_name="$TAG" -q .body > build/notes.md; fi
+  elif BODY=$(gh release view "$TAG" --repo "$REPO" --json body -q .body 2>/dev/null); then
+    sed -E 's/,? \(\[[^]]*\]\([^)]*\)\)//g; s/^## .*/# Nightkite '"$VERSION"'/' <<<"$BODY" > build/notes.md
+  else echo "# Nightkite $VERSION" > build/notes.md; fi
   NOTES=$(release-notes/render.sh build/notes.md)
   cat > build/appcast.xml <<XML
 <?xml version="1.0" encoding="utf-8"?>
@@ -131,8 +143,9 @@ if [[ "$MODE" == release ]]; then
 XML
   echo "Wrote build/appcast.xml and build/notes.md for $TAG"
   if [[ "${PUBLISH:-}" == 1 ]]; then
-    gh release create "$TAG" "$DMG" build/appcast.xml --repo "$REPO" --title "Nightkite $VERSION" --notes-file build/notes.md
+    gh release upload "$TAG" "$DMG" build/appcast.xml --repo "$REPO" --clobber
+    gh release edit "$TAG" --repo "$REPO" --title "Nightkite $VERSION" --notes-file build/notes.md --draft=false --latest
   else
-    echo "To publish: PUBLISH=1 ./build.sh release   (or: gh release create $TAG $DMG build/appcast.xml --notes-file build/notes.md)"
+    echo "To publish: merge the release PR, then PUBLISH=1 ./build.sh release on its commit"
   fi
 fi

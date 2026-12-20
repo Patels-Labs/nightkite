@@ -1,12 +1,11 @@
 #!/bin/zsh
-# Replaces dmg.yml's triggers on this Mac: pushing main must build and self-test; pushing a v* tag must
-# produce a notarized DMG first. Enable once per clone: git config core.hooksPath .githooks
+# Replaces dmg.yml's trigger on this Mac: pushing main must build and self-test. Releases aren't pushed from here:
+# release-please tags them on GitHub, then PUBLISH=1 ./build.sh release.
+# Enable once per clone: git config core.hooksPath .githooks
 # Skip in an emergency with: git push --no-verify
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 while read -r local_ref _ remote_ref _; do
-  case "$remote_ref" in
-    refs/heads/main) ./build.sh ;;
-    refs/tags/v*)    ./build.sh release ;;
-  esac
+  [[ "$remote_ref" == refs/heads/main ]] && ./build.sh
 done
+exit 0
