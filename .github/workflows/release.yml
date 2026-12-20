@@ -3,7 +3,7 @@
 # run it by hand (Actions → release → Run workflow) with a tag to redo a release that's still a draft, or with no tag
 # to build a signed, notarized DMG from main as a check, kept as the run's artifact and published nowhere.
 #
-# Secrets (build/ci-secrets.sh sets them from this Mac): DEVELOPER_ID_P12 (base64) and DEVELOPER_ID_P12_PASSWORD,
+# Secrets, in the `release` environment (build/ci-secrets.sh sets them from this Mac): DEVELOPER_ID_P12 (base64) and DEVELOPER_ID_P12_PASSWORD,
 # NOTARY_KEY_P8, NOTARY_KEY_ID, NOTARY_ISSUER (an App Store Connect API key), SPARKLE_ED_KEY.
 name: release
 on:
@@ -21,6 +21,8 @@ jobs:
   dmg:
     runs-on: xcode-27
     timeout-minutes: 60
+    # The signing secrets live in this environment, which only main and v* tags may use: a PR's workflow never sees them.
+    environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
