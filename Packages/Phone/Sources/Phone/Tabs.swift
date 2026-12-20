@@ -9,9 +9,16 @@ public enum Route: Hashable {
     case diff(folder: UInt32, path: String)
 }
 
+/// Goes somewhere in the tab it's called from: `go(.folder(id))`.
+struct Go: Equatable {
+    let to: (Route) -> Void
+    func callAsFunction(_ route: Route) { to(route) }
+    /// ponytail: always equal, so views reading it never redraw for it; the closures only reach stable @State.
+    static func == (_: Go, _: Go) -> Bool { true }
+}
+
 extension EnvironmentValues {
-    /// Goes somewhere in the tab it's called from.
-    @Entry var go: (Route) -> Void = { _ in }
+    @Entry var go = Go { _ in }
 }
 
 #if os(iOS)
@@ -62,7 +69,7 @@ public struct NightkiteTabs: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Route.self) { destination($0) }
         }
-        .environment(\.go) { go($0) }
+        .environment(\.go, Go { go($0) })
         .sheet(item: $newAgent, onDismiss: {
             if let id = opening { opening = nil; go(.session(id)) }
         }) { ask in
@@ -92,7 +99,7 @@ public struct NightkiteTabs: View {
         NavigationStack(path: Binding(get: { paths[t] ?? [] }, set: { paths[t] = $0 })) {
             root().navigationDestination(for: Route.self) { destination($0) }
         }
-        .environment(\.go) { go($0, in: t) }
+        .environment(\.go, Go { go($0, in: t) })
     }
 }
 #endif

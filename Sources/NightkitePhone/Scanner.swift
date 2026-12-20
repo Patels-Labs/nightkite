@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import AVFoundation
+@preconcurrency import AVFoundation  // AVCaptureSession is used from its own queue, as Apple's samples do
 import SwiftUI
 import UIKit
 

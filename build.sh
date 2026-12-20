@@ -38,7 +38,7 @@ swift test --package-path Packages/Shuttle -q 2>&1 | grep -E "error|failed|passe
 swift test --package-path Packages/Phone -q 2>&1 | grep -E "error|failed|passed after" | tail -3   # the iPhone app's model, against a real nightd
 
 [[ project.yml -nt Nightkite.xcodeproj/project.pbxproj ]] && xcodegen -q
-xcodebuild -project Nightkite.xcodeproj -scheme Nightkite -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' \
+xcodebuild -project Nightkite.xcodeproj -scheme Nightkite -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' ARCHS=arm64 \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
 APP=build/Nightkite.app
 rm -rf "$APP"

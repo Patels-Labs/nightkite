@@ -57,7 +57,7 @@ struct MarkdownView: View {
         }
     }
 
-    static func blocks(_ text: String, breaks: Bool = false) -> [Block] {
+    nonisolated static func blocks(_ text: String, breaks: Bool = false) -> [Block] {
         var out: [Block] = [], para: [String] = [], fence: [String]? = nil, lang = ""
         func flush() {
             if !para.isEmpty { out.append(.paragraph(para.joined(separator: breaks ? "\n" : " "))); para = [] }
