@@ -180,22 +180,68 @@ final class TerminalView: NSView {
 
     // MARK: VoiceOver
 
-    /// Metal has nothing to read, so the screen is offered as text.
+    /// Metal has nothing to read, so the screen is offered as text: read line by line (VO-arrows), with the insertion
+    /// point at the cursor, and new output spoken as it arrives while the terminal has focus, as Terminal.app does.
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
     override func accessibilityLabel() -> String? {
         ["Terminal", Daemon.shared.sessions.first { $0.id == session }?.title].compactMap { $0 }.joined(separator: ", ")
     }
     override func accessibilityValue() -> Any? { Self.words(grid) }
+    override func accessibilityNumberOfCharacters() -> Int { Self.words(grid).utf16.count }
+    override func accessibilityVisibleCharacterRange() -> NSRange { NSRange(location: 0, length: accessibilityNumberOfCharacters()) }
+    override func accessibilitySelectedText() -> String? { "" }
+    override func accessibilityInsertionPointLineNumber() -> Int { grid.cursor.row }
+    override func accessibilitySelectedTextRange() -> NSRange {
+        let lines = Self.lines(grid), starts = Self.starts(lines), row = min(grid.cursor.row, lines.count - 1)
+        guard row >= 0 else { return NSRange(location: 0, length: 0) }
+        return NSRange(location: starts[row] + min(grid.cursor.col, lines[row].utf16.count), length: 0)
+    }
+    override func accessibilityLine(for index: Int) -> Int {
+        max(0, (Self.starts(Self.lines(grid)).lastIndex { $0 <= index }) ?? 0)
+    }
+    override func accessibilityRange(forLine line: Int) -> NSRange {
+        let lines = Self.lines(grid)
+        guard lines.indices.contains(line) else { return NSRange(location: NSNotFound, length: 0) }
+        return NSRange(location: Self.starts(lines)[line], length: lines[line].utf16.count + (line < lines.count - 1 ? 1 : 0))
+    }
+    override func accessibilityString(for range: NSRange) -> String? {
+        let text = Self.words(grid) as NSString
+        return NSIntersectionRange(range, NSRange(location: 0, length: text.length)) == range ? text.substring(with: range) : nil
+    }
+    /// The rows the range covers, full width: VoiceOver's cursor box.
+    override func accessibilityFrame(for range: NSRange) -> NSRect {
+        guard let renderer, let window else { return .zero }
+        let first = accessibilityLine(for: range.location), last = accessibilityLine(for: max(range.location, NSMaxRange(range) - 1))
+        let h = CGFloat(renderer.cellSize.y) / max(1, metal.contentsScale)
+        let top = bounds.height - Self.padding - CGFloat(first) * h
+        let rect = NSRect(x: 0, y: top - CGFloat(last - first + 1) * h, width: bounds.width, height: CGFloat(last - first + 1) * h)
+        return window.convertToScreen(convert(rect, to: nil))
+    }
 
-    /// The screen's lines, without the blank ones under the last.
-    static func words(_ grid: Shuttle.Grid) -> String {
+    /// The screen's lines, trimmed, without the blank ones under the last (or the cursor, whichever is lower).
+    nonisolated static func lines(_ grid: Shuttle.Grid) -> [String] {
         var lines = (0..<grid.rows).map { grid.text(row: $0).replacingOccurrences(of: "\0", with: "").replacingOccurrences(of: " +$", with: "", options: .regularExpression) }
-        while lines.last?.isEmpty == true { lines.removeLast() }
-        return lines.joined(separator: "\n")
+        while lines.count > grid.cursor.row + 1, lines.last?.isEmpty == true { lines.removeLast() }
+        return lines
+    }
+    nonisolated static func words(_ grid: Shuttle.Grid) -> String { lines(grid).joined(separator: "\n") }
+    /// Where each line starts in `words`, in UTF-16 (what NSRange counts).
+    nonisolated static func starts(_ lines: [String]) -> [Int] {
+        var at = 0
+        return lines.map { line in defer { at += line.utf16.count + 1 }; return at }
+    }
+
+    /// Lines worth speaking: on screen now, not before, and not the cursor's line (VoiceOver echoes typing itself).
+    /// Lines are compared by their letters only, so a spinner or a ticking "(3s)" isn't news.
+    nonisolated static func fresh(old: [String], new: [String], cursor: Int) -> [String] {
+        func key(_ line: String) -> String { String(line.lowercased().unicodeScalars.filter(CharacterSet.letters.contains).map(Character.init)) }
+        let seen = Set(old.map(key))
+        return new.enumerated().filter { $0.offset != cursor && !key($0.element).isEmpty && !seen.contains(key($0.element)) }.map(\.element)
     }
 
     private var changeTold = true
+    private var told: [String] = []
     /// At most once a second: output can redraw the screen hundreds of times in one.
     private func sayChanged() {
         guard changeTold, NSWorkspace.shared.isVoiceOverEnabled else { return }
@@ -204,6 +250,11 @@ final class TerminalView: NSView {
             try? await Task.sleep(for: .seconds(1))
             changeTold = true
             NSAccessibility.post(element: self, notification: .valueChanged)
+            let now = Self.lines(grid)
+            let fresh = Self.fresh(old: told, new: now, cursor: grid.cursor.row)
+            told = now
+            // ponytail: the last 4 new lines a second; a flood (a build log) would otherwise talk for minutes.
+            if window?.firstResponder === self, !fresh.isEmpty { announce(fresh.suffix(4).joined(separator: "\n")) }
         }
     }
 

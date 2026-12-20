@@ -227,13 +227,19 @@ private struct Breadcrumb: View {
                 Text(n == 1 ? "1 session" : "\(n) sessions").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
             } else if let s = daemon.sessions.first(where: { $0.id == workspace.selected }) {
                 let folder = daemon.folders.first { $0.id == s.folder }
-                Text(folder?.name ?? "").foregroundStyle(.secondary).padding(.horizontal, 6).help(folder?.path ?? "")
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-                HStack(spacing: 6) {
-                    Image(systemName: s.agent.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(s.title).fontWeight(.semibold)
+                // One element for VoiceOver ("demo, Shell"): hiding the two icons alone didn't keep them out of its tree.
+                HStack(spacing: 0) {
+                    Text(folder?.name ?? "").foregroundStyle(.secondary).padding(.horizontal, 6).help(folder?.path ?? "")
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Image(systemName: s.agent.symbol).foregroundStyle(.secondary)
+                        Text(s.title).fontWeight(.semibold)
+                    }
+                    .padding(.horizontal, 6)
                 }
-                .padding(.horizontal, 6)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([folder?.name, s.title].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityAddTraits(.isHeader)
                 Text(refused ?? s.summary).font(.system(size: 12)).foregroundStyle(refused == nil ? Color.secondary : Color.red)
                     .padding(.leading, Space.s4)
                     .id(refused ?? s.summary)

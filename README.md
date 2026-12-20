@@ -43,6 +43,9 @@ xcodegen                   # writes Nightkite.xcodeproj from project.yml
 ./build.sh                 # tests the Rust core, builds Nightkite.app, runs its self-test → build/Nightkite.app
 ```
 
+> [!WARNING]
+> **The iPhone app and the relay server are alpha.** You can build and run them yourself, at your own discretion: they aren't stable yet, and we can't take responsibility for problems you run into with them. Relay stays greyed out in the Mac app until the iPhone app is released; to try it with your own build, set `Phone.released` to `true` in `Sources/Nightkite/Settings/RelayPairing.swift`.
+
 `./build.sh release` makes the signed, notarized DMG (it needs a Developer ID certificate and a notarytool profile). Open `Nightkite.xcodeproj` to work in Xcode: Debug builds use their own background service, so they never touch the Nightkite you use day to day.
 
 ### What's where

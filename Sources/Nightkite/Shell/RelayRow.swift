@@ -35,6 +35,7 @@ struct RelayRow: View {
 
     /// In a few words: off, who's connected, or how many are paired.
     static func status(_ relay: Daemon.Relay?) -> String {
+        guard Phone.released else { return "Coming soon" }
         guard let relay, relay.connect else { return "Off" }
         let online = relay.devices.filter(\.online)
         if let first = online.first { return online.count == 1 ? "\(first.name) · connected" : "\(online.count) connected" }
@@ -54,10 +55,14 @@ private struct RelayPopover: View {
         let relay = daemon.relay
         let connect = relay?.connect ?? false
         VStack(alignment: .leading, spacing: Space.s12) {
+            if !Phone.released {
+                Text(Phone.note).nightText(.footnote).fixedSize(horizontal: false, vertical: true).padding(.horizontal, Space.s12)
+            }
             HStack {
                 Text("Relay").nightText(.headline)
                 Spacer(minLength: 0)
                 NightSwitch("Relay", isOn: Binding(get: { connect }, set: { on in Task { problem = await daemon.failure(.relaySet(connect: on)) } }))
+                    .disabled(!Phone.released)
             }
             if connect {
                 RelayPairing(daemon: daemon, problem: $problem)
