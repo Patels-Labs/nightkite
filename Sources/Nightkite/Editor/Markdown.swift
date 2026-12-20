@@ -113,6 +113,7 @@ struct LinkText: View {
                 if case let .active(at) = phase { hovered = spots.link(at: at) } else { hovered = nil }
             }
             .pointerStyle(hovered == nil ? nil : .link)
+            .onChange(of: text) { hovered = nil }  // a streaming reply moved its links out from under a still pointer
             .task { if Snapshot.hoverLink { try? await Task.sleep(for: .seconds(1)); hovered = spots.all.first?.url } }
         } else {
             Text(text)
