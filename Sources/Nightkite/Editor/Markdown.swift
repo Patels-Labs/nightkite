@@ -33,19 +33,19 @@ struct MarkdownView: View {
         var body: some View {
             switch block {
             case let .heading(level, t):
-                Text(inlineMarkdown(t)).font(.system(size: level == 1 ? 20 : level == 2 ? 15 : 13, weight: .semibold))
+                LinkText(text: inlineMarkdown(t)).font(.system(size: level == 1 ? 20 : level == 2 ? 15 : 13, weight: .semibold))
                     .padding(.top, first || level == 1 ? 0 : Space.s12)
                     .accessibilityAddTraits(.isHeader)
             case let .paragraph(t):
-                Text(inlineMarkdown(t))
+                LinkText(text: inlineMarkdown(t))
             case let .item(mark, t):
                 HStack(alignment: .firstTextBaseline, spacing: Space.s8) {
                     Text(mark).foregroundStyle(.secondary).frame(minWidth: 12, alignment: .trailing)
-                    Text(inlineMarkdown(t))
+                    LinkText(text: inlineMarkdown(t))
                 }
                 .padding(.leading, Space.s16)
             case let .quote(t):
-                Text(inlineMarkdown(t)).foregroundStyle(.secondary).padding(.leading, Space.s12)
+                LinkText(text: inlineMarkdown(t)).foregroundStyle(.secondary).padding(.leading, Space.s12)
                     .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 3) }
             case let .code(t, lang) where chat:
                 CodeTile(code: t, language: lang)
@@ -88,5 +88,56 @@ struct MarkdownView: View {
         if let f = fence { out.append(.code(f.joined(separator: "\n"), lang: lang)) }
         flush()
         return out
+    }
+}
+
+/// Text whose links answer the pointer, as links do everywhere else on the Mac: over one, the cursor is a pointing hand
+/// and the link is underlined. Selectable text gives neither, so a renderer notes where each link was drawn and
+/// hovering looks there.
+struct LinkText: View {
+    let text: AttributedString
+    @State private var hovered: URL?
+    @State private var spots = LinkSpots()
+
+    var body: some View {
+        if text.runs.contains(where: { $0.link != nil }) {
+            text.runs.reduce(Text(verbatim: "")) { all, run in
+                var piece = Text(AttributedString(text[run.range]))
+                if let url = run.link {
+                    piece = piece.underline(url == hovered).customAttribute(LinkMark(url: url))
+                }
+                return Text("\(all)\(piece)")
+            }
+            .textRenderer(LinkSpotter(spots: spots))
+            .onContinuousHover { phase in
+                if case let .active(at) = phase { hovered = spots.link(at: at) } else { hovered = nil }
+            }
+            .pointerStyle(hovered == nil ? nil : .link)
+            .task { if Snapshot.hoverLink { try? await Task.sleep(for: .seconds(1)); hovered = spots.all.first?.url } }
+        } else {
+            Text(text)
+        }
+    }
+}
+
+/// Marks a link's run, so the renderer knows which runs are links.
+private struct LinkMark: TextAttribute { let url: URL }
+
+/// Where each link was last drawn, in the text's own coordinates. A class: the renderer fills it while drawing.
+private final class LinkSpots {
+    var all: [(url: URL, rect: CGRect)] = []
+    func link(at point: CGPoint) -> URL? { all.first { $0.rect.insetBy(dx: 0, dy: -2).contains(point) }?.url }
+}
+
+/// Draws the text as it is, noting the bounds of each link's runs.
+private struct LinkSpotter: TextRenderer {
+    let spots: LinkSpots
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        var found: [(url: URL, rect: CGRect)] = []
+        for line in layout {
+            for run in line { if let mark = run[LinkMark.self] { found.append((mark.url, run.typographicBounds.rect)) } }
+            ctx.draw(line)
+        }
+        spots.all = found
     }
 }
