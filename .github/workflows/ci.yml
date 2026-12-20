@@ -1,0 +1,27 @@
+# Every PR and every push to main: the whole of ./build.sh (Rust and Swift tests, both apps, the Mac app's self-test),
+# unsigned. Free on public repos.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          fetch-depth: 0   # the build number is the commit count
+      - name: Tools
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          brew install xcodegen
+          rustup target add aarch64-apple-ios
+      - run: ./build.sh

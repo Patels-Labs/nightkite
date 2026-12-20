@@ -1,0 +1,73 @@
+# Builds a release on GitHub: Developer ID signing, notarization, the DMG and Sparkle's appcast, uploaded to the draft
+# release that release-please made, which it then publishes. Called by release-please.yml when a release PR merges;
+# run it by hand (Actions → release → Run workflow) with a tag to redo a release that's still a draft, or with no tag
+# to build a signed, notarized DMG from main as a check, kept as the run's artifact and published nowhere.
+#
+# Secrets (build/ci-secrets.sh sets them from this Mac): DEVELOPER_ID_P12 (base64) and DEVELOPER_ID_P12_PASSWORD,
+# NOTARY_KEY_P8, NOTARY_KEY_ID, NOTARY_ISSUER (an App Store Connect API key), SPARKLE_ED_KEY.
+name: release
+on:
+  workflow_call:
+    inputs:
+      tag: { type: string, required: true }
+  workflow_dispatch:
+    inputs:
+      tag: { description: "Tag whose draft release to build and publish (e.g. v0.1.1); empty for a check build of main", type: string, default: "" }
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ inputs.tag || 'check' }}
+jobs:
+  dmg:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || 'main' }}
+          submodules: recursive
+          fetch-depth: 0   # the build number is the commit count
+      - name: Tools
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          brew install xcodegen
+          rustup target add aarch64-apple-ios
+      - name: Signing keys
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
+        run: |
+          K="$RUNNER_TEMP/keys"; mkdir -m 700 "$K"
+          KC="$K/sign.keychain-db"; PW=$(uuidgen)
+          security create-keychain -p "$PW" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$PW" "$KC"
+          base64 -D <<<"$P12" > "$K/id.p12"
+          security import "$K/id.p12" -k "$KC" -P "$P12_PASSWORD" -f pkcs12 -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm "$K/id.p12"
+          printf '%s' "$NOTARY_KEY_P8" > "$K/notary.p8"
+          printf '%s' "$SPARKLE_ED_KEY" > "$K/sparkle.key"
+          echo "KEYS=$K" >> "$GITHUB_ENV"
+      - name: Build, notarize, publish
+        env:
+          PUBLISH: ${{ inputs.tag != '' && '1' || '' }}
+          GH_TOKEN: ${{ github.token }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: NOTARY_KEY="$KEYS/notary.p8" SPARKLE_KEY_FILE="$KEYS/sparkle.key" ./build.sh release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.tag == ''
+        with:
+          name: Nightkite-check-dmg
+          path: build/Nightkite-*.dmg
+          retention-days: 7
+      - name: Forget the keys
+        if: always()
+        run: |
+          [[ -n "${KEYS:-}" ]] || exit 0
+          security delete-keychain "$KEYS/sign.keychain-db" || true
+          rm -rf "$KEYS"

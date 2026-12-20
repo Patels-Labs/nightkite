@@ -7,8 +7,10 @@
 #   ./build.sh release   Developer ID + hardened runtime, self-test, DMG, notarize, staple → build/Nightkite-<version>.dmg,
 #                        then the Sparkle appcast and release notes (build/appcast.xml, build/notes.md)
 #   PUBLISH=1 ./build.sh release   …and publishes the draft GitHub release v<version> with the DMG and appcast.
+#                                  (.github/workflows/release.yml does this on GitHub when a release PR merges.)
 #                        The draft and its tag come from merging release-please's PR; run this on that commit.
-# Notarization uses the notarytool keychain profile "notary" (same as Glint); override with NOTARY_PROFILE.
+# Notarization uses the notarytool keychain profile "notary" (same as Glint); override with NOTARY_PROFILE, or (CI) give an
+# App Store Connect API key: NOTARY_KEY (the .p8's path), NOTARY_KEY_ID, NOTARY_ISSUER.
 # The appcast is signed with Sparkle's EdDSA key from the login keychain (made once with Sparkle's generate_keys).
 set -euo pipefail
 cd "${0:A:h}"
@@ -85,6 +87,7 @@ if [[ "$MODE" == release ]]; then
   codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 
   AUTH=(--keychain-profile "${NOTARY_PROFILE:-notary}")
+  [[ -n "${NOTARY_KEY:-}" ]] && AUTH=(--key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER")
   # Upload, then poll: a long --wait dies on any network blip, and first submissions can take an hour.
   ID=$(xcrun notarytool submit "$DMG" "${AUTH[@]}" --output-format json | plutil -extract id raw -)
   echo "Submitted $DMG to Apple's notary service ($ID); waiting…"
@@ -113,7 +116,9 @@ if [[ "$MODE" == release ]]; then
     exit 0
   fi
   SIGN_UPDATE=build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update
-  SIG=$("$SIGN_UPDATE" --account nightkite "$DMG")   # the private key is in the login keychain, account "nightkite" (generate_keys --account nightkite)
+  # The private key: SPARKLE_KEY_FILE (CI), else the login keychain, account "nightkite" (generate_keys --account nightkite).
+  KEYARG=(--account nightkite); [[ -n "${SPARKLE_KEY_FILE:-}" ]] && KEYARG=(--ed-key-file "$SPARKLE_KEY_FILE")
+  SIG=$("$SIGN_UPDATE" "${KEYARG[@]}" "$DMG")
   TAG="v$VERSION"
   URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")"
   NOTES_MD="release-notes/$VERSION.md"
@@ -146,6 +151,6 @@ XML
     gh release upload "$TAG" "$DMG" build/appcast.xml --repo "$REPO" --clobber
     gh release edit "$TAG" --repo "$REPO" --title "Nightkite $VERSION" --notes-file build/notes.md --draft=false --latest
   else
-    echo "To publish: merge the release PR, then PUBLISH=1 ./build.sh release on its commit"
+    echo "To publish: merge the release PR; GitHub's release workflow builds, notarizes and publishes it."
   fi
 fi
