@@ -16,9 +16,31 @@ jobs:
     outputs:
       created: ${{ steps.rp.outputs.release_created }}
       tag: ${{ steps.rp.outputs.tag_name }}
+      pr: ${{ steps.rp.outputs.pr }}
     steps:
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: rp
+  # The release PR gets its notes as a commit (release-notes/<version>.md), written from the merged commits by
+  # release-notes/write.py, so what you review is what ships. release-please rebuilds its branch on every merge to
+  # main, and this rewrites them each time. To word them yourself, put the file on main instead: it's then left alone.
+  notes:
+    needs: release-please
+    if: needs.release-please.outputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ fromJSON(needs.release-please.outputs.pr).headBranchName }}
+          fetch-depth: 0   # every commit and tag since the last release
+      - name: Write the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin main
+          release-notes/write.py --release-pr
   dmg:
     needs: release-please
     if: needs.release-please.outputs.created == 'true'

@@ -51,6 +51,7 @@ python3 scripts/acknowledgements.py --check   # Settings → Acknowledgements li
 spdx() { (cd "$1" && git ls-files '*.swift' '*.rs' '*.metal' '*.sh' '*.py' '*.h' ':!Packages/NightKit' ':!core/nightkite-relay' | xargs grep -L "SPDX-License-Identifier: $2" | sed "s|^|$1/|") || true; }
 MISSING=$(spdx . Apache-2.0; spdx Packages/NightKit MIT; spdx core/nightkite-relay MIT)
 [[ -z "$MISSING" ]] || { echo "Add a 'SPDX-License-Identifier' comment line (Apache-2.0, or MIT in NightKit and nightkite-relay) to:"$'\n'"$MISSING" >&2; exit 1; }
+release-notes/write.py --self-test
 swift test --package-path Packages/Shuttle -q 2>&1 | grep -E "error|failed|passed after" | tail -3
 
 [[ project.yml -nt Nightkite.xcodeproj/project.pbxproj ]] && xcodegen -q
@@ -139,11 +140,9 @@ if [[ "$MODE" == release ]]; then
   TAG="v$VERSION"
   URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$DMG")"
   NOTES_MD="release-notes/$VERSION.md"
-  # Hand-written notes if there are any, else release-please's (less its PR and commit links), else none yet.
+  # The notes the release PR got (release-notes/write.py wrote them there, or someone wrote their own), else written now.
   if [[ -f "$NOTES_MD" ]]; then cp "$NOTES_MD" build/notes.md
-  elif BODY=$(gh release view "$TAG" --repo "$REPO" --json body -q .body 2>/dev/null); then
-    sed -E 's/,? \(\[[^]]*\]\([^)]*\)\)//g; s/^## .*/# Nightkite '"$VERSION"'/' <<<"$BODY" > build/notes.md
-  else echo "# Nightkite $VERSION" > build/notes.md; fi
+  else release-notes/write.py "$VERSION" > build/notes.md; fi
   NOTES=$(release-notes/render.sh build/notes.md)
   cat > build/appcast.xml <<XML
 <?xml version="1.0" encoding="utf-8"?>
