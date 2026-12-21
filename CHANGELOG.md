@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.1](https://github.com/Patels-Labs/nightkite/compare/v0.2.0...v0.2.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* Acknowledgements scrolls smoothly ([#109](https://github.com/Patels-Labs/nightkite/issues/109)) ([0c2bd14](https://github.com/Patels-Labs/nightkite/commit/0c2bd14cc14d1add1d5c10f7be5bd5afe7fad4b6))
+* links show the pointing hand cursor ([#108](https://github.com/Patels-Labs/nightkite/issues/108)) ([539a637](https://github.com/Patels-Labs/nightkite/commit/539a637f17674d16a6af5c7795974c18fd445ab5))
+* Settings menus stay put when their value changes length ([#111](https://github.com/Patels-Labs/nightkite/issues/111)) ([3b7419d](https://github.com/Patels-Labs/nightkite/commit/3b7419d8df7a124ef6605dec55cd7b6dde70d545))
+
 ## [0.2.0](https://github.com/Patels-Labs/nightkite/compare/v0.1.0...v0.2.0) (2026-12-20)
 
 
