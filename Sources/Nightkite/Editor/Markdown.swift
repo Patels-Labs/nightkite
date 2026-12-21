@@ -96,7 +96,8 @@ struct MarkdownView: View {
 /// own on top, placed from the text's layout, that owns the hover, the cursor and the click.
 struct LinkText: View {
     let text: AttributedString
-    @State private var hovered: URL?
+    /// The link under the pointer, and which of its boxes (a wrapped link has one per line) it's over.
+    @State private var hovered: (url: URL, spot: Int)?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -104,24 +105,28 @@ struct LinkText: View {
             text.runs.reduce(Text(verbatim: "")) { all, run in
                 var piece = Text(AttributedString(text[run.range]))
                 if let url = run.link {
-                    piece = piece.underline(url == hovered).customAttribute(LinkMark(url: url))
+                    piece = piece.underline(url == hovered?.url).customAttribute(LinkMark(url: url))
                 }
                 return Text("\(all)\(piece)")
             }
             .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
                 GeometryReader { proxy in
-                    ForEach(Array(Self.spots(layouts, proxy).enumerated()), id: \.offset) { _, spot in
-                        // `--snapshot-hover-link` tints them, to check where they sit.
-                        (Snapshot.hoverLink ? Color.red.opacity(0.3) : Color.clear)
-                            .contentShape(Rectangle())
-                            .frame(width: spot.rect.width, height: spot.rect.height)
-                            .position(x: spot.rect.midX, y: spot.rect.midY)
-                            .onHover { inside in
-                                if inside { hovered = spot.url } else if hovered == spot.url { hovered = nil }
-                            }
-                            .pointerStyle(.link)
-                            .onTapGesture { openURL(spot.url) }
-                            .accessibilityHidden(true)  // the text's own links are what VoiceOver reads
+                    ZStack(alignment: .topLeading) {
+                        ForEach(Array(Self.spots(layouts, proxy).enumerated()), id: \.offset) { i, spot in
+                            // `--snapshot-hover-link` tints them, to check where they sit.
+                            (Snapshot.hoverLink ? Color.red.opacity(0.3) : Color.clear)
+                                .frame(width: spot.rect.width, height: spot.rect.height)
+                                .contentShape(Rectangle())
+                                // By box, not by link: moving between a wrapped link's lines, the new box's enter can
+                                // come before the old one's exit.
+                                .onHover { inside in
+                                    if inside { hovered = (spot.url, i) } else if hovered?.spot == i { hovered = nil }
+                                }
+                                .pointerStyle(.link)
+                                .onTapGesture { openURL(spot.url) }
+                                .accessibilityHidden(true)  // the text's own links are what VoiceOver reads
+                                .offset(x: spot.rect.minX, y: spot.rect.minY)  // offset, not position: the box stays its own size
+                        }
                     }
                 }
             }
