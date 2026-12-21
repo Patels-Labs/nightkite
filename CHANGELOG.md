@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/Patels-Labs/nightkite/compare/v0.2.1...v0.3.0) (2026-12-21)
+
+
+### Features
+
+* release notes write themselves from the merged PRs ([#112](https://github.com/Patels-Labs/nightkite/issues/112)) ([0cba98d](https://github.com/Patels-Labs/nightkite/commit/0cba98d351461b474eea510ce713d45a7fe4bb01))
+
 ## [0.2.1](https://github.com/Patels-Labs/nightkite/compare/v0.2.0...v0.2.1) (2026-12-21)
 
 
