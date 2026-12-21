@@ -170,7 +170,7 @@ struct ArchiveView: View {
             .quietButton(small: true)
             .accessibilityLabel("Restore \(s.title)")
             Button("Delete…") { deleting = s }
-                .quietButton(small: true)
+                .destructiveButton(small: true)
                 .accessibilityLabel("Delete \(s.title)")
         }
         .nightText(.body)

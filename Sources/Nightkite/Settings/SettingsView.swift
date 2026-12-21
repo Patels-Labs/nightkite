@@ -296,7 +296,7 @@ private struct AcpRow: View {
         SettingsRow(label: agent.name, detail: (agent.found.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? (agent.custom ? agent.command : "Not found")) + " · chat, over ACP") {
             if agent.custom {
                 Button("Remove") { Task { await Daemon.shared.request(.removeAgent(id: agent.id)) } }
-                    .quietButton(small: true)
+                    .destructiveButton(small: true)
                     .accessibilityLabel("Remove \(agent.name)")
             } else if agent.found == nil, let install = agent.install {
                 Button("How to Install") { showing = true }
