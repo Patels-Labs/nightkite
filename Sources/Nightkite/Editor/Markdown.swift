@@ -92,53 +92,63 @@ struct MarkdownView: View {
 }
 
 /// Text whose links answer the pointer, as links do everywhere else on the Mac: over one, the cursor is a pointing hand
-/// and the link is underlined. Selectable text gives neither, so a renderer notes where each link was drawn and
-/// hovering looks there.
+/// and the link is underlined. Selectable text keeps its I-beam over links, so each link gets a clear hit area of its
+/// own on top, placed from the text's layout, that owns the hover, the cursor and the click.
 struct LinkText: View {
     let text: AttributedString
-    @State private var hovered: URL?
-    @State private var spots = LinkSpots()
+    /// The link under the pointer, and which of its boxes (a wrapped link has one per line) it's over.
+    @State private var hovered: (url: URL, spot: Int)?
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         if text.runs.contains(where: { $0.link != nil }) {
             text.runs.reduce(Text(verbatim: "")) { all, run in
                 var piece = Text(AttributedString(text[run.range]))
                 if let url = run.link {
-                    piece = piece.underline(url == hovered).customAttribute(LinkMark(url: url))
+                    piece = piece.underline(url == hovered?.url).customAttribute(LinkMark(url: url))
                 }
                 return Text("\(all)\(piece)")
             }
-            .textRenderer(LinkSpotter(spots: spots))
-            .onContinuousHover { phase in
-                if case let .active(at) = phase { hovered = spots.link(at: at) } else { hovered = nil }
+            .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
+                GeometryReader { proxy in
+                    ZStack(alignment: .topLeading) {
+                        ForEach(Array(Self.spots(layouts, proxy).enumerated()), id: \.offset) { i, spot in
+                            // `--snapshot-hover-link` tints them, to check where they sit.
+                            (Snapshot.hoverLink ? Color.red.opacity(0.3) : Color.clear)
+                                .frame(width: spot.rect.width, height: spot.rect.height)
+                                .contentShape(Rectangle())
+                                // By box, not by link: moving between a wrapped link's lines, the new box's enter can
+                                // come before the old one's exit.
+                                .onHover { inside in
+                                    if inside { hovered = (spot.url, i) } else if hovered?.spot == i { hovered = nil }
+                                }
+                                .pointerStyle(.link)
+                                .onTapGesture { openURL(spot.url) }
+                                .accessibilityHidden(true)  // the text's own links are what VoiceOver reads
+                                .offset(x: spot.rect.minX, y: spot.rect.minY)  // offset, not position: the box stays its own size
+                        }
+                    }
+                }
             }
-            .pointerStyle(hovered == nil ? nil : .link)
             .onChange(of: text) { hovered = nil }  // a streaming reply moved its links out from under a still pointer
-            .task { if Snapshot.hoverLink { try? await Task.sleep(for: .seconds(1)); hovered = spots.all.first?.url } }
         } else {
             Text(text)
         }
     }
-}
 
-/// Marks a link's run, so the renderer knows which runs are links.
-private struct LinkMark: TextAttribute { let url: URL }
-
-/// Where each link was last drawn, in the text's own coordinates. A class: the renderer fills it while drawing.
-private final class LinkSpots {
-    var all: [(url: URL, rect: CGRect)] = []
-    func link(at point: CGPoint) -> URL? { all.first { $0.rect.insetBy(dx: 0, dy: -2).contains(point) }?.url }
-}
-
-/// Draws the text as it is, noting the bounds of each link's runs.
-private struct LinkSpotter: TextRenderer {
-    let spots: LinkSpots
-    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-        var found: [(url: URL, rect: CGRect)] = []
-        for line in layout {
-            for run in line { if let mark = run[LinkMark.self] { found.append((mark.url, run.typographicBounds.rect)) } }
-            ctx.draw(line)
+    /// Each link run's box, in the overlay's space (a link that wraps has one per line). A little taller than the
+    /// glyphs, so the gap between lines isn't dead.
+    private static func spots(_ layouts: [Text.LayoutKey.AnchoredLayout], _ proxy: GeometryProxy) -> [(url: URL, rect: CGRect)] {
+        layouts.flatMap { anchored in
+            let origin = proxy[anchored.origin]
+            return anchored.layout.flatMap { line in
+                line.compactMap { run in
+                    run[LinkMark.self].map { ($0.url, run.typographicBounds.rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0, dy: -2)) }
+                }
+            }
         }
-        spots.all = found
     }
 }
+
+/// Marks a link's run, so the layout says where the links are.
+private struct LinkMark: TextAttribute { let url: URL }

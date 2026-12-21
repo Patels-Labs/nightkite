@@ -33,7 +33,7 @@ enum Snapshot {
     /// `--snapshot-ax`: also writes what VoiceOver is given, as an indented list, beside the picture (out.ax.txt).
     /// `--snapshot-search`: with Search open; as the frames start its selector moves from All to Active (for motion).
     static var search: Bool { CommandLine.arguments.contains("--snapshot-search") }
-    /// `--snapshot-hover-link`: Markdown's first link in each text shows as hovered (underlined), as the pointer would.
+    /// `--snapshot-hover-link`: Markdown links' hit areas are tinted, to check that they sit over the links.
     static var hoverLink: Bool { CommandLine.arguments.contains("--snapshot-hover-link") }
     /// `--snapshot-settings-to <page>`: with `--snapshot-settings`, moves Settings to that page as the frames start.
 
