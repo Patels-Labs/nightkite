@@ -4,6 +4,7 @@
 # Same jobs as Glint/Cubby's dmg.yml:
 #   ./build.sh           test + build Rust and Release app, sign (Apple Development, else ad hoc), self-test both
 #   ./build.sh run       the same, then launch it
+#   ./build.sh phone     only the iPhone half: its model's tests and the app (CI builds it on a second runner)
 #   ./build.sh release   Developer ID + hardened runtime, self-test, DMG, notarize, staple → build/Nightkite-<version>.dmg,
 #                        then the Sparkle appcast and release notes (build/appcast.xml, build/notes.md)
 #   PUBLISH=1 ./build.sh release   …and publishes the draft GitHub release v<version> with the DMG and appcast.
@@ -25,6 +26,22 @@ if [[ "$MODE" == release && "${PUBLISH:-}" == 1 ]]; then   # before the long bui
 fi
 BUILD_NUMBER=$(git rev-list --count HEAD)   # rises with every release, as Sparkle needs
 
+# The iPhone half: its model's tests (against a real debug nightd), then the app, built for a device (it links the
+# Rust core, built for the phone first). Running it on a phone is Xcode's job: the NightkitePhone scheme. CI gives it
+# a runner of its own (`./build.sh phone`, and NIGHTKITE_NO_PHONE=1 for the Mac half), so the two build at once.
+phone() {
+  swift test --package-path Packages/Phone -q 2>&1 | grep -E "error|failed|passed after" | tail -3
+  [[ project.yml -nt Nightkite.xcodeproj/project.pbxproj ]] && xcodegen -q
+  xcodebuild -project Nightkite.xcodeproj -scheme NightkitePhone -configuration Release -derivedDataPath build/PhoneData -destination 'generic/platform=iOS' \
+    CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build -quiet -showBuildTimingSummary 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
+}
+if [[ "$MODE" == phone ]]; then
+  cargo build --locked -p nightd -q
+  phone
+  echo "Built the iPhone app"
+  exit 0
+fi
+
 # Rust first: the daemon's tests (real shells on a temp socket) gate the build. Then the Swift client's,
 # which talk to a real debug nightd. The Xcode build itself compiles nightd into Contents/Helpers.
 cargo test --locked --workspace -q
@@ -35,19 +52,15 @@ spdx() { (cd "$1" && git ls-files '*.swift' '*.rs' '*.metal' '*.sh' '*.py' '*.h'
 MISSING=$(spdx . Apache-2.0; spdx Packages/NightKit MIT; spdx core/nightkite-relay MIT)
 [[ -z "$MISSING" ]] || { echo "Add a 'SPDX-License-Identifier' comment line (Apache-2.0, or MIT in NightKit and nightkite-relay) to:"$'\n'"$MISSING" >&2; exit 1; }
 swift test --package-path Packages/Shuttle -q 2>&1 | grep -E "error|failed|passed after" | tail -3
-swift test --package-path Packages/Phone -q 2>&1 | grep -E "error|failed|passed after" | tail -3   # the iPhone app's model, against a real nightd
 
 [[ project.yml -nt Nightkite.xcodeproj/project.pbxproj ]] && xcodegen -q
 xcodebuild -project Nightkite.xcodeproj -scheme Nightkite -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' ARCHS=arm64 \
-  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build -quiet -showBuildTimingSummary 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
 APP=build/Nightkite.app
 rm -rf "$APP"
 cp -R build/DerivedData/Build/Products/Release/Nightkite.app "$APP"
 strip "$APP/Contents/MacOS/Nightkite" "$APP/Contents/Helpers/nightd"   # before signing; the symbols stay in the dSYM and target/release/nightd
-# The iPhone app, built for a device (it links the Rust core, built for the phone first). Running it on a phone is
-# Xcode's job: pick the NightkitePhone scheme and your iPhone.
-xcodebuild -project Nightkite.xcodeproj -scheme NightkitePhone -configuration Release -derivedDataPath build/PhoneData -destination 'generic/platform=iOS' \
-  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
+[[ -n "${NIGHTKITE_NO_PHONE:-}" ]] || phone
 
 # A stable identity keeps permission grants across rebuilds; release needs Developer ID for notarization.
 KIND="Apple Development"; [[ "$MODE" == release ]] && KIND="Developer ID Application"

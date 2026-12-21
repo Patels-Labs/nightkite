@@ -58,6 +58,7 @@ jobs:
       - name: Build, notarize, publish
         env:
           PUBLISH: ${{ inputs.tag != '' && '1' || '' }}
+          NIGHTKITE_NO_PHONE: "1"   # the DMG is the Mac app; CI already built the iPhone one
           GH_TOKEN: ${{ github.token }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}

@@ -1,5 +1,5 @@
-# Every PR and every push to main: the whole of ./build.sh (Rust and Swift tests, both apps, the Mac app's self-test),
-# unsigned. Free on public repos.
+# Every PR and every push to main: all of ./build.sh, unsigned, in two halves on two runners at once. `build`: Rust
+# and Swift tests, the Mac app and its self-test. `iphone`: the iPhone app's model tests and the app. Free on public repos.
 name: ci
 on:
   pull_request:
@@ -12,10 +12,20 @@ permissions:
   contents: read
 jobs:
   build:
+    name: ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { check: build, run: NIGHTKITE_NO_PHONE=1 ./build.sh }
+          - { check: iphone, run: ./build.sh phone }
     runs-on: xcode-27
     timeout-minutes: 45
     env:
       CARGO_INCREMENTAL: "0"   # no use on a fresh runner, and it would only swell the cache
+      # Checking, not shipping: release Rust the quick way. release.yml (the DMG) keeps Cargo.toml's LTO settings.
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,6 +48,6 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rust-${{ runner.os }}-${{ steps.rust.outputs.version }}-
-      - run: ./build.sh
+          key: rust-${{ matrix.check }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ matrix.check }}-${{ steps.rust.outputs.version }}-
+      - run: ${{ matrix.run }}
