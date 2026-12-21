@@ -33,7 +33,7 @@ phone() {
   swift test --package-path Packages/Phone -q 2>&1 | grep -E "error|failed|passed after" | tail -3
   [[ project.yml -nt Nightkite.xcodeproj/project.pbxproj ]] && xcodegen -q
   xcodebuild -project Nightkite.xcodeproj -scheme NightkitePhone -configuration Release -derivedDataPath build/PhoneData -destination 'generic/platform=iOS' \
-    CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build -quiet -showBuildTimingSummary 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
+    CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
 }
 if [[ "$MODE" == phone ]]; then
   cargo build --locked -p nightd -q
@@ -55,7 +55,7 @@ swift test --package-path Packages/Shuttle -q 2>&1 | grep -E "error|failed|passe
 
 [[ project.yml -nt Nightkite.xcodeproj/project.pbxproj ]] && xcodegen -q
 xcodebuild -project Nightkite.xcodeproj -scheme Nightkite -configuration Release -derivedDataPath build/DerivedData -destination 'generic/platform=macOS' ARCHS=arm64 \
-  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build -quiet -showBuildTimingSummary 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
+  CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CODE_SIGNING_ALLOWED=NO build -quiet 2> >(grep -v -e "AppIntents" -e "\[MT\]" >&2)
 APP=build/Nightkite.app
 rm -rf "$APP"
 cp -R build/DerivedData/Build/Products/Release/Nightkite.app "$APP"
