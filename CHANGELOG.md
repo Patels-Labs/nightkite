@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/Patels-Labs/nightkite/compare/v0.3.0...v0.4.0) (2026-12-21)
+
+
+### Features
+
+* buttons are glass capsules, and Remove and Delete read red ([#114](https://github.com/Patels-Labs/nightkite/issues/114)) ([7464e3a](https://github.com/Patels-Labs/nightkite/commit/7464e3a8f2db1a2c7802b75f875f8e76c00165eb))
+
 ## [0.3.0](https://github.com/Patels-Labs/nightkite/compare/v0.2.1...v0.3.0) (2026-12-21)
 
 
