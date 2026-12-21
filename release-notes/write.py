@@ -53,7 +53,7 @@ def person(login):
 
 def compose(version, commits, prs=(), contributors=(), first=()):
     """`commits`: (sha, subject, PR number or None) for every non-merge commit in the release, oldest first.
-    `prs`: merged PRs with a `Release note:` line (number, title, body, commit shas): that line replaces their commits'
+    `prs`: merged PRs with a `Release note:` line (number, title, body): that line replaces the lines of the commits it merged'
     lines, and `Release note: none` drops them. `contributors`: GitHub logins; `first`: those contributing for the first time."""
     groups = {t: [] for t, _ in SECTIONS}
     seen = set()
@@ -68,7 +68,7 @@ def compose(version, commits, prs=(), contributors=(), first=()):
         m = NOTE.search(pr.get("body") or "")
         if not m:
             continue
-        shas = set(pr.get("shas", []))
+        shas = {c[0] for c in commits if c[2] == pr.get("number")}   # by PR number: a squash merge's sha isn't the PR's
         covered |= shas
         if m.group(1).lower().rstrip(".") != "none":
             types = {kind(c[1]) for c in commits if c[0] in shas} | {kind(pr.get("title", ""))}
@@ -108,13 +108,13 @@ def history(version):
         commits.append((sha, subject, min(p["number"] for p in main) if main else None))
     prs = []
     for n in dict.fromkeys(c[2] for c in commits if c[2]):
-        pr = json.loads(run("gh", "pr", "view", str(n), "--json", "number,title,body,commits"))
+        pr = json.loads(run("gh", "pr", "view", str(n), "--json", "number,title,body"))
         if NOTE.search(pr.get("body") or ""):
-            prs.append({"number": n, "title": pr["title"], "body": pr["body"], "shas": [c["oid"] for c in pr["commits"]]})
+            prs.append({"number": n, "title": pr["title"], "body": pr["body"]})
     contributors, first = [], []
     if prev:  # every commit in the release, merges and chores included: everyone who worked on it
         head = run("git", "rev-parse", "HEAD")
-        for c in api(f"repos/{REPO}/compare/{prev}...{head}")["commits"]:
+        for c in api(f"repos/{REPO}/compare/{prev}...{head}?per_page=100")["commits"]:
             login = (c.get("author") or {}).get("login")
             if login and not login.endswith("[bot]") and login not in contributors:
                 contributors.append(login)
@@ -156,8 +156,8 @@ def self_test():
         ("i", "feat: Settings on NightKit", 22),                        # duplicate subject
         ("j", "Fix a thing without a type", 23),
     ]
-    prs = [{"number": 19, "title": "Toast polish", "body": "Release note: **A cleaner toast.** It springs in.", "shas": ["d", "e"]},
-           {"number": 20, "title": "feat: internal flag", "body": "Some text\nrelease note: None.", "shas": ["f"]}]
+    prs = [{"number": 19, "title": "Toast polish", "body": "Release note: **A cleaner toast.** It springs in."},
+           {"number": 20, "title": "feat: internal flag", "body": "Some text\nrelease note: None."}]
     got = compose("0.6.0", commits, prs, contributors=["heet", "newcomer"], first=["newcomer"])
     pr = lambda n: f" ([#{n}](https://github.com/Patels-Labs/nightkite/pull/{n}))"
     want = "\n".join([
