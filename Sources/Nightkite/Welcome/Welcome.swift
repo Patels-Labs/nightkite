@@ -506,7 +506,7 @@ private struct StartStep: View {
                             ForEach(shown) { f in
                                 SettingsRow(label: f.name, detail: Daemon.tilde(f.path)) {
                                     Button("Remove") { Workspace.shared.removeFolder(f) }
-                                        .quietButton(small: true)
+                                        .destructiveButton(small: true)
                                         .accessibilityLabel("Remove \(f.name) from Nightkite")
                                 }
                                 .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: -8)), removal: .opacity))
