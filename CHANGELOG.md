@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0](https://github.com/Patels-Labs/nightkite/compare/v0.1.0...v0.2.0) (2026-12-20)
+
+
+### Features
+
+* choose the permission mode new sessions start in ([#105](https://github.com/Patels-Labs/nightkite/issues/105)) ([0f66aef](https://github.com/Patels-Labs/nightkite/commit/0f66aef1976e74f71f197b913d4243a000a62c9f))
+
+
+### Bug Fixes
+
+* links show a pointing hand and an underline when hovered ([#104](https://github.com/Patels-Labs/nightkite/issues/104)) ([b2ad6a8](https://github.com/Patels-Labs/nightkite/commit/b2ad6a86f076ce80258eeef56c3224004736625e))
+* when an agent stops with an error, the message shown is its real last error ([816db57](https://github.com/Patels-Labs/nightkite/commit/816db57518ea275f979b2c8487bb85a3640bc40b))
+
 ## 0.1.0 (2026-12-20)
 
 
