@@ -72,7 +72,7 @@ struct RelayPage: View {
             ForEach(devices, id: \.key) { device in
                 SettingsRow(label: device.name, detail: device.online ? "Connected now" : "Paired \(Self.date(device.added))") {
                     Button("Remove") { Task { problem = await daemon.failure(.relayForget(key: device.key)) } }
-                        .quietButton(small: true)
+                        .destructiveButton(small: true)
                         .accessibilityLabel("Remove \(device.name)")
                 }
             }

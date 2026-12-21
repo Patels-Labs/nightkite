@@ -84,7 +84,7 @@ private struct RelayPopover: View {
                                 }
                                 Spacer(minLength: 0)
                                 Button("Remove") { Task { problem = await daemon.failure(.relayForget(key: device.key)) } }
-                                    .quietButton(small: true)
+                                    .destructiveButton(small: true)
                                     .accessibilityLabel("Remove \(device.name)")
                             }
                             .padding(.horizontal, Space.s12)
