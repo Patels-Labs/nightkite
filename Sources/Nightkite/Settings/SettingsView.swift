@@ -579,11 +579,18 @@ private struct AcknowledgementsPage: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("What they use · \(rest.count)").nightText(.headline).padding(.horizontal, Space.s12)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
+                // Plain hover rows, like the page's other links: 156 glass buttons, each blurring what's behind it on
+                // every frame, made the page stutter as it scrolled.
                 ForEach(rest, id: \.name) { c in
-                    Button(c.name) { if let u = URL(string: c.url) { NSWorkspace.shared.open(u) } }
-                        .quietButton(small: true)
-                        .font(.system(size: 12))
-                        .lineLimit(1)
+                    Button { if let u = URL(string: c.url) { NSWorkspace.shared.open(u) } } label: {
+                        Text(c.name)
+                            .font(.system(size: 12))
+                            .lineLimit(1)
+                            .padding(.horizontal, Space.s8)
+                            .frame(maxWidth: .infinity, minHeight: Height.h24, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                        .buttonStyle(HoverButtonStyle(radius: Radius.sm))
                         .help("\(c.name) \(c.version) · \(c.license)")
                         .accessibilityLabel("\(c.name), \(c.license)")
                         .accessibilityHint("Opens its page in your browser")
