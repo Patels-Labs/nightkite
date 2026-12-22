@@ -954,13 +954,24 @@ for line in sys.stdin:
         }
     };
     assert!(matches!(c.request(5, new("gone", true)), DaemonMsg::Error { .. }), "only one it offers");
+    // This chat's Claude is from before the update, but what New Agent offers stays the fresh answer.
+    std::fs::write(&names, "opus sonnet").unwrap();
     let DaemonMsg::SessionChanged { session } = c.request(6, new("sonnet", true)) else { panic!("no chat") };
     logged("set sonnet\nuser\n");
-    c.request(7, ClientMsg::ChatAttach { session: session.id });
-    c.wait_event(|m| matches!(m, DaemonMsg::ChatInfo { info, .. } if info.model == "sonnet"));
+    c.request(7, ClientMsg::ChatAttach { session: session.id.clone() });
+    c.wait_event(|m| matches!(m, DaemonMsg::ChatInfo { info, .. } if info.model == "sonnet" && info.models.len() == 2));
     assert!(offers(&c.request(8, ClientMsg::FindModels), &["newer", "opus", "sonnet"]), "one chat's pick isn't Claude's default");
     assert!(matches!(c.request(9, new("sonnet", false)), DaemonMsg::SessionChanged { .. }));
     logged("--model=sonnet");
+    // Started again before Claude saved a conversation, it's still the one picked.
+    c.request(10, ClientMsg::EndSession { id: session.id.clone() });
+    c.wait_event(|m| matches!(m, DaemonMsg::SessionChanged { session: s } if s.id == session.id && s.state == SessionState::Ended));
+    c.request(11, ClientMsg::ResumeSession { id: session.id, cols: 80, rows: 24 });
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while std::fs::read_to_string(&log).unwrap().matches("set sonnet").count() < 2 {
+        assert!(std::time::Instant::now() < end, "the pick was lost: {:?}", std::fs::read_to_string(&log));
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]

@@ -77,6 +77,8 @@ struct Daemon {
     /// A quick look at what Claude offers was made (once per daemon: a failed one isn't tried again). Its answer is
     /// saved (`offers_file`), so the next daemon's chats have their controls at once, and checked again each time.
     probing: bool,
+    /// The model picked for a session, for each start until Claude has saved its conversation (then Claude knows it).
+    picks: HashMap<String, String>,
     /// Claude has said what it offers since this daemon started.
     probed: bool,
     find_again: bool,
@@ -110,6 +112,7 @@ impl Daemon {
             finding_agents: false,
             offers: std::fs::read(offers_file(socket)).ok().and_then(|b| serde_json::from_slice(&b).ok()).map(|o| ("claude".into(), o)).into_iter().collect(),
             probing: false,
+            picks: HashMap::new(),
             probed: false,
             find_again: false,
             watches: HashMap::new(),
@@ -695,14 +698,10 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let title = title.map(|t| t.replace('\0', "")).filter(|t| !t.trim().is_empty()).or_else(|| prompt.as_deref().map(title_from));
             let id = daemon.borrow_mut().store.new_session(folder, agent, title, acp).id;
             daemon.borrow_mut().store.update(&id, |s| s.chat = chat);
-            if chat && model.is_some() {
-                // Chosen before it starts, as from the chat's own menu.
-                let mut d = daemon.borrow_mut();
-                let c = d.chats.entry(id.clone()).or_default();
-                c.adopt(&offers);
-                c.choose(model.clone(), None, None, false, true);
+            if let Some(m) = model {
+                daemon.borrow_mut().picks.insert(id.clone(), m);
             }
-            let started = launch(daemon, &id, false, prompt.as_deref(), model, cols, rows, Some((conn, out, attached)));
+            let started = launch(daemon, &id, false, prompt.as_deref(), cols, rows, Some((conn, out, attached)));
             // It never ran: New Agent shows why, and no dead session is left behind for each try.
             if started.is_err() {
                 delete_session(daemon, &id);
@@ -721,7 +720,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 }
                 // Otherwise its terminal has just exited and isn't removed yet: launch afresh.
             }
-            launch(daemon, &id, true, None, None, cols, rows, Some((conn, out, attached)))
+            launch(daemon, &id, true, None, cols, rows, Some((conn, out, attached)))
         }
         ClientMsg::UpdateSession { id, title, archived } => {
             let session = daemon
@@ -795,7 +794,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 }
                 // Ended: start it again with this as its next message.
                 daemon.borrow_mut().chats.entry(session.clone()).or_default().next_images = images;
-                let started = launch(daemon, &session, true, Some(&text), None, 100, 30, None);
+                let started = launch(daemon, &session, true, Some(&text), 100, 30, None);
                 if started.is_err()
                     && let Some(c) = daemon.borrow_mut().chats.get_mut(&session)
                 {
@@ -830,6 +829,9 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 if !offered(&c.info.models, &model) || !offered(&c.info.modes, &mode) || !offered(&c.info.efforts, &effort) {
                     return Err(format!("{} doesn’t offer that", c.agent_name()));
                 }
+            }
+            if let Some(m) = model.clone().filter(|_| s.agent == Agent::Claude) {
+                daemon.borrow_mut().picks.insert(session.clone(), m);
             }
             let p = running(daemon, &s);
             let idle = s.state == SessionState::Idle;
@@ -987,7 +989,7 @@ fn ended(daemon: &Shared, session: &str, id: u32, missing: bool) {
     }
     // Only the process being switched away from starts the other view (a newer one may already run).
     if current && daemon.borrow_mut().relaunch.remove(session) {
-        if let Err(e) = launch(daemon, session, true, None, None, 100, 30, None) {
+        if let Err(e) = launch(daemon, session, true, None, 100, 30, None) {
             eprintln!("nightd: switching {session}: {e}");
         }
     }
@@ -1093,9 +1095,14 @@ fn start_chat(daemon: &Shared, session: &str, program: String, args: Vec<String>
                             let state = c.apply(&v);
                             (state, std::mem::take(&mut c.outbox), c.acp.as_ref().and_then(|a| a.session_id().map(str::to_string)), c.take_offers())
                         }) else { continue };
-                        if let Some(o) = offers {
+                        if let Some(mut o) = offers {
                             let key = d.borrow().store.session(&session).and_then(|s| s.acp.clone()).unwrap_or_else(|| "claude".into());
-                            d.borrow_mut().offers.insert(key, o);
+                            let mut d = d.borrow_mut();
+                            // Claude's models come from asking it afresh: this chat may run a version from before an update.
+                            if let Some(asked) = d.offers.get(&key).filter(|_| key == "claude" && d.probed) {
+                                (o.models, o.model, o.efforts) = (asked.models.clone(), asked.model.clone(), asked.efforts.clone());
+                            }
+                            d.offers.insert(key, o);
                         }
                         for l in out {
                             let _ = replies.send(l);
@@ -1207,8 +1214,8 @@ fn probe_claude(daemon: &Shared) {
         let _ = child.start_kill();
         let mut dm = d.borrow_mut();
         dm.probing = false;
-        dm.probed = true;
         let Some(o) = probe.offers() else { return };
+        dm.probed = true;
         let before = models(&dm);
         if let Ok(b) = serde_json::to_vec(&o)
             && let Err(e) = std::fs::write(offers_file(&dm.socket), b)
@@ -1398,7 +1405,7 @@ fn close(daemon: &Shared, id: u32) {
 /// Runs a session's agent in its folder, through the user's interactive login shell so their PATH and setup
 /// apply (zsh reads `.zshrc`, where most people put PATH, only when interactive).
 #[allow(clippy::too_many_arguments)]
-fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, model: Option<String>, cols: u16, rows: u16, attach_to: Option<(u64, &Out, &mut HashSet<u32>)>) -> Result<DaemonMsg, String> {
+fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u16, rows: u16, attach_to: Option<(u64, &Out, &mut HashSet<u32>)>) -> Result<DaemonMsg, String> {
     let (session, cwd, socket) = {
         let d = daemon.borrow();
         let s = d.store.session(id).cloned().ok_or(format!("no session {id}"))?;
@@ -1420,6 +1427,15 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, model: 
     }
     // Resuming a conversation Claude never saved fails; start it under its id instead.
     let resume = resume && (session.agent != Agent::Claude || chat::has_transcript(&cwd, &session.id));
+    let model = daemon.borrow().picks.get(id).cloned().filter(|_| !resume && session.agent == Agent::Claude);
+    if chat && model.is_some() {
+        // Chosen before it starts, as from the chat's own menu.
+        let mut d = daemon.borrow_mut();
+        let offers = d.offers.get("claude").cloned().unwrap_or_default();
+        let c = d.chats.entry(id.to_string()).or_default();
+        c.adopt(&offers);
+        c.choose(model.clone(), None, None, false, true);
+    }
     let mut env = vec![("NIGHTKITE_SESSION".into(), session.id.clone()), ("NIGHTKITE_SOCKET".into(), socket)];
     for (agent, var) in [(Agent::Claude, "NIGHTKITE_CLAUDE"), (Agent::Codex, "NIGHTKITE_CODEX")] {
         if let Some(p) = daemon.borrow().store.agent_paths.get(&agent) {
@@ -1619,6 +1635,7 @@ fn delete_session(daemon: &Shared, id: &str) {
         let s = d.store.sessions.remove(pos);
         d.store.save();
         d.chats.remove(id);
+        d.picks.remove(id);
         d.relaunch.remove(id);
         s.terminal
     };
