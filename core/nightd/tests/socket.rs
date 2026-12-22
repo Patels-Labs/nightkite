@@ -455,6 +455,61 @@ fn watched_folders_send_their_files_and_changes() {
 }
 
 #[test]
+fn a_repositorys_history_is_read_and_followed() {
+    let d = Daemon::start();
+    let dir = d.socket.parent().unwrap().join("repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap().status.success(), "{args:?}");
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "First"]);
+    let mut c = d.client();
+    let DaemonMsg::FolderChanged { folder } = c.request(1, ClientMsg::AddFolder { path: dir.to_string_lossy().into() }) else { panic!("no folder") };
+    let logged = |c: &mut Client, req, tips| {
+        assert_eq!(c.request(req, ClientMsg::Log { folder: folder.id, tips }), DaemonMsg::Done);
+        let DaemonMsg::Logged { tips, commits, problem, .. } = c.wait_event(|m| matches!(m, DaemonMsg::Logged { .. })) else { unreachable!() };
+        assert_eq!(problem, None);
+        (tips, commits)
+    };
+    let (tips, commits) = logged(&mut c, 2, None);
+    let first = commits.unwrap().remove(0);
+    assert_eq!((first.subject.as_str(), first.refs[0].name.as_str()), ("First", "main"));
+    assert_eq!(logged(&mut c, 3, Some(tips.clone())).1, None, "nothing moved");
+
+    // A commit made elsewhere is heard of as the folder's files are.
+    assert_eq!(c.request(4, ClientMsg::WatchFiles { folder: folder.id }), DaemonMsg::Done);
+    c.wait_event(|m| matches!(m, DaemonMsg::Files { .. }));
+    std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+    git(&["commit", "-qam", "Second"]);
+    c.wait_event(|m| matches!(m, DaemonMsg::Files { files, .. } if files.iter().all(|f| f.status.is_none())));
+    let second = logged(&mut c, 5, Some(tips)).1.unwrap().remove(0);
+    assert_eq!((second.subject.as_str(), &second.parents), ("Second", &vec![first.hash]));
+
+    assert_eq!(c.request(6, ClientMsg::Commit { folder: folder.id, hash: second.hash.clone() }), DaemonMsg::Done);
+    let DaemonMsg::Committed { files, .. } = c.wait_event(|m| matches!(m, DaemonMsg::Committed { .. })) else { unreachable!() };
+    assert_eq!((files[0].path.as_str(), files[0].added, files[0].removed), ("a.txt", Some(1), Some(1)));
+    assert_eq!(c.request(7, ClientMsg::CommitDiff { folder: folder.id, hash: second.hash.clone(), path: "a.txt".into(), old: None }), DaemonMsg::Done);
+    let DaemonMsg::Diffed { lines, commit, .. } = c.wait_event(|m| matches!(m, DaemonMsg::Diffed { .. })) else { unreachable!() };
+    assert_eq!((lines[1..].to_vec(), commit), (vec!["-one".to_string(), "+two".into()], Some(second.hash)));
+
+    // A linked worktree's commits land in the repository it came from, outside the folder.
+    let tree = dir.parent().unwrap().join("tree");
+    git(&["worktree", "add", "-q", "-b", "other", tree.to_str().unwrap()]);
+    let DaemonMsg::FolderChanged { folder: linked } = c.request(10, ClientMsg::AddFolder { path: tree.to_string_lossy().into() }) else { panic!("no folder") };
+    assert_eq!(c.request(11, ClientMsg::WatchFiles { folder: linked.id }), DaemonMsg::Done);
+    c.wait_event(|m| matches!(m, DaemonMsg::Files { folder, .. } if *folder == linked.id));
+    std::thread::sleep(Duration::from_millis(1500));  // past the listing that follows the watcher's start
+    c.events.clear();
+    assert!(Command::new("git").arg("-C").arg(&tree).args(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "Third"]).status().unwrap().success());
+    c.wait_event(|m| matches!(m, DaemonMsg::Files { folder, .. } if *folder == linked.id));
+
+    // Whatever goes wrong, there's an answer.
+    assert_eq!(c.request(8, ClientMsg::Commit { folder: 99, hash: "x".into() }), DaemonMsg::Done);
+    assert!(matches!(c.wait_event(|m| matches!(m, DaemonMsg::Committed { .. })), DaemonMsg::Committed { problem: Some(_), .. }));
+}
+
+#[test]
 fn hooks_move_a_running_session_through_its_states() {
     let d = Daemon::start();
     let dir = d.socket.parent().unwrap().to_path_buf();

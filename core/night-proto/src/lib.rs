@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 22; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 23; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -178,6 +178,24 @@ pub enum ClientMsg {
     UnwatchFiles { folder: u32 },
     /// What changed in a file since the last commit, as `git diff` shows it. Replies `Diffed`.
     Diff { folder: u32, path: String },
+    /// The repository's commits on every branch and tag, newest first. Replies `Done`, then sends `Logged`. `tips`: the
+    /// ones you have, as `Logged` named them; if nothing moved since, it comes back without the commits.
+    /// This and the next two are refused from devices.
+    Log {
+        folder: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tips: Option<String>,
+    },
+    /// One commit's message and files. Replies `Done`, then sends `Committed`.
+    Commit { folder: u32, hash: String },
+    /// What a commit changed in a file (`old`: its path before, if renamed). Replies `Done`, then sends `Diffed`.
+    CommitDiff {
+        folder: u32,
+        hash: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        old: Option<String>,
+    },
     /// An agent's hook event (Claude Code's JSON, as its hook received it), from `nightd hook`. Replies `Done`.
     Hook { session: String, event: serde_json::Value },
     /// Follow a chat session's conversation: `Chat` with every item now (`reset`), then as items change.
@@ -257,7 +275,38 @@ pub enum DaemonMsg {
     },
     /// A file's changes: unified-diff lines from the first hunk header on (`@@ …`, then ` `, `+`, `-` lines), or
     /// one line saying why there's nothing to show (binary). `truncated`: there was more.
-    Diffed { folder: u32, path: String, lines: Vec<String>, truncated: bool },
+    /// `commit`: the commit that made them (`CommitDiff`); None: they're not committed yet (`Diff`).
+    Diffed {
+        folder: u32,
+        path: String,
+        lines: Vec<String>,
+        truncated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
+    },
+    /// A repository's commits, children before their parents. `tips`: names where every branch and tag is, for the next
+    /// `Log`. `commits` None: as you have them. `more`: there are older ones the list doesn't hold.
+    /// `problem`: why there's nothing to show.
+    Logged {
+        folder: u32,
+        tips: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commits: Option<Vec<Commit>>,
+        more: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
+    /// A commit's message after its first line, and the files it changed (a merge's: what it brought in).
+    /// `truncated`: it changed more. `problem`: why it can't be read.
+    Committed {
+        folder: u32,
+        hash: String,
+        body: String,
+        files: Vec<ChangedFile>,
+        truncated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
     /// A chat's items: all of them when `reset` (possibly over several messages, the first with `reset`),
     /// else the ones that changed or are new. Items are ordered by `id`.
     Chat { session: String, items: Vec<ChatItem>, reset: bool },
@@ -543,6 +592,49 @@ pub struct FileEntry {
     /// The sessions whose agent edited it since it was last committed, first to last. Empty: changed outside an agent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub by: Vec<String>,
+}
+
+/// A commit in `Logged`. `hash` and `parents` are full hashes; `at`: when it was committed, in Unix seconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Commit {
+    pub hash: String,
+    pub parents: Vec<String>,
+    pub subject: String,
+    pub author: String,
+    pub at: u64,
+    /// The branches and tags that point at it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<GitRef>,
+}
+
+/// `head`: the branch that's checked out (or "HEAD" itself, when none is).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitRef {
+    pub name: String,
+    pub kind: RefKind,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub head: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RefKind {
+    Branch,
+    Remote,
+    Tag,
+}
+
+/// A file a commit changed, by its path in the repository. `added`/`removed`: lines; None for a binary file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedFile {
+    pub path: String,
+    /// Its path before, when the commit moved it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u32>,
 }
 
 /// What runs in a session.

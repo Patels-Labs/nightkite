@@ -7,6 +7,7 @@ mod chat;
 mod files;
 mod handover;
 mod highlight;
+mod history;
 mod hooks;
 mod limits;
 mod relay;
@@ -507,19 +508,27 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             Ok(DaemonMsg::Done)
         }
         ClientMsg::Diff { folder, path } => {
-            let Some(root) = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)) else {
-                return Ok(DaemonMsg::Diffed { folder, path, lines: vec!["The folder isn’t open any more.".into()], truncated: false });
-            };
-            let out = out.clone();
-            tokio::task::spawn_local(async move {
-                let p = path.clone();
-                let msg = match tokio::task::spawn_blocking(move || files::diff(&root, &p)).await {
-                    Ok(Ok((lines, truncated))) => DaemonMsg::Diffed { folder, path, lines, truncated },
-                    // Still a `Diffed`: the app waits for one before asking again.
-                    Ok(Err(e)) => DaemonMsg::Diffed { folder, path, lines: vec![format!("Couldn’t read the changes: {e}")], truncated: false },
-                    Err(e) => DaemonMsg::Diffed { folder, path, lines: vec![format!("Couldn’t read the changes: {e}")], truncated: false },
-                };
-                let _ = out.send(reply(None, msg)).await;
+            let p = path.clone();
+            read_git(daemon, folder, out, move |root| root.and_then(|r| files::diff(&r, &p)), move |r| diffed(folder, path, None, r));
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::CommitDiff { folder, hash, path, old } => {
+            let (h, p) = (hash.clone(), path.clone());
+            read_git(daemon, folder, out, move |root| root.and_then(|r| history::diff(&r, &h, &p, old.as_deref())), move |r| diffed(folder, path, Some(hash), r));
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::Log { folder, tips } => {
+            read_git(daemon, folder, out, move |root| root.and_then(|r| history::log(&r, tips.as_deref())), move |r| match r {
+                Ok(l) => DaemonMsg::Logged { folder, tips: l.tips, commits: l.commits, more: l.more, problem: None },
+                Err(e) => DaemonMsg::Logged { folder, tips: String::new(), commits: Some(vec![]), more: false, problem: Some(e) },
+            });
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::Commit { folder, hash } => {
+            let h = hash.clone();
+            read_git(daemon, folder, out, move |root| root.and_then(|r| history::commit(&r, &h)), move |r| match r {
+                Ok(c) => DaemonMsg::Committed { folder, hash, body: c.body, files: c.files, truncated: c.truncated, problem: None },
+                Err(e) => DaemonMsg::Committed { folder, hash, body: String::new(), files: vec![], truncated: false, problem: Some(e) },
             });
             Ok(DaemonMsg::Done)
         }
@@ -1694,6 +1703,23 @@ async fn archive_quiet(daemon: Shared) {
     }
 }
 
+/// Reads a folder's repository off the event loop and sends what it says. It always sends something, whatever goes
+/// wrong: the app waits for an answer before asking again.
+fn read_git<T: Send + 'static>(daemon: &Shared, folder: u32, out: &Out, read: impl FnOnce(Result<PathBuf, String>) -> Result<T, String> + Send + 'static,
+                               say: impl FnOnce(Result<T, String>) -> DaemonMsg + 'static) {
+    let root = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)).ok_or("The folder isn’t open any more.".to_string());
+    let out = out.clone();
+    tokio::task::spawn_local(async move {
+        let r = tokio::task::spawn_blocking(move || read(root)).await.unwrap_or_else(|e| Err(e.to_string()));
+        let _ = out.send(reply(None, say(r))).await;
+    });
+}
+
+fn diffed(folder: u32, path: String, commit: Option<String>, r: Result<(Vec<String>, bool), String>) -> DaemonMsg {
+    let (lines, truncated) = r.unwrap_or_else(|e| (vec![format!("Couldn’t read the changes: {e}")], false));
+    DaemonMsg::Diffed { folder, path, lines, truncated, commit }
+}
+
 /// Starts (or restarts, after the folder moved) the watcher of a watched folder, off the event loop.
 fn arm(daemon: &Shared, folder: u32, path: PathBuf) {
     static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1709,12 +1735,16 @@ fn arm(daemon: &Shared, folder: u32, path: PathBuf) {
     tokio::task::spawn_local(async move {
         let made = tokio::task::spawn_blocking(move || {
             let ignored = files::gitignore(&path);
-            let root = path.clone();
+            let (root, git) = (path.clone(), files::git_dirs(&path));
+            let outside = git.clone();
             let mut w = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
-                if e.is_ok_and(|e| files::matters(&root, &ignored, &e.paths)) {
+                if e.is_ok_and(|e| files::matters(&root, &outside, &ignored, &e.paths)) {
                     let _ = tx.send(folder);
                 }
             })?;
+            for g in &git {
+                let _ = notify::Watcher::watch(&mut w, g, notify::RecursiveMode::Recursive);  // without it, only commits made elsewhere are missed
+            }
             notify::Watcher::watch(&mut w, &path, notify::RecursiveMode::Recursive).map(|_| w)
         })
         .await;

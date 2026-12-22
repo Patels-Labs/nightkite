@@ -16,6 +16,18 @@ final class Workspace {
     static let review = "review"
     static let views: Set<String> = [overview, search, archive, review]
 
+    /// The overview shows the folder's commits, not its agents.
+    var history = false { didSet { if !history { commitFile = nil } } }
+    /// The commit chosen there, and the file of it that shows in place of the graph.
+    var commit: String? { didSet { if commit != oldValue { commitFile = nil } } }
+    var commitFile: ChangedFile?
+
+    /// The overview of the folder's agents, or of its commits.
+    func showOverview(history: Bool) {
+        self.history = history
+        selected = Self.overview
+    }
+
     private(set) var tabs: [String] = []
     var selected: String? { didSet { save() } }
     var newAgentShown = false { didSet { if !newAgentShown { newAgentPrompt = nil } } }
@@ -50,7 +62,7 @@ final class Workspace {
         if NSApp.keyWindow?.identifier?.rawValue.hasPrefix("main") == true, !Welcome.shared.shown { action() }
     }
     /// The folder the overview shows: that of the last session in front.
-    var folder: UInt32? { didSet { if folder != oldValue { save() } } }
+    var folder: UInt32? { didSet { if folder != oldValue { commit = nil; save() } } }
     /// How each Markdown tab shows: source, both, or the preview.
     var markdownModes: [String: MarkdownMode] = [:]
     enum MarkdownMode: String, CaseIterable { case source = "Source", split = "Split", preview = "Preview" }
@@ -138,9 +150,9 @@ final class Workspace {
         save()
     }
 
-    /// ⌘1 is the overview, ⌘2… the tabs after it.
+    /// ⌘1 is the overview of the agents, ⌘2… the tabs after it.
     func selectTab(_ n: Int) {
-        if n == 1 { selected = Self.overview } else if tabs.indices.contains(n - 2) { selected = tabs[n - 2] }
+        if n == 1 { showOverview(history: false) } else if tabs.indices.contains(n - 2) { selected = tabs[n - 2] }
     }
 
     /// ⌘J: the next session that needs you, oldest question first, cycling past the one in front.

@@ -4,7 +4,7 @@
 //! ponytail: shells out to git (two calls per listing); gix in-process once Review needs diffs and blobs.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use night_proto::FileEntry;
@@ -23,15 +23,29 @@ pub struct Listing {
 
 /// Whether an FSEvents change under `root` can change the listing: not inside `.git` (apart from what moves the
 /// branch or the index) and not in an ignored path (a build's output). Checked against the root `.gitignore`.
-pub fn matters(root: &Path, ignored: &ignore::gitignore::Gitignore, paths: &[std::path::PathBuf]) -> bool {
+/// `git`: the repository's own folders, where they're outside `root` (`git_dirs`).
+pub fn matters(root: &Path, git: &[PathBuf], ignored: &ignore::gitignore::Gitignore, paths: &[PathBuf]) -> bool {
+    let moves = |rel: &Path| matches!(rel.iter().next().and_then(|c| c.to_str()), Some("HEAD" | "index" | "refs" | "packed-refs"));
     paths.iter().any(|p| {
+        if git.iter().any(|g| p.starts_with(g)) {
+            return git.iter().any(|g| p.strip_prefix(g).is_ok_and(moves));
+        }
         let Ok(rel) = p.strip_prefix(root) else { return true };
-        let mut parts = rel.components();
-        if parts.next().is_some_and(|c| c.as_os_str() == ".git") {
-            return matches!(parts.next().map(|c| c.as_os_str().to_string_lossy().into_owned()).as_deref(), Some("HEAD" | "index" | "refs"));
+        if let Ok(rel) = rel.strip_prefix(".git") {
+            return moves(rel);
         }
         !ignored.matched_path_or_any_parents(rel, p.is_dir()).is_ignore()
     })
+}
+
+/// Where the repository keeps itself when that isn't in `root`, which is a linked worktree or a folder inside the
+/// repository: commits land there, so it's watched too.
+pub fn git_dirs(root: &Path) -> Vec<PathBuf> {
+    let Ok(out) = Command::new("git").arg("-C").arg(root).args(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]).output() else { return vec![] };
+    let mut dirs: Vec<PathBuf> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| Path::new(l).canonicalize().ok()).filter(|d| !d.starts_with(root)).collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs
 }
 
 pub fn gitignore(root: &Path) -> ignore::gitignore::Gitignore {
@@ -41,8 +55,8 @@ pub fn gitignore(root: &Path) -> ignore::gitignore::Gitignore {
 /// Blocking: walks the folder and asks git. Run it off the daemon's thread.
 /// Folders macOS guards with a privacy prompt. Opening one of them (or a folder in one) is fine: that's asked for.
 /// Walking into them from above (a home folder opened in Nightkite) isn't, and would ask on every build.
-fn guarded(root: &Path) -> Vec<std::path::PathBuf> {
-    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return vec![] };
+fn guarded(root: &Path) -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return vec![] };
     ["Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public"]
         .iter()
         .map(|d| home.join(d))
@@ -125,11 +139,13 @@ pub fn diff(root: &Path, path: &str) -> Result<(Vec<String>, bool), String> {
 }
 
 /// The diff from its first hunk on, capped; a binary file's one line.
-fn hunks(out: &[u8]) -> (Vec<String>, bool) {
+pub fn hunks(out: &[u8]) -> (Vec<String>, bool) {
     let text = String::from_utf8_lossy(out);
     let mut lines = Vec::new();
     let (mut bytes, mut started) = (0, false);
     for line in text.lines() {
+        // A file that became a link (or back) is two diffs: the second's header isn't lines.
+        started &= !line.starts_with("diff --git");
         started |= line.starts_with("@@") || line.starts_with("Binary files");
         if !started {
             continue;
@@ -261,9 +277,12 @@ u UU N... 1 2 3 4 h1 h2 h3 sub/both.rs\0\
         let paths: Vec<_> = l.files.iter().map(|f| (f.path.as_str(), f.dir, f.status.as_deref())).collect();
         assert_eq!(paths, vec![(".gitignore", false, Some("U")), ("src", true, None), ("src/main.rs", false, Some("U"))]);
         let gi = gitignore(&dir);
-        assert!(!matters(&dir, &gi, &[dir.join("target/junk"), dir.join(".git/objects/ab")]));
-        assert!(matters(&dir, &gi, &[dir.join(".git/HEAD")]));
-        assert!(matters(&dir, &gi, &[dir.join("src/new.rs")]));
+        assert!(!matters(&dir, &[], &gi, &[dir.join("target/junk"), dir.join(".git/objects/ab")]));
+        assert!(matters(&dir, &[], &gi, &[dir.join(".git/HEAD")]));
+        let repo = [PathBuf::from("/r/.git"), PathBuf::from("/r/.git/worktrees/w")];  // a linked worktree's
+        assert!(matters(&dir, &repo, &gi, &["/r/.git/worktrees/w/HEAD".into()]) && matters(&dir, &repo, &gi, &["/r/.git/refs/heads/x".into()]));
+        assert!(!matters(&dir, &repo, &gi, &["/r/.git/objects/ab/cd".into()]));
+        assert!(matters(&dir, &[], &gi, &[dir.join("src/new.rs")]));
 
         git(&["add", "-A"]);
         git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "y"]);

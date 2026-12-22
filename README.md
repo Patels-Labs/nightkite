@@ -10,6 +10,7 @@
 - **A chat that keeps up.** Models and effort, permission modes (Shift-Tab), `/` commands, `@` files, image and file attachments, the context window, thinking, plans, and edits with their diffs. Messages queue while the agent works.
 - **Nothing gets missed.** A tab says when an agent needs you, ⌘J goes to the next one, and asks are answered where they are. The overview shows every session in the folder at once.
 - **Review in one place.** Every change in the folder, with which agent made it. Leave notes for the agent, or ask it to commit.
+- **The repository's history, as a graph.** Every branch and merge in the folder. Pick a merge to light up the commits it brought in, or any commit to read what it changed.
 - **An editor in the middle.** Code with syntax highlighting, Markdown with a preview, and Jupyter notebooks, kept in step with the agents' edits.
 - **Your history stays.** Search every past session. Sessions are archived after a time you choose, and only deleted when you say so.
 - **Usage at a glance.** Claude's rate limits and resets, in the sidebar.

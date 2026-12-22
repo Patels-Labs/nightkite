@@ -58,7 +58,7 @@ struct Sidebar: View {
                                 workspace.selected = Workspace.overview
                             }
                             .accessibilityAddTraits(.isButton)
-                            .accessibilityHint("Shows every agent in \(folder.name)")
+                            .accessibilityHint("Shows \(folder.name)’s agents, or its history")
                             .accessibilityAction {
                                 workspace.folder = folder.id
                                 workspace.selected = Workspace.overview

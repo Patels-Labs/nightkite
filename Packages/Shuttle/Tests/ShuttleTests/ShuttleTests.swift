@@ -271,3 +271,51 @@ private final class Mutex: @unchecked Sendable {
     #expect(ChatChoice.symbol("acceptEdits", "Accept edits") == "square.and.pencil")
     #expect(Block.inFolder("/a/b/c.swift", "/a/b") == "c.swift" && Block.inFolder("/a/bc.swift", "/a/b") == "/a/bc.swift")
 }
+
+/// "c:b" is commit c with parent b; "@name" makes a branch point at it.
+private func graph(_ lines: String...) -> CommitGraph {
+    CommitGraph(lines.map { line in
+        let words = line.split(separator: " ").map(String.init), own = words[0].split(separator: ":").map(String.init)
+        return Commit(hash: own[0], parents: own.count > 1 ? own[1].split(separator: ",").map(String.init) : [], refs: words.dropFirst().map { GitRef(name: String($0.dropFirst()), kind: .branch) })
+    })
+}
+
+@Test func graphKeepsMainInTheFirstLane() {
+    // Two branches ahead of main, a merge below, then the start.
+    let g = graph("s:r @side", "t:x @other", "r:m", "m:x,b @main", "b:a", "x:a", "a")
+    #expect(g.lanes == [1, 2, 1, 0, 1, 0, 0])
+    #expect(g.width == 3)
+    // The merge's second line runs down the lane its branch has, and that branch comes back to the first.
+    #expect(g.edges.contains(.init(child: 3, parent: 4, from: 0, run: 1, to: 1, merged: true, color: 3)))
+    #expect(g.edges.contains(.init(child: 4, parent: 6, from: 1, run: 1, to: 0, merged: false, color: 3)))
+    // "other" left main below the merge: its line crosses the rows between.
+    #expect(g.crossing[4].contains { g.edges[$0].child == 1 })
+    #expect(g.brought(by: 3).rows == [4] && g.brought(by: 3).whole)
+    #expect(g.brought(by: 0).rows.isEmpty)
+}
+
+@Test func graphColoursBranches() {
+    let g = graph("s:r @side", "t:x @other", "r:m", "m:x,b @main", "b:a", "x:a", "a")
+    #expect(g.colors == [1, 2, 1, 0, 3, 0, 0])  // a branch keeps its colour, and main's is its own
+    #expect(g.edges.map(\.color) == [1, 2, 1, 0, 3, 3, 0])  // a merge's second line is the colour of what it brought in
+}
+
+@Test func graphHandlesOctopusesDetachedHeadsAndOlderParents() {
+    let g = graph("o:a,b,c", "a:z", "b:z", "c:y")
+    #expect(g.brought(by: 0).rows == [2, 3] && !g.brought(by: 0).whole)  // c's parent is older than the list
+    #expect(g.edges.filter { $0.parent == nil }.count == 3)
+    #expect(Set(g.lanes).count == 3)
+    // Only a remote's own main is the main branch, not whatever ends in "/main".
+    let named = CommitGraph([Commit(hash: "x", refs: [.init(name: "origin/release/main", kind: .remote)]), Commit(hash: "y", refs: [.init(name: "origin/main", kind: .remote)])])
+    #expect(named.lanes == [1, 0])
+    #expect(graph().width == 0 && graph("only").lanes == [0])
+}
+
+@Test func historyMessagesDecode() {
+    let log = #"{"type":"logged","folder":1,"tips":"t","more":false,"commits":[{"hash":"abcdef0123","parents":["1"],"subject":"Hi","author":"me","at":5,"refs":[{"name":"main","kind":"branch","head":true},{"name":"v1","kind":"tag"}]},{"hash":"1","parents":[],"subject":"","author":"","at":0}]}"#
+    guard case let .logged(1, "t", commits?, false, nil) = DaemonMsg(json: Data(log.utf8)) else { Issue.record("no log"); return }
+    #expect(commits[0].short == "abcdef0" && commits[0].refs == [GitRef(name: "main", kind: .branch, head: true), GitRef(name: "v1", kind: .tag)] && commits[1].refs.isEmpty)
+    let detail = #"{"type":"committed","folder":1,"hash":"h","body":"b","truncated":false,"files":[{"path":"a","added":1,"removed":0},{"path":"b.png","old":"a.png"}]}"#
+    #expect(DaemonMsg(json: Data(detail.utf8)) == .committed(folder: 1, hash: "h", body: "b", files: [ChangedFile(path: "a", added: 1, removed: 0), ChangedFile(path: "b.png", old: "a.png")], truncated: false, problem: nil))
+    #expect(DaemonMsg(json: Data(#"{"type":"diffed","folder":1,"path":"a","lines":[],"truncated":false,"commit":"h"}"#.utf8)) == .diffed(folder: 1, path: "a", lines: [], truncated: false, commit: "h"))
+}
