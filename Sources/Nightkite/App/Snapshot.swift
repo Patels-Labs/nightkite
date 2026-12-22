@@ -282,7 +282,7 @@ enum Snapshot {
             var y = clip.bounds.origin.y + (down ? step : -step)
             if y > end || y < 0 { down.toggle(); y = min(max(y, 0), end) }
             if speed > 0 {
-                clip.scroll(to: NSPoint(x: 0, y: y))
+                clip.scroll(to: NSPoint(x: 0, y: (y * 2).rounded() / 2))  // on a pixel, as a trackpad's is
                 scroll.reflectScrolledClipView(clip)
             }
             scroll.window?.layoutIfNeeded()

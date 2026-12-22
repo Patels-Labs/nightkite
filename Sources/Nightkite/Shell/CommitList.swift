@@ -55,7 +55,12 @@ struct CommitList: NSViewRepresentable {
             table.setAccessibilityLabel("Commits")
             table.dataSource = self
             table.delegate = self
+            table.target = self
+            table.action = #selector(clicked)
         }
+
+        /// The chosen one again: the selection doesn't change, but the keys come back here.
+        @objc private func clicked() { if table.clickedRow >= 0, table.clickedRow == list.chosen { list.choose(table.clickedRow) } }
 
         func show(_ new: CommitList) {
             let old = list, first = !shown
@@ -93,8 +98,13 @@ struct CommitList: NSViewRepresentable {
                 let end = NSTextField(labelWithString: "Older commits aren’t shown: these are the latest \(list.graph.commits.count.formatted()).")
                 end.font = .systemFont(ofSize: NightFont.footnote.size)
                 end.textColor = .secondaryLabelColor
-                end.alignment = .center
-                return end
+                end.lineBreakMode = .byTruncatingTail
+                end.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                let row = NSStackView(views: [end])
+                row.orientation = .vertical  // which centres it
+                row.distribution = .equalCentering
+                row.edgeInsets = NSEdgeInsets(top: 9, left: Space.s12, bottom: 9, right: Space.s12)
+                return row
             }
             let cell = table.makeView(withIdentifier: CommitCell.id, owner: nil) as? CommitCell ?? CommitCell()
             cell.choose = { [weak self] in self?.list.choose($0) }
@@ -238,18 +248,22 @@ final class CommitCell: NSView {
         s.draw(with: NSRect(x: x, y: ((Self.height - h) / 2).rounded(), width: width, height: h), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 
+    /// Where the author goes, and the time after it.
+    private var who: CGFloat { bounds.width - Space.s12 - 64 - Space.s8 - 96 }
+
     /// Where the tags go, and the words after them.
     private func tags(_ look: Look) -> (tags: [(ref: GitRef, text: NSAttributedString, box: NSRect)], more: (text: NSAttributedString, box: NSRect)?, words: CGFloat) {
-        let refs = look.commit.shownRefs
+        let refs = look.commit.shownRefs, end = who - 128  // which leaves the words some room
         var x = max(64, Self.x(look.graph.width - 1) + 14)
-        let tags = refs.prefix(3).map { ref in
+        var tags: [(ref: GitRef, text: NSAttributedString, box: NSRect)] = []
+        for ref in refs.prefix(3) where tags.isEmpty || end - x > 64 {
             let text = Self.text(ref.name, 11, ref.head ? .semibold : .regular, mono: true, cut: .byTruncatingMiddle)
-            let box = NSRect(x: x, y: 6, width: min(200, ceil(text.size().width) + 29), height: 20)
+            let box = NSRect(x: x, y: 6, width: min(200, ceil(text.size().width) + 29, max(64, end - x)), height: 20)
             x = box.maxX + Space.s8
-            return (ref, text, box)
+            tags.append((ref, text, box))
         }
-        guard refs.count > 3 else { return (tags, nil, x) }
-        let more = Self.text("+\(refs.count - 3)", NightFont.footnote.size, .regular, .secondaryLabelColor)
+        guard refs.count > tags.count else { return (tags, nil, x) }
+        let more = Self.text("+\(refs.count - tags.count)", NightFont.footnote.size, .regular, .secondaryLabelColor)
         let box = NSRect(x: x, y: 6, width: ceil(more.size().width) + 1, height: 20)
         return (tags, (more, box), box.maxX + Space.s8)
     }
@@ -259,8 +273,20 @@ final class CommitCell: NSView {
         removeAllToolTips()
         guard let look, !look.commit.refs.isEmpty else { return }
         let t = tags(look)
-        for tag in t.tags { addToolTip(tag.box, owner: (tag.ref.head ? "\(tag.ref.name), checked out" : tag.ref.name) as NSString, userData: nil) }
-        if let more = t.more { addToolTip(more.box, owner: look.commit.shownRefs.dropFirst(3).map(\.name).joined(separator: ", ") as NSString, userData: nil) }
+        for box in t.tags.map(\.box) + (t.more.map { [$0.box] } ?? []) { addToolTip(box, owner: self, userData: nil) }
+    }
+
+    @objc func view(_: NSView, stringForToolTip _: NSView.ToolTipTag, point: NSPoint, userData _: UnsafeMutableRawPointer?) -> String {
+        guard let look else { return "" }
+        let t = tags(look)
+        if let ref = t.tags.first(where: { $0.box.contains(point) })?.ref { return ref.head ? "\(ref.name), checked out" : ref.name }
+        return look.commit.shownRefs.dropFirst(t.tags.count).map(\.name).joined(separator: ", ")
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        let wider = size.width != frame.width
+        super.setFrameSize(size)
+        if wider { tips() }
     }
 
     override func draw(_: NSRect) {
@@ -287,14 +313,15 @@ final class CommitCell: NSView {
         }
         if let more = t.more { put(more.text, x: more.box.minX, width: more.box.width) }
 
-        let when = bounds.width - Space.s12 - 64, who = when - Space.s8 - 96, small = NightFont.footnote.size
+        let who = who, when = who + 96 + Space.s8, small = NightFont.footnote.size
         put(Self.text(c.subject, NightFont.body.size, look.chosen ? .semibold : .regular), x: t.words, width: who - Space.s8 - t.words)
         put(Self.text(c.author, small, .regular, .secondaryLabelColor), x: who, width: 96)
         put(Self.text(Date(timeIntervalSince1970: TimeInterval(c.at)).nightAgo, small, .regular, .secondaryLabelColor, digits: true, align: .right), x: when, width: 64)
     }
 
     private func lines(_ look: Look) {
-        let g = look.graph, lit = Set(look.lit), back: CGFloat = look.lighting ? 0.7 : 1
+        let g = look.graph, lit = Set(look.lit), back: CGFloat = look.lighting ? 0.3 : 0  // mixed, not see-through, or lines show through their dots
+        func mixed(_ color: NSColor, back: CGFloat) -> NSColor { back > 0 ? color.usingColorSpace(.sRGB)?.blended(withFraction: back, of: Surface.contentNS) ?? color : color }
         var paths = [NSBezierPath?](repeating: nil, count: CommitGraph.hues + 1), through: Set<CGFloat> = []
         for i in g.crossing[look.row] where !lit.contains(i) {
             let e = g.edges[i], p = paths[e.color] ?? NSBezierPath()
@@ -303,7 +330,7 @@ final class CommitCell: NSView {
         }
         for (i, p) in paths.enumerated() {
             guard let p else { continue }
-            Self.color(i).withAlphaComponent(back).setStroke()
+            mixed(Self.color(i), back: back).setStroke()
             p.lineWidth = 2
             p.stroke()
         }
@@ -315,7 +342,7 @@ final class CommitCell: NSView {
             p.lineWidth = 3.5
             p.stroke()
         }
-        let color = Self.color(g.colors[look.row]).withAlphaComponent(look.brought || look.chosen ? 1 : back)
+        let color = mixed(Self.color(g.colors[look.row]), back: look.brought || look.chosen ? 0 : back)
         let at = NSPoint(x: Self.x(g.lanes[look.row]), y: Self.height / 2)
         func dot(_ r: CGFloat) -> NSBezierPath { NSBezierPath(ovalIn: NSRect(x: at.x - r, y: at.y - r, width: 2 * r, height: 2 * r)) }
         if look.commit.parents.count > 1 {  // a merge is a ring
@@ -363,16 +390,20 @@ final class CommitCell: NSView {
 
     func menu() -> NSMenu {
         let menu = NSMenu()
-        for (title, action) in [("Copy Commit Hash", #selector(copyHash)), ("Copy Message", #selector(copyMessage))] { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
+        // Each carries its text: this row can be another commit's by the time one is picked.
+        for (title, text) in [("Copy Commit Hash", look?.commit.hash), ("Copy Message", look?.commit.subject)] {
+            let item = menu.addItem(withTitle: title, action: #selector(copyText), keyEquivalent: "")
+            (item.target, item.representedObject) = (self, text)
+        }
         return menu
     }
 
-    @objc private func copyHash() { copy(look?.commit.hash) }
-    @objc private func copyMessage() { copy(look?.commit.subject) }
-    private func copy(_ text: String?) {
+    @objc private func copyText(_ item: NSMenuItem) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text ?? "", forType: .string)
+        NSPasteboard.general.setString(item.representedObject as? String ?? "", forType: .string)
     }
+
+    override func accessibilityPerformShowMenu() -> Bool { menu().popUp(positioning: nil, at: NSPoint(x: Self.x(0), y: Self.height), in: self) }
 
     override func isAccessibilityElement() -> Bool { false }  // the table makes one of it
     override func accessibilityRole() -> NSAccessibility.Role? { .cell }
