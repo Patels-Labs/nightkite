@@ -286,12 +286,18 @@ private func graph(_ lines: String...) -> CommitGraph {
     #expect(g.lanes == [1, 2, 1, 0, 1, 0, 0])
     #expect(g.width == 3)
     // The merge's second line runs down the lane its branch has, and that branch comes back to the first.
-    #expect(g.edges.contains(.init(child: 3, parent: 4, from: 0, run: 1, to: 1, merged: true)))
-    #expect(g.edges.contains(.init(child: 4, parent: 6, from: 1, run: 1, to: 0, merged: false)))
+    #expect(g.edges.contains(.init(child: 3, parent: 4, from: 0, run: 1, to: 1, merged: true, color: 3)))
+    #expect(g.edges.contains(.init(child: 4, parent: 6, from: 1, run: 1, to: 0, merged: false, color: 3)))
     // "other" left main below the merge: its line crosses the rows between.
     #expect(g.crossing[4].contains { g.edges[$0].child == 1 })
     #expect(g.brought(by: 3).rows == [4] && g.brought(by: 3).whole)
     #expect(g.brought(by: 0).rows.isEmpty)
+}
+
+@Test func graphColoursBranches() {
+    let g = graph("s:r @side", "t:x @other", "r:m", "m:x,b @main", "b:a", "x:a", "a")
+    #expect(g.colors == [1, 2, 1, 0, 3, 0, 0])  // a branch keeps its colour, and main's is its own
+    #expect(g.edges.map(\.color) == [1, 2, 1, 0, 3, 3, 0])  // a merge's second line is the colour of what it brought in
 }
 
 @Test func graphHandlesOctopusesDetachedHeadsAndOlderParents() {

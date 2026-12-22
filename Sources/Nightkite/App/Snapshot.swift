@@ -29,6 +29,8 @@ enum Snapshot {
     /// `--snapshot-drag x1,y1,x2,y2[,ms]`: as the frames start, presses at x1,y1 in the captured window (points from
     /// its content's top left), holds a beat, drags to x2,y2 over ms (600), and lets go. Same point twice: a click (70 ms down).
     /// `--snapshot-scroll x,y,dy,ms`: ms after the frames start, a trackpad's scroll of dy points (up is positive) at x,y.
+    /// `--snapshot-smooth <points a second>`: scrolls the longest list for 3 s first, and says how long each frame took. 0: chooses the next
+    /// commit each frame instead, faster than a held arrow.
     /// `--snapshot-active`: in front for the capture, so its buttons and lights have their colours. Takes focus briefly.
     /// `--snapshot-ax`: also writes what VoiceOver is given, as an indented list, beside the picture (out.ax.txt).
     /// `--snapshot-search`: with Search open; as the frames start its selector moves from All to Active (for motion).
@@ -111,6 +113,7 @@ enum Snapshot {
                 if let to = argument("--snapshot-settings-to") { Workspace.shared.settingsPage = to }
                 if let d = argument("--snapshot-drag")?.split(separator: ",").compactMap({ Double($0) }), d.count >= 4 { drag(d, in: window) }
                 if let d = argument("--snapshot-scroll")?.split(separator: ",").compactMap({ Double($0) }), d.count == 4 { scroll(d, in: window) }
+                if let v = argument("--snapshot-smooth").flatMap(Double.init) { await Smooth.run(v, in: window) }
                 for i in 1...max(1, frames) {
                     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
                     let out = frames > 1 ? (path as NSString).deletingPathExtension + String(format: "-%03d.png", i) : path
@@ -245,6 +248,47 @@ enum Snapshot {
                 if let n = NSEvent(cgEvent: e) { view?.scrollWheel(with: n) }
                 try? await Task.sleep(for: .milliseconds(16))
             }
+        }
+    }
+
+    /// Scrolls the window's longest list a frame at a time and times the main thread's work for each, which is what
+    /// drops frames: a 120 Hz screen leaves it 8.3 ms, a 60 Hz one 16.7.
+    @MainActor private final class Smooth: NSObject {
+        private let scroll: NSScrollView, speed: Double
+        private var down = true, last = 0.0, due = 0.0, began = 0.0, missed = 0, work: [Double] = [], done: CheckedContinuation<Void, Never>?
+
+        private init(_ scroll: NSScrollView, _ speed: Double) { (self.scroll, self.speed) = (scroll, speed) }
+
+        static func run(_ speed: Double, in w: NSWindow) async {
+            func all(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(all) }
+            guard let list = w.contentView.map(all)?.max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) else { return print("smooth: nothing scrolls") }
+            let s = Smooth(list, speed)
+            let link = w.contentView!.displayLink(target: s, selector: #selector(tick))
+            await withCheckedContinuation { s.done = $0; link.add(to: .main, forMode: .common) }
+            link.invalidate()
+            let slow = s.work.enumerated().sorted { $0.element > $1.element }.prefix(3).map { "#\($0.offset) \(Int($0.element))" }.joined(separator: ", ")
+            let t = s.work.sorted(), at = { (q: Double) in String(format: "%.1f", t[min(t.count - 1, Int(Double(t.count) * q))]) }
+            print("smooth: \(Int(speed)) pt/s over \(Int(list.documentView?.frame.height ?? 0)) pt, \(t.count) frames, \(s.missed) missed; ms of work: half \(at(0.5)), 95% \(at(0.95)), 99% \(at(0.99)), worst \(slow); over 8.3: \(t.count { $0 > 8.3 }), over 16.7: \(t.count { $0 > 16.7 })")
+        }
+
+        @objc private func tick(_ link: CADisplayLink) {
+            let now = link.timestamp, clip = scroll.contentView
+            if began == 0 { (began, last) = (now, now); return }
+            if now - last > link.duration * 1.5 { missed += Int(((now - last) / link.duration).rounded()) - 1 }
+            let step = speed * link.duration, end = (scroll.documentView?.frame.height ?? 0) - clip.bounds.height
+            last = now
+            let start = CACurrentMediaTime()
+            if speed == 0, let g = Daemon.shared.log?.graph, let i = Workspace.shared.commit.flatMap(g.row), i + 1 < g.commits.count { Workspace.shared.commit = g.commits[i + 1].hash }
+            var y = clip.bounds.origin.y + (down ? step : -step)
+            if y > end || y < 0 { down.toggle(); y = min(max(y, 0), end) }
+            if speed > 0 {
+                clip.scroll(to: NSPoint(x: 0, y: y))
+                scroll.reflectScrolledClipView(clip)
+            }
+            scroll.window?.layoutIfNeeded()
+            CATransaction.flush()
+            work.append((CACurrentMediaTime() - start) * 1000)
+            if now - began > 3 { done?.resume(); done = nil }
         }
     }
 

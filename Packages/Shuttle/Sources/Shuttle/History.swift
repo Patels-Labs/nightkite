@@ -75,16 +75,26 @@ public struct CommitGraph: Sendable, Equatable {
         public let to: Int
         /// To a merge's second parent (or a later one): what it brought in.
         public let merged: Bool
+        /// Its branch's colour, as in `colors`.
+        public let color: Int
     }
+
+    /// How many colours branches take turns with.
+    public static let hues = 4
 
     public let commits: [Commit]
     public let lanes: [Int]
+    /// Each commit's colour: 0 for the main branch, else 1...`hues`, and never that of a branch beside it while there are enough.
+    public let colors: [Int]
     public let edges: [Edge]
     /// The edges that cross or touch each row.
     public let crossing: [[Int]]
     /// How many lanes it uses.
     public let width: Int
     private let rows: [String: Int]
+    /// Each commit's parents as numbers: their rows, or past the last for those older than the list. `known`: how many of both.
+    private let up: [[Int]]
+    private let known: Int
 
     /// `commits`: children before their parents.
     public init(_ commits: [Commit]) {
@@ -92,33 +102,46 @@ public struct CommitGraph: Sendable, Equatable {
         let rows = Dictionary(commits.enumerated().map { ($1.hash, $0) }, uniquingKeysWith: { a, _ in a })
         // What each lane is waiting for. The main branch's tip waits in the first from the start, so nothing takes it.
         var waiting: [String?] = Self.trunk(commits).map { [$0.hash] } ?? []
-        var lanes: [Int] = [], width = 0
-        var drafts: [(child: Int, parent: String, run: Int, merged: Bool)] = []
+        var tint = waiting.map { _ in 0 }, last = 0  // the colour of what's in each lane, and the one given out last
+        var lanes: [Int] = [], colors: [Int] = [], width = 0
+        var drafts: [(child: Int, parent: String, run: Int, merged: Bool, color: Int)] = []
         func free() -> Int {
-            if let i = waiting.firstIndex(of: nil) { return i }
+            let taken = Set(waiting.indices.filter { waiting[$0] != nil }.map { tint[$0] })
+            let turns = (0..<Self.hues).map { (last + $0) % Self.hues + 1 }
+            last = turns.first { !taken.contains($0) } ?? turns[0]
+            if let i = waiting.firstIndex(of: nil) { tint[i] = last; return i }
             waiting.append(nil)
+            tint.append(last)
             return waiting.count - 1
         }
         for (row, c) in commits.enumerated() {
             let lane = waiting.firstIndex(of: c.hash) ?? free()
             for i in waiting.indices where waiting[i] == c.hash { waiting[i] = nil }
             lanes.append(lane)
+            colors.append(tint[lane])
             for (k, p) in c.parents.enumerated() {
                 let run = k == 0 ? lane : waiting.firstIndex(of: p) ?? free()
                 waiting[run] = p
-                drafts.append((row, p, run, k > 0))
+                drafts.append((row, p, run, k > 0, tint[run]))
             }
             width = max(width, waiting.count)
         }
+        var ids = rows
+        up = commits.map { $0.parents.map { p in
+            if let i = ids[p] { return i }
+            ids[p] = commits.count + ids.count - rows.count
+            return ids[p]!
+        } }
+        known = commits.count + ids.count - rows.count
         let edges = drafts.map { d in
             let parent = rows[d.parent]
-            return Edge(child: d.child, parent: parent, from: lanes[d.child], run: d.run, to: parent.map { lanes[$0] } ?? d.run, merged: d.merged)
+            return Edge(child: d.child, parent: parent, from: lanes[d.child], run: d.run, to: parent.map { lanes[$0] } ?? d.run, merged: d.merged, color: d.color)
         }
         var crossing = [[Int]](repeating: [], count: commits.count)
         for (i, e) in edges.enumerated() {
             for row in e.child...max(e.child, e.parent ?? commits.count - 1) { crossing[row].append(i) }
         }
-        (self.rows, self.lanes, self.edges, self.crossing, self.width) = (rows, lanes, edges, crossing, width)
+        (self.rows, self.lanes, self.colors, self.edges, self.crossing, self.width) = (rows, lanes, colors, edges, crossing, width)
     }
 
     public func row(of hash: String) -> Int? { rows[hash] }
@@ -136,16 +159,18 @@ public struct CommitGraph: Sendable, Equatable {
     /// What a merge brought in: the rows its other parents reach and its first doesn't. `whole`: false if some are older
     /// than the list. Nothing for a commit that isn't a merge.
     public func brought(by row: Int) -> (rows: Set<Int>, whole: Bool) {
-        guard commits[row].parents.count > 1 else { return ([], true) }
-        func reach(_ from: [String]) -> Set<String> {
-            var seen: Set<String> = [], next = from
-            while let h = next.popLast() {
-                if seen.insert(h).inserted, let r = rows[h] { next += commits[r].parents }
+        guard up[row].count > 1 else { return ([], true) }
+        func reach(_ from: ArraySlice<Int>) -> [Bool] {
+            var seen = [Bool](repeating: false, count: known), next = Array(from)
+            while let i = next.popLast() {
+                if seen[i] { continue }
+                seen[i] = true
+                if i < up.count { next += up[i] }
             }
             return seen
         }
-        let hashes = reach(Array(commits[row].parents.dropFirst())).subtracting(reach([commits[row].parents[0]]))
-        let found = hashes.compactMap { rows[$0] }
-        return (Set(found), found.count == hashes.count)
+        let its = reach(up[row].dropFirst()), before = reach(up[row].prefix(1))
+        let found = its.indices.filter { its[$0] && !before[$0] }
+        return (Set(found.filter { $0 < up.count }), found.allSatisfy { $0 < up.count })
     }
 }
