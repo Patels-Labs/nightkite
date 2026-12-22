@@ -139,13 +139,16 @@ final class Daemon {
         conn?.send(.search(query: key.query, archived: key.archived))
     }
 
-    /// A file in a folder, whose diff Review shows.
+    /// A file in a folder, whose diff Review shows; or with a `commit`, what that did to it, which History shows
+    /// (`old`: where the file was before).
     struct DiffKey: Equatable {
         var folder: UInt32
         var path: String
+        var commit: String?
+        var old: String?
     }
 
-    /// The diff Review shows, for `key`; asked for again whenever that folder's files change.
+    /// The diff on show, for `key`; one that isn't committed is asked for again whenever that folder's files change.
     private(set) var shownDiff: (key: DiffKey, lines: [String], truncated: Bool)?
     @ObservationIgnored private var diffing: DiffKey?
     /// One request at a time, so answers can't arrive out of order; a change meanwhile asks again after it.
@@ -164,7 +167,58 @@ final class Daemon {
         guard let d = diffing else { return }
         if diffAsked { diffAgain = true; return }
         diffAsked = true
-        conn?.send(.diff(folder: d.folder, path: d.path))
+        conn?.send(d.commit.map { .commitDiff(folder: d.folder, hash: $0, path: d.path, old: d.old) } ?? .diff(folder: d.folder, path: d.path))
+    }
+
+    /// A folder's commits, laid out. `problem`: why there are none.
+    struct FolderLog {
+        var folder: UInt32
+        var tips: String
+        var graph: CommitGraph
+        var more: Bool
+        var problem: String?
+    }
+
+    /// The commits History shows; asked for again, like the diff, as that folder's files change.
+    private(set) var log: FolderLog?
+    @ObservationIgnored private var logging: UInt32?
+    @ObservationIgnored private var logAsked = false
+    @ObservationIgnored private var logAgain = false
+
+    /// Shows a folder's commits in `log` and keeps them current, until `hideLog`.
+    func showLog(_ folder: UInt32) {
+        logging = folder
+        askLog()
+    }
+
+    /// Only if it's still that folder's: moving to another, its view can appear before the last one's goes.
+    func hideLog(_ folder: UInt32) {
+        if logging == folder { logging = nil }
+    }
+
+    private func askLog() {
+        guard let f = logging else { return }
+        if logAsked { logAgain = true; return }
+        logAsked = true
+        conn?.send(.log(folder: f, tips: log?.folder == f && log?.problem == nil ? log?.tips : nil))
+    }
+
+    struct CommitDetail {
+        var folder: UInt32
+        var hash: String
+        var body: String
+        var files: [ChangedFile]
+        var truncated: Bool
+        var problem: String?
+    }
+
+    /// The commit chosen in History. One never changes, so it's asked for once.
+    private(set) var commit: CommitDetail?
+    @ObservationIgnored private var committing: (folder: UInt32, hash: String)?
+
+    func showCommit(_ folder: UInt32, _ hash: String) {
+        committing = (folder, hash)
+        if commit?.folder != folder || commit?.hash != hash || commit?.problem != nil { conn?.send(.commit(folder: folder, hash: hash)) }
     }
 
     struct FolderFiles {
@@ -282,6 +336,9 @@ final class Daemon {
                 diffAsked = false  // a request on the old connection won't be answered
                 diffAgain = false
                 if diffing != nil { Task { askDiff() } }
+                logAsked = false
+                if logging != nil { Task { askLog() } }
+                if let c = committing { Task { showCommit(c.folder, c.hash) } }
                 connection += 1
                 let screens = screens
                 c.start(onFrame: { f in
@@ -352,13 +409,20 @@ final class Daemon {
             if let old = files[folder], old.branch == branch, old.truncated == truncated, old.tree.entries == entries {} else if watched[folder] != nil {
                 files[folder] = FolderFiles(branch: branch, tree: FileTree(entries), truncated: truncated)
             }
-            if diffing?.folder == folder { askDiff() }
-        case let .diffed(folder, path, lines, truncated):
-            let key = DiffKey(folder: folder, path: path)
+            if diffing?.folder == folder, diffing?.commit == nil { askDiff() }
+            if logging == folder { askLog() }
+        case let .diffed(folder, path, lines, truncated, commit):
+            let wanted = diffing.flatMap { $0.folder == folder && $0.path == path && $0.commit == commit ? $0 : nil }
             diffAsked = false
-            if key == diffing { shownDiff = (key, lines, truncated) }
+            if let wanted { shownDiff = (wanted, lines, truncated) }
             // A newer change, or the file chosen since: ask (again) now that nothing is in flight.
-            if diffAgain || (diffing != nil && key != diffing) { diffAgain = false; askDiff() }
+            if diffAgain || (diffing != nil && wanted == nil) { diffAgain = false; askDiff() }
+        case let .logged(folder, tips, commits, more, problem):
+            logAsked = false
+            if folder == logging, let commits { log = FolderLog(folder: folder, tips: tips, graph: CommitGraph(commits), more: more, problem: problem) }
+            if logAgain || (logging != nil && folder != logging) { logAgain = false; askLog() }
+        case let .committed(folder, hash, body, files, truncated, problem):
+            if let c = committing, c == (folder, hash) { commit = CommitDetail(folder: folder, hash: hash, body: body, files: files, truncated: truncated, problem: problem) }
         case let .sessionChanged(s):
             let old = sessions.first { $0.id == s.id }?.state
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }

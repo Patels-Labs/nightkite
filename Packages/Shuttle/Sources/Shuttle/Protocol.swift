@@ -3,7 +3,7 @@ import Foundation
 
 /// Swift side of `core/night-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 22
+    public static let protocolVersion: UInt32 = 23
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -380,6 +380,12 @@ public enum ClientMsg: Sendable, Equatable {
     case unwatchFiles(folder: UInt32)
     /// What changed in a file since its last commit: replies `done`, then `diffed`.
     case diff(folder: UInt32, path: String)
+    /// The repository's commits: replies `done`, then `logged` (without them, if `tips` are still its tips).
+    case log(folder: UInt32, tips: String? = nil)
+    /// A commit's message and files: replies `done`, then `committed`.
+    case commit(folder: UInt32, hash: String)
+    /// What a commit changed in a file (`old`: its path before): replies `done`, then `diffed`.
+    case commitDiff(folder: UInt32, hash: String, path: String, old: String? = nil)
     case chatAttach(session: String)
     case chatDetach(session: String)
     case chatSend(session: String, text: String, images: [ChatImage] = [])
@@ -432,6 +438,9 @@ public enum ClientMsg: Sendable, Equatable {
         case let .watchFiles(folder): ["type": "watchFiles", "folder": folder]
         case let .unwatchFiles(folder): ["type": "unwatchFiles", "folder": folder]
         case let .diff(folder, path): ["type": "diff", "folder": folder, "path": path]
+        case let .log(folder, tips): ["type": "log", "folder": folder, "tips": tips ?? NSNull()]
+        case let .commit(folder, hash): ["type": "commit", "folder": folder, "hash": hash]
+        case let .commitDiff(folder, hash, path, old): ["type": "commitDiff", "folder": folder, "hash": hash, "path": path, "old": old ?? NSNull()]
         case let .chatAttach(session): ["type": "chatAttach", "session": session]
         case let .chatDetach(session): ["type": "chatDetach", "session": session]
         case let .chatSend(session, text, images):
@@ -536,8 +545,12 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case sessionChanged(Session)
     case sessionRemoved(id: String)
     case files(folder: UInt32, branch: String?, files: [FileEntry], truncated: Bool)
-    /// A file's unified diff from its first `@@` on.
-    case diffed(folder: UInt32, path: String, lines: [String], truncated: Bool)
+    /// A file's unified diff from its first `@@` on. `commit`: the one that made it (`commitDiff`); nil: not committed.
+    case diffed(folder: UInt32, path: String, lines: [String], truncated: Bool, commit: String? = nil)
+    /// A repository's commits, children before their parents; nil: as they were. `more`: it has older ones.
+    case logged(folder: UInt32, tips: String, commits: [Commit]?, more: Bool, problem: String?)
+    /// A commit's message after its first line, and its files. `truncated`: it changed more.
+    case committed(folder: UInt32, hash: String, body: String, files: [ChangedFile], truncated: Bool, problem: String?)
     /// A chat's items: all of them when `reset`, else the changed and new ones.
     case chat(session: String, items: [ChatItem], reset: Bool)
     /// More of an item's words as they stream (`[ChatItem].add`).
@@ -565,7 +578,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case relayPairing(name: String, digits: String)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, item, at, text, info, lines, query, hits, archived, archiveAfter, agentPaths, newMode, agents, models, model, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, item, at, text, info, lines, query, hits, archived, archiveAfter, agentPaths, newMode, agents, models, model, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem, commit, commits, tips, more, hash, body }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -585,7 +598,16 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
                           files: try c.decode([FileEntry].self, forKey: .files), truncated: try c.decode(Bool.self, forKey: .truncated))
         case "diffed":
             self = .diffed(folder: try c.decode(UInt32.self, forKey: .folder), path: try c.decode(String.self, forKey: .path),
-                           lines: try c.decode([String].self, forKey: .lines), truncated: try c.decode(Bool.self, forKey: .truncated))
+                           lines: try c.decode([String].self, forKey: .lines), truncated: try c.decode(Bool.self, forKey: .truncated),
+                           commit: try c.decodeIfPresent(String.self, forKey: .commit))
+        case "logged":
+            self = .logged(folder: try c.decode(UInt32.self, forKey: .folder), tips: try c.decode(String.self, forKey: .tips),
+                           commits: try c.decodeIfPresent([Commit].self, forKey: .commits), more: try c.decode(Bool.self, forKey: .more),
+                           problem: try c.decodeIfPresent(String.self, forKey: .problem))
+        case "committed":
+            self = .committed(folder: try c.decode(UInt32.self, forKey: .folder), hash: try c.decode(String.self, forKey: .hash),
+                              body: try c.decode(String.self, forKey: .body), files: try c.decode([ChangedFile].self, forKey: .files),
+                              truncated: try c.decode(Bool.self, forKey: .truncated), problem: try c.decodeIfPresent(String.self, forKey: .problem))
         case "chat":
             self = .chat(session: try c.decode(String.self, forKey: .session), items: try c.decode([ChatItem].self, forKey: .items),
                          reset: try c.decode(Bool.self, forKey: .reset))

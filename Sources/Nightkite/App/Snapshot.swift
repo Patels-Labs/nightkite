@@ -33,6 +33,10 @@ enum Snapshot {
     /// `--snapshot-ax`: also writes what VoiceOver is given, as an indented list, beside the picture (out.ax.txt).
     /// `--snapshot-search`: with Search open; as the frames start its selector moves from All to Active (for motion).
     static var search: Bool { CommandLine.arguments.contains("--snapshot-search") }
+    /// `--snapshot-history`: with the folder's commits open. It takes no value, so put it last: a word after it that isn't
+    /// a flag's is a file to open, to AppKit, and the main window never comes.
+    /// `--snapshot-history-to row[,file]`: as the frames start, that commit is chosen (for motion), then that file of it opens.
+    static var history: Bool { CommandLine.arguments.contains("--snapshot-history") }
     /// `--snapshot-hover-link`: Markdown links' hit areas are tinted, to check that they sit over the links.
     static var hoverLink: Bool { CommandLine.arguments.contains("--snapshot-hover-link") }
     /// `--snapshot-settings-to <page>`: with `--snapshot-settings`, moves Settings to that page as the frames start.
@@ -97,6 +101,13 @@ enum Snapshot {
                 let frames = Int(argument("--snapshot-frames") ?? "") ?? 1
                 let every = Double(argument("--snapshot-every") ?? "") ?? 100
                 if search { Workspace.shared.searchArchived = false }
+                if let to = argument("--snapshot-history-to")?.split(separator: ",").compactMap({ Int($0) }), let row = to.first, let g = Daemon.shared.log?.graph, g.commits.indices.contains(row) {
+                    Workspace.shared.commit = g.commits[row].hash
+                    if to.count > 1 {
+                        try? await Task.sleep(for: .milliseconds(800))
+                        Workspace.shared.commitFile = Daemon.shared.commit?.files.dropFirst(to[1]).first
+                    }
+                }
                 if let to = argument("--snapshot-settings-to") { Workspace.shared.settingsPage = to }
                 if let d = argument("--snapshot-drag")?.split(separator: ",").compactMap({ Double($0) }), d.count >= 4 { drag(d, in: window) }
                 if let d = argument("--snapshot-scroll")?.split(separator: ",").compactMap({ Double($0) }), d.count == 4 { scroll(d, in: window) }
