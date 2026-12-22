@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/Patels-Labs/nightkite/compare/v0.4.0...v0.5.0) (2026-12-22)
+
+
+### Features
+
+* choose the starting model in New Agent ([#116](https://github.com/Patels-Labs/nightkite/issues/116)) ([ae6ace3](https://github.com/Patels-Labs/nightkite/commit/ae6ace38175d29406c9f98e83374796e6db037b5))
+
 ## [0.4.0](https://github.com/Patels-Labs/nightkite/compare/v0.3.0...v0.4.0) (2026-12-21)
 
 
