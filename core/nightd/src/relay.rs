@@ -688,9 +688,9 @@ mod tests {
         assert!(allowed(&ClientMsg::Attach { id: 1 }, false).is_ok());
         assert!(allowed(&ClientMsg::ChatAnswer { session: "s".into(), request: "r".into(), allow: true }, false).is_err());
         assert!(allowed(&ClientMsg::ChatAnswer { session: "s".into(), request: "r".into(), allow: true }, true).is_ok());
-        let start = ClientMsg::NewSession { folder: 1, agent: night_proto::Agent::Claude, title: None, prompt: Some("hi".into()), chat: true, acp: None, cols: 100, rows: 30 };
+        let start = ClientMsg::NewSession { folder: 1, agent: night_proto::Agent::Claude, title: None, prompt: Some("hi".into()), chat: true, acp: None, model: None, cols: 100, rows: 30 };
         assert!(allowed(&start, false).is_err() && allowed(&start, true).is_ok(), "starting agents needs the second switch");
-        let shell = ClientMsg::NewSession { folder: 1, agent: night_proto::Agent::Shell, title: None, prompt: None, chat: false, acp: None, cols: 80, rows: 24 };
+        let shell = ClientMsg::NewSession { folder: 1, agent: night_proto::Agent::Shell, title: None, prompt: None, chat: false, acp: None, model: None, cols: 80, rows: 24 };
         assert!(allowed(&shell, true).is_err(), "never a bare shell");
         for never in [
             ClientMsg::Open { program: Some("/bin/sh".into()), args: vec![], cwd: None, cols: 80, rows: 24 },

@@ -92,6 +92,9 @@ final class Daemon {
     private(set) var agentPaths: [Agent: String] = [:]
     /// The ACP agents Nightkite can start: those it knows, then yours.
     private(set) var agents: [AcpAgent] = []
+    /// The models Claude offers (empty: not known yet), and the one its default stands for.
+    private(set) var models: [ChatChoice] = []
+    private(set) var defaultModel = ""
     /// Claude's rate limits as it last reported them (empty: not yet).
     private(set) var limits: [Limit] = []
     /// Relay as nightd last sent it (nil: not yet).
@@ -374,6 +377,9 @@ final class Daemon {
             newMode = mode
         case let .agents(a):
             if agents != a { agents = a }
+        case let .models(m, model):
+            if models != m { models = m }
+            if defaultModel != model { defaultModel = model }
         case let .limits(l, _):
             if limits != l { limits = l }
         case let .relay(connect, answer, port, devices, waiting, server, reached, problem):

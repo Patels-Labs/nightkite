@@ -371,7 +371,7 @@ impl Client {
 
 fn folder_and_shell(c: &mut Client, dir: &std::path::Path) -> (u32, Session) {
     let DaemonMsg::FolderChanged { folder } = c.request(1, ClientMsg::AddFolder { path: dir.to_string_lossy().into() }) else { panic!("no folder") };
-    let DaemonMsg::SessionChanged { session } = c.request(2, ClientMsg::NewSession { folder: folder.id, agent: Agent::Shell, title: None, prompt: None, chat: false, acp: None, cols: 80, rows: 24 }) else { panic!("no session") };
+    let DaemonMsg::SessionChanged { session } = c.request(2, ClientMsg::NewSession { folder: folder.id, agent: Agent::Shell, title: None, prompt: None, chat: false, acp: None, model: None, cols: 80, rows: 24 }) else { panic!("no session") };
     (folder.id, session)
 }
 
@@ -425,7 +425,7 @@ fn sessions_survive_a_daemon_restart_ended_and_resume() {
 fn errors_answer_the_request_that_caused_them() {
     let d = Daemon::start();
     let mut c = d.client();
-    assert!(matches!(c.request(7, ClientMsg::NewSession { folder: 99, agent: Agent::Shell, title: None, prompt: None, chat: false, acp: None, cols: 80, rows: 24 }), DaemonMsg::Error { .. }));
+    assert!(matches!(c.request(7, ClientMsg::NewSession { folder: 99, agent: Agent::Shell, title: None, prompt: None, chat: false, acp: None, model: None, cols: 80, rows: 24 }), DaemonMsg::Error { .. }));
     assert!(matches!(c.request(8, ClientMsg::AddFolder { path: "/definitely/not/here".into() }), DaemonMsg::Error { .. }));
     assert!(matches!(c.request(9, ClientMsg::Attach { id: 1234 }), DaemonMsg::Error { .. }));
 }
@@ -573,7 +573,7 @@ fn a_chat_session_streams_asks_and_resumes() {
     assert!(matches!(w.request(1, ClientMsg::Subscribe), DaemonMsg::State { .. }));
     let mut c = d.client();
     let DaemonMsg::FolderChanged { folder: f } = c.request(1, ClientMsg::AddFolder { path: folder.to_string_lossy().into() }) else { panic!() };
-    let new = ClientMsg::NewSession { folder: f.id, agent: Agent::Claude, title: None, prompt: Some("run the tests".into()), chat: true, acp: None, cols: 80, rows: 24 };
+    let new = ClientMsg::NewSession { folder: f.id, agent: Agent::Claude, title: None, prompt: Some("run the tests".into()), chat: true, acp: None, model: None, cols: 80, rows: 24 };
     let DaemonMsg::SessionChanged { session: s } = c.request(2, new) else { panic!("no session") };
     assert!(s.chat && s.state == SessionState::Working, "{s:?}");
 
@@ -806,7 +806,7 @@ fn a_device_pairs_watches_and_acts_only_when_allowed() {
     assert!(matches!(device.request(5, ClientMsg::RelayForget { key: wire::hex(&me.public) }), DaemonMsg::Error { .. }));
     let dir = d.socket.parent().unwrap().to_string_lossy().into_owned();
     let DaemonMsg::FolderChanged { folder } = c.request(9, ClientMsg::AddFolder { path: dir }) else { panic!("no folder") };
-    let start = || ClientMsg::NewSession { folder: folder.id, agent: Agent::Claude, title: Some("From the phone".into()), prompt: None, chat: false, acp: None, cols: 80, rows: 24 };
+    let start = || ClientMsg::NewSession { folder: folder.id, agent: Agent::Claude, title: Some("From the phone".into()), prompt: None, chat: false, acp: None, model: None, cols: 80, rows: 24 };
     assert!(matches!(device.request(6, start()), DaemonMsg::Error { .. }), "starting agents is off too"); 
     std::thread::sleep(Duration::from_millis(300));
     device.send(&ClientMsg::Peek { id: t });
@@ -818,7 +818,7 @@ fn a_device_pairs_watches_and_acts_only_when_allowed() {
     device.type_text(t, typed);
     device.wait_text(t, "dev-typed", 10);
     assert!(matches!(device.request(7, start()), DaemonMsg::SessionChanged { session } if session.title == "From the phone"), "and now it may start one");
-    let shell = ClientMsg::NewSession { folder: folder.id, agent: Agent::Shell, title: None, prompt: None, chat: false, acp: None, cols: 80, rows: 24 };
+    let shell = ClientMsg::NewSession { folder: folder.id, agent: Agent::Shell, title: None, prompt: None, chat: false, acp: None, model: None, cols: 80, rows: 24 };
     assert!(matches!(device.request(8, shell), DaemonMsg::Error { .. }), "but never a bare shell");
     let (_, mac_shell) = folder_and_shell(&mut c, d.socket.parent().unwrap());
     c.request(10, ClientMsg::EndSession { id: mac_shell.id.clone() });
@@ -904,6 +904,65 @@ fn relay_comes_back_on_the_same_port_after_a_handover() {
     c.wait_event(|m| matches!(m, DaemonMsg::Relay { port: Some(p), .. } if *p == port));
 }
 
+/// Claude's models reach New Agent, asked afresh each time, and the one picked starts the session: in chat, before the
+/// prompt; in a terminal, on its command line.
+#[test]
+fn a_new_session_starts_with_the_model_you_picked() {
+    const FAKE: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+log = open(os.environ["FAKE_LOG"], "a", buffering=1)
+log.write(" ".join(sys.argv[1:]) + "\n")
+if "--input-format" not in sys.argv: sys.exit(0)
+for line in sys.stdin:
+    m = json.loads(line)
+    r = m.get("request", {})
+    if r.get("subtype") == "initialize":
+        names = open(os.environ["FAKE_MODELS"]).read().split()
+        ms = [{"value": "default", "resolvedModel": "full-" + names[0]}] + [{"value": n, "resolvedModel": "full-" + n, "displayName": n.title()} for n in names]
+        print(json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": m["request_id"], "response": {"models": ms}}}), flush=True)
+    elif r.get("subtype") == "set_model": log.write("set " + r["model"] + "\n")
+    elif m.get("type") == "user": log.write("user\n")
+"#;
+    let base = std::env::temp_dir().join(format!("nightkite-model-{}", std::process::id()));
+    let (home, folder) = (base.join("home"), base.join("proj"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = std::fs::canonicalize(&folder).unwrap();
+    let (fake, log, names) = (base.join("claude"), base.join("log"), base.join("models"));
+    std::fs::write(&fake, FAKE).unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::write(&names, "opus sonnet").unwrap();
+    std::fs::write(home.join(".claude.json"), serde_json::json!({"projects": {folder.to_string_lossy(): {"hasTrustDialogAccepted": true}}}).to_string()).unwrap();
+    let d = Daemon::start_with(&[("HOME", &home), ("SHELL", std::path::Path::new("/bin/sh")), ("NIGHTKITE_CLAUDE", &fake), ("FAKE_LOG", &log), ("FAKE_MODELS", &names)]);
+    let mut c = d.client();
+    assert!(matches!(c.request(1, ClientMsg::Subscribe), DaemonMsg::State { .. }));
+    let DaemonMsg::FolderChanged { folder: f } = c.request(2, ClientMsg::AddFolder { path: folder.to_string_lossy().into() }) else { panic!() };
+
+    let offers = |m: &DaemonMsg, want: &[&str]| matches!(m, DaemonMsg::Models { models, model } if model == want[0] && models.iter().map(|m| m.id.as_str()).eq(want.iter().copied()));
+    assert!(matches!(c.request(3, ClientMsg::FindModels), DaemonMsg::Models { models, .. } if models.is_empty()), "never asked");
+    c.wait_event(|m| offers(m, &["opus", "sonnet"]));
+    std::fs::write(&names, "newer opus sonnet").unwrap(); // Claude was updated
+    c.request(4, ClientMsg::FindModels);
+    c.wait_event(|m| offers(m, &["newer", "opus", "sonnet"]));
+
+    let new = |model: &str, chat| ClientMsg::NewSession { folder: f.id, agent: Agent::Claude, title: None, prompt: Some("hi".into()), chat, acp: None, model: Some(model.into()), cols: 80, rows: 24 };
+    let logged = |want: &str| {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while !std::fs::read_to_string(&log).unwrap_or_default().contains(want) {
+            assert!(std::time::Instant::now() < end, "no {want:?} in {:?}", std::fs::read_to_string(&log));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    assert!(matches!(c.request(5, new("gone", true)), DaemonMsg::Error { .. }), "only one it offers");
+    let DaemonMsg::SessionChanged { session } = c.request(6, new("sonnet", true)) else { panic!("no chat") };
+    logged("set sonnet\nuser\n");
+    c.request(7, ClientMsg::ChatAttach { session: session.id });
+    c.wait_event(|m| matches!(m, DaemonMsg::ChatInfo { info, .. } if info.model == "sonnet"));
+    assert!(offers(&c.request(8, ClientMsg::FindModels), &["newer", "opus", "sonnet"]), "one chat's pick isn't Claude's default");
+    assert!(matches!(c.request(9, new("sonnet", false)), DaemonMsg::SessionChanged { .. }));
+    logged("--model=sonnet");
+}
+
 #[test]
 fn an_acp_agent_signs_in_chats_asks_and_resumes() {
     let base = std::env::temp_dir().join(format!("nightkite-acp-{}", std::process::id()));
@@ -925,10 +984,10 @@ fn an_acp_agent_signs_in_chats_asks_and_resumes() {
     // Yours, by its command; a name it can't take gets a free one.
     let DaemonMsg::Agents { agents } = c.request(2, ClientMsg::AddAgent { name: "Fake".into(), command: fake.to_string_lossy().into() }) else { panic!() };
     assert_eq!(agents.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["antigravity", "gemini", "copilot", "opencode", "fake"]);
-    assert!(matches!(c.request(3, ClientMsg::NewSession { folder: f.id, agent: Agent::Acp, title: None, prompt: None, chat: false, acp: Some("nope".into()), cols: 80, rows: 24 }), DaemonMsg::Error { .. }), "only one that's set up");
+    assert!(matches!(c.request(3, ClientMsg::NewSession { folder: f.id, agent: Agent::Acp, title: None, prompt: None, chat: false, acp: Some("nope".into()), model: None, cols: 80, rows: 24 }), DaemonMsg::Error { .. }), "only one that's set up");
 
     // Not signed in: it says so, and how.
-    let new = ClientMsg::NewSession { folder: f.id, agent: Agent::Acp, title: None, prompt: Some("run the tests".into()), chat: false, acp: Some("fake".into()), cols: 80, rows: 24 };
+    let new = ClientMsg::NewSession { folder: f.id, agent: Agent::Acp, title: None, prompt: Some("run the tests".into()), chat: false, acp: Some("fake".into()), model: None, cols: 80, rows: 24 };
     let DaemonMsg::SessionChanged { session: s } = c.request(4, new) else { panic!("no session") };
     assert!(s.chat && s.agent == Agent::Acp && s.acp.as_deref() == Some("fake"), "always a chat: {s:?}");
     assert_eq!(c.request(5, ClientMsg::ChatAttach { session: s.id.clone() }), DaemonMsg::Done);

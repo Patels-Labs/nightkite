@@ -3,7 +3,7 @@ import Foundation
 
 /// Swift side of `core/night-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 21
+    public static let protocolVersion: UInt32 = 22
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -363,9 +363,11 @@ public enum ClientMsg: Sendable, Equatable {
     case addFolder(path: String)
     case removeFolder(id: UInt32)
     /// `acp`: for `.acp`, which agent (an `AcpAgent` id).
-    case newSession(folder: UInt32, agent: Agent, title: String? = nil, prompt: String? = nil, chat: Bool = false, acp: String? = nil, cols: UInt16, rows: UInt16)
+    case newSession(folder: UInt32, agent: Agent, title: String? = nil, prompt: String? = nil, chat: Bool = false, acp: String? = nil, model: String? = nil, cols: UInt16, rows: UInt16)
     /// Look for the ACP agents again. Replies, and sends to all, `agents`.
     case findAgents
+    /// Asks the installed Claude for its models again; `models` is the reply, and an event if they changed.
+    case findModels
     /// Add an ACP agent by name and the line that starts it in ACP mode. Replies `agents`.
     case addAgent(name: String, command: String)
     /// Remove an ACP agent you added. Replies `agents`.
@@ -415,10 +417,11 @@ public enum ClientMsg: Sendable, Equatable {
         case let .moveFolder(id, path): ["type": "moveFolder", "id": id, "path": path]
         case let .addFolder(path): ["type": "addFolder", "path": path]
         case let .removeFolder(id): ["type": "removeFolder", "id": id]
-        case let .newSession(folder, agent, title, prompt, chat, acp, cols, rows):
+        case let .newSession(folder, agent, title, prompt, chat, acp, model, cols, rows):
             ["type": "newSession", "folder": folder, "agent": agent.rawValue, "title": title as Any? ?? null, "prompt": prompt as Any? ?? null,
-             "chat": chat, "acp": acp as Any? ?? null, "cols": cols, "rows": rows]
+             "chat": chat, "acp": acp as Any? ?? null, "model": model as Any? ?? null, "cols": cols, "rows": rows]
         case .findAgents: ["type": "findAgents"]
+        case .findModels: ["type": "findModels"]
         case let .addAgent(name, command): ["type": "addAgent", "name": name, "command": command]
         case let .removeAgent(id): ["type": "removeAgent", "id": id]
         case let .resumeSession(id, cols, rows): ["type": "resumeSession", "id": id, "cols": cols, "rows": rows]
@@ -547,6 +550,8 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case prefs(archiveAfter: UInt32, agentPaths: [Agent: String], newMode: String)
     /// The ACP agents Nightkite can start.
     case agents([AcpAgent])
+    /// The models Claude offers, and the one its default stands for.
+    case models([ChatChoice], model: String)
     /// Claude's rate limits as last reported; `updated` 0 with none: never yet.
     case limits([Limit], updated: UInt64)
     /// Relay's state. `port`: nil while devices can't connect.
@@ -560,7 +565,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case relayPairing(name: String, digits: String)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, item, at, text, info, lines, query, hits, archived, archiveAfter, agentPaths, newMode, agents, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem }
+    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, item, at, text, info, lines, query, hits, archived, archiveAfter, agentPaths, newMode, agents, models, model, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -594,6 +599,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
                           agentPaths: Dictionary(uniqueKeysWithValues: paths.compactMap { k, v in Agent(rawValue: k).map { ($0, v) } }),
                           newMode: try c.decodeIfPresent(String.self, forKey: .newMode) ?? "")
         case "agents": self = .agents(try c.decode([AcpAgent].self, forKey: .agents))
+        case "models": self = .models(try c.decode([ChatChoice].self, forKey: .models), model: try c.decode(String.self, forKey: .model))
         case "found":
             self = .found(query: try c.decode(String.self, forKey: .query), archived: try c.decodeIfPresent(Bool.self, forKey: .archived),
                           hits: try c.decode([SearchHit].self, forKey: .hits))

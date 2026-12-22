@@ -77,6 +77,8 @@ struct Daemon {
     /// A quick look at what Claude offers was made (once per daemon: a failed one isn't tried again). Its answer is
     /// saved (`offers_file`), so the next daemon's chats have their controls at once, and checked again each time.
     probing: bool,
+    /// Claude has said what it offers since this daemon started.
+    probed: bool,
     find_again: bool,
 }
 
@@ -108,6 +110,7 @@ impl Daemon {
             finding_agents: false,
             offers: std::fs::read(offers_file(socket)).ok().and_then(|b| serde_json::from_slice(&b).ok()).map(|o| ("claude".into(), o)).into_iter().collect(),
             probing: false,
+            probed: false,
             find_again: false,
             watches: HashMap::new(),
             changed,
@@ -578,6 +581,10 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             let d = daemon.borrow();
             Ok(DaemonMsg::Agents { agents: agents::all(&d.store.acp_agents, &d.agents_found) })
         }
+        ClientMsg::FindModels => {
+            probe_claude(daemon);
+            Ok(models(&daemon.borrow()))
+        }
         ClientMsg::AddAgent { name, command } => {
             {
                 let mut d = daemon.borrow_mut();
@@ -664,7 +671,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             }
             Ok(DaemonMsg::Done)
         }
-        ClientMsg::NewSession { folder, agent, title, prompt, chat, acp, cols, rows } => {
+        ClientMsg::NewSession { folder, agent, title, prompt, chat, acp, model, cols, rows } => {
             let Some(path) = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path)) else {
                 return Err(format!("no folder {folder}"));
             };
@@ -679,11 +686,23 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             };
             // Where Claude hasn't been trusted yet, the terminal asks first (print mode wouldn't).
             let chat = agent == Agent::Acp || (chat && agent == Agent::Claude && chat::trusted(&path));
+            let model = model.filter(|m| agent == Agent::Claude && !m.is_empty());
+            let offers = daemon.borrow().offers.get("claude").cloned().unwrap_or_default();
+            if model.as_ref().is_some_and(|m| m.contains('\0') || (!offers.models.is_empty() && !offers.models.iter().any(|c| &c.id == m))) {
+                return Err("Claude doesn’t offer that model".into());
+            }
             let prompt = prompt.map(|p| p.replace('\0', "")).filter(|p| !p.trim().is_empty());
             let title = title.map(|t| t.replace('\0', "")).filter(|t| !t.trim().is_empty()).or_else(|| prompt.as_deref().map(title_from));
             let id = daemon.borrow_mut().store.new_session(folder, agent, title, acp).id;
             daemon.borrow_mut().store.update(&id, |s| s.chat = chat);
-            let started = launch(daemon, &id, false, prompt.as_deref(), cols, rows, Some((conn, out, attached)));
+            if chat && model.is_some() {
+                // Chosen before it starts, as from the chat's own menu.
+                let mut d = daemon.borrow_mut();
+                let c = d.chats.entry(id.clone()).or_default();
+                c.adopt(&offers);
+                c.choose(model.clone(), None, None, false, true);
+            }
+            let started = launch(daemon, &id, false, prompt.as_deref(), model, cols, rows, Some((conn, out, attached)));
             // It never ran: New Agent shows why, and no dead session is left behind for each try.
             if started.is_err() {
                 delete_session(daemon, &id);
@@ -702,7 +721,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 }
                 // Otherwise its terminal has just exited and isn't removed yet: launch afresh.
             }
-            launch(daemon, &id, true, None, cols, rows, Some((conn, out, attached)))
+            launch(daemon, &id, true, None, None, cols, rows, Some((conn, out, attached)))
         }
         ClientMsg::UpdateSession { id, title, archived } => {
             let session = daemon
@@ -776,7 +795,7 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 }
                 // Ended: start it again with this as its next message.
                 daemon.borrow_mut().chats.entry(session.clone()).or_default().next_images = images;
-                let started = launch(daemon, &session, true, Some(&text), 100, 30, None);
+                let started = launch(daemon, &session, true, Some(&text), None, 100, 30, None);
                 if started.is_err()
                     && let Some(c) = daemon.borrow_mut().chats.get_mut(&session)
                 {
@@ -968,7 +987,7 @@ fn ended(daemon: &Shared, session: &str, id: u32, missing: bool) {
     }
     // Only the process being switched away from starts the other view (a newer one may already run).
     if current && daemon.borrow_mut().relaunch.remove(session) {
-        if let Err(e) = launch(daemon, session, true, None, 100, 30, None) {
+        if let Err(e) = launch(daemon, session, true, None, None, 100, 30, None) {
             eprintln!("nightd: switching {session}: {e}");
         }
     }
@@ -1126,12 +1145,19 @@ fn attach_chat(daemon: &Shared, session: &str, s: &Session, conn: u64, out: &Out
         daemon.borrow_mut().chats.entry(session.to_string()).or_default().adopt(o);
     }
     daemon.borrow_mut().chats.entry(session.to_string()).or_default().follow(session, conn, out.clone());
-    if s.agent == Agent::Claude {
+    if s.agent == Agent::Claude && !daemon.borrow().probed {
         probe_claude(daemon);
     }
 }
 
-/// Asks Claude what it offers (once per daemon): a short-lived process that gets only `initialize`. Its answer goes to
+/// The models Claude offers, as last known.
+fn models(d: &Daemon) -> DaemonMsg {
+    let o = d.offers.get("claude").cloned().unwrap_or_default();
+    DaemonMsg::Models { models: o.models, model: o.model }
+}
+
+/// Asks Claude what it offers (one at a time; at the first chat, and whenever New Agent opens, since Claude may have been
+/// updated): a short-lived process that gets only `initialize`. Its answer goes to
 /// every Claude chat whose own Claude hasn't said, and is saved for the next daemon.
 fn probe_claude(daemon: &Shared) {
     if std::mem::replace(&mut daemon.borrow_mut().probing, true) {
@@ -1151,7 +1177,10 @@ fn probe_claude(daemon: &Shared) {
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .spawn();
-    let Ok(mut child) = child else { return };
+    let Ok(mut child) = child else {
+        daemon.borrow_mut().probing = false;
+        return;
+    };
     let d = daemon.clone();
     tokio::task::spawn_local(async move {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
@@ -1177,7 +1206,10 @@ fn probe_claude(daemon: &Shared) {
         }
         let _ = child.start_kill();
         let mut dm = d.borrow_mut();
+        dm.probing = false;
+        dm.probed = true;
         let Some(o) = probe.offers() else { return };
+        let before = models(&dm);
         if let Ok(b) = serde_json::to_vec(&o)
             && let Err(e) = std::fs::write(offers_file(&dm.socket), b)
         {
@@ -1194,7 +1226,11 @@ fn probe_claude(daemon: &Shared) {
                 }
             }
         }
+        let now = models(&dm);
         drop(dm);
+        if now != before {
+            broadcast(&d, now);
+        }
         for id in touched {
             flush_soon(&d, &id);
         }
@@ -1362,7 +1398,7 @@ fn close(daemon: &Shared, id: u32) {
 /// Runs a session's agent in its folder, through the user's interactive login shell so their PATH and setup
 /// apply (zsh reads `.zshrc`, where most people put PATH, only when interactive).
 #[allow(clippy::too_many_arguments)]
-fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u16, rows: u16, attach_to: Option<(u64, &Out, &mut HashSet<u32>)>) -> Result<DaemonMsg, String> {
+fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, model: Option<String>, cols: u16, rows: u16, attach_to: Option<(u64, &Out, &mut HashSet<u32>)>) -> Result<DaemonMsg, String> {
     let (session, cwd, socket) = {
         let d = daemon.borrow();
         let s = d.store.session(id).cloned().ok_or(format!("no session {id}"))?;
@@ -1401,12 +1437,15 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
         let args = vec!["-l".into(), "-i".into(), "-c".into(), chat::command(&session.id, resume, &mode)];
         start_chat(daemon, &session.id, login_shell(), args, cwd, env, prompt, None)
     } else {
-        let (program, args) = match agent_command(&session, resume, prompt, &mode) {
+        let (program, args) = match agent_command(&session, resume, prompt, model.is_some(), &mode) {
             None => (None, vec![]),
             Some(cmd) => (Some(login_shell()), vec!["-l".into(), "-i".into(), "-c".into(), cmd]),
         };
         if let Some(p) = prompt {
             env.push(("NIGHTKITE_PROMPT".into(), p.to_string()));
+        }
+        if let Some(m) = model {
+            env.push(("NIGHTKITE_MODEL".into(), m));
         }
         if session.agent == Agent::Claude {
             let nightd = std::env::current_exe().map_err(|e| format!("can't find nightd: {e}"))?;
@@ -1475,12 +1514,13 @@ fn launch(daemon: &Shared, id: &str, resume: bool, prompt: Option<&str>, cols: u
 
 /// The command line for an agent session, or None for a plain login shell.
 /// ponytail: Codex resume reopens the newest session; `codex resume <id>` once Nightkite records Codex's own id.
-fn agent_command(s: &Session, resume: bool, prompt: Option<&str>, mode: &str) -> Option<String> {
+fn agent_command(s: &Session, resume: bool, prompt: Option<&str>, model: bool, mode: &str) -> Option<String> {
     // The prompt rides in $NIGHTKITE_PROMPT, so no shell (sh, zsh, fish) parses its text.
     let prompt = if prompt.is_some() { " -- \"$NIGHTKITE_PROMPT\"" } else { "" };
+    let model = if model { " --model=\"$NIGHTKITE_MODEL\"" } else { "" };
     match (s.agent, resume) {
         (Agent::Shell, _) => None,
-        (Agent::Claude, false) => Some(format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --session-id {}{}{prompt}", s.id, chat::mode_flag(mode))),
+        (Agent::Claude, false) => Some(format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --session-id {}{}{model}{prompt}", s.id, chat::mode_flag(mode))),
         (Agent::Claude, true) => Some(format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --resume {}", s.id)),
         (Agent::Codex, false) => Some(format!("exec \"${{NIGHTKITE_CODEX:-codex}}\"{prompt}")),
         (Agent::Codex, true) => Some("exec \"${NIGHTKITE_CODEX:-codex}\" resume --last".into()),
@@ -1528,10 +1568,10 @@ mod tests {
     #[test]
     fn prompts_travel_in_the_environment_and_name_the_session() {
         let s = store::Store::load(std::env::temp_dir().join("never-saved.json")).new_session(1, Agent::Claude, None, None);
-        assert_eq!(agent_command(&s, false, Some("it's $HOME"), "").unwrap(), format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --session-id {} -- \"$NIGHTKITE_PROMPT\"", s.id));
-        assert!(agent_command(&s, false, None, "plan").unwrap().contains(" --permission-mode plan"), "a new session starts in the chosen mode");
-        assert!(!agent_command(&s, false, None, "anything; rm -rf ~").unwrap().contains("permission-mode"), "only known modes reach the shell");
-        assert_eq!(agent_command(&s, true, None, "plan").unwrap(), format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --resume {}", s.id));
+        assert_eq!(agent_command(&s, false, Some("it's $HOME"), false, "").unwrap(), format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --session-id {} -- \"$NIGHTKITE_PROMPT\"", s.id));
+        assert!(agent_command(&s, false, None, false, "plan").unwrap().contains(" --permission-mode plan"), "a new session starts in the chosen mode");
+        assert!(!agent_command(&s, false, None, false, "anything; rm -rf ~").unwrap().contains("permission-mode"), "only known modes reach the shell");
+        assert_eq!(agent_command(&s, true, None, false, "plan").unwrap(), format!("exec \"${{NIGHTKITE_CLAUDE:-claude}}\" --settings \"$NIGHTKITE_SETTINGS\" --resume {}", s.id));
         assert_eq!(title_from("  Fix the login bug\nmore detail"), "Fix the login bug");
         let long = "Add a dark mode toggle to the Settings page using the existing theme tokens please";
         assert_eq!(title_from(long), "Add a dark mode toggle to the Settings page using the…");

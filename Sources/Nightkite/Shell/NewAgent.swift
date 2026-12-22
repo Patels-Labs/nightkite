@@ -25,6 +25,11 @@ private struct NewAgentForm: View {
     /// Which agent: "claude", "codex", "shell", or "acp:<id>" for an ACP agent.
     @AppStorage("newAgent.pick") private var pick = "claude"
     @AppStorage("newAgent.chat") private var chat = true
+    /// Claude's model ("": its default).
+    @AppStorage("newAgent.model") private var model = ""
+
+    /// The model picked, or Claude's default while Claude doesn't offer that one. The saved pick is left alone.
+    private var usableModel: String { daemon.models.contains { $0.id == model } ? model : "" }
 
     /// The pick, or Claude Code while an ACP agent it names isn't there (removed, or not installed). The saved
     /// pick is left alone: the agent list may simply not have arrived yet.
@@ -66,6 +71,12 @@ private struct NewAgentForm: View {
                                     chosen: chat ? "chat" : "terminal") { chat = $0 == "chat" }
                             .fixedSize()
                     }
+                    row("Model") {
+                        MenuPicker("Model",
+                                   options: [.init(id: "", name: "Claude’s default", detail: daemon.models.first { $0.id == daemon.defaultModel }?.name ?? "As set in Claude Code")]
+                                       + daemon.models.map { .init(id: $0.id, name: $0.name, detail: $0.detail) },
+                                   chosen: usableModel) { model = $0 }
+                    }
                 }
                 row("Folder") {
                     MenuPicker("Folder", options: daemon.folders.map { .init(id: "\($0.id)", name: $0.name, detail: ($0.path as NSString).abbreviatingWithTildeInPath) },
@@ -93,6 +104,7 @@ private struct NewAgentForm: View {
         .nightText(.body)
         .padding(Space.s16)
         .frame(width: 420)
+        .task { await daemon.request(.findModels) }
         .onAppear {
             folder = workspace.newAgentFolder
                 ?? daemon.sessions.first { $0.id == workspace.selected }?.folder
@@ -149,7 +161,8 @@ private struct NewAgentForm: View {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             let reply = await daemon.request(.newSession(folder: folder, agent: agent, prompt: text.isEmpty || agent == .shell ? nil : text,
-                                                         chat: (agent == .claude && chat) || agent == .acp, acp: acp?.id, cols: 100, rows: 30))
+                                                         chat: (agent == .claude && chat) || agent == .acp, acp: acp?.id,
+                                                         model: agent == .claude && !usableModel.isEmpty ? usableModel : nil, cols: 100, rows: 30))
             starting = false
             switch reply {
             case let .sessionChanged(s):
