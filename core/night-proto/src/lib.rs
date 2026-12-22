@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 21; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 22; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -119,6 +119,9 @@ pub enum ClientMsg {
     SetAgentPath { agent: Agent, path: Option<String> },
     /// Looks for the ACP agents again (one may have been installed). Replies, and sends to all, `Agents`.
     FindAgents,
+    /// Asks the installed Claude which models it offers. Replies `Models` as last known (empty: never asked), then sends
+    /// it to all if its answer differs. From the Mac only.
+    FindModels,
     /// Adds an ACP agent by name and the command line that starts it in ACP mode. From the Mac only.
     AddAgent { name: String, command: String },
     /// Removes an ACP agent you added. From the Mac only.
@@ -152,6 +155,9 @@ pub enum ClientMsg {
         /// For `Agent::Acp`: which one (an `AcpAgent` id).
         #[serde(default)]
         acp: Option<String>,
+        /// For `Agent::Claude`: the model it starts with, one from `Models` (None: Claude's own default).
+        #[serde(default)]
+        model: Option<String>,
         cols: u16,
         rows: u16,
     },
@@ -272,6 +278,8 @@ pub enum DaemonMsg {
     },
     /// The ACP agents Nightkite can start, those it knows and those you added: sent on `Subscribe` and when it changes.
     Agents { agents: Vec<AcpAgent> },
+    /// The models Claude offers; `model`: the one its default stands for.
+    Models { models: Vec<ChatChoice>, model: String },
     /// The daemon's settings: sent on `Subscribe` (not necessarily after its `State`), and to every subscriber when
     /// one changes.
     Prefs {

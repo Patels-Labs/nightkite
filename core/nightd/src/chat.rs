@@ -67,6 +67,8 @@ pub struct Chat {
     thinking: Option<(u32, u64)>,
     /// The model's name as people know it ("Opus 5.5"), for the end of a turn.
     model_name: String,
+    /// The model Claude's default stands for, whatever this chat uses.
+    default_model: String,
     /// Claude's models: its id for a model (`claude-opus-5-5`) → (Nightkite's choice id, name, effort levels).
     resolved: Vec<(String, String, String, Vec<String>)>,
     /// Slash commands Nightkite sent itself (`/effort`): their reply and end are kept out of the conversation.
@@ -512,7 +514,7 @@ impl Chat {
         let mode = r["current_permission_mode"].as_str().map(str::to_string);
         // Until Claude says which model answers, the one its default stands for (so the app shows "Opus 5.5", not "Default").
         let default_model = list.iter().find(|m| m["value"] == "default").and_then(|d| d["resolvedModel"].as_str())
-            .and_then(|r| self.resolved.iter().find(|x| x.0 == r)).map(|x| (x.1.clone(), x.2.clone()));
+            .and_then(|r| self.resolved.iter().find(|x| x.0 == r)).map(|x| x.1.clone());
         self.set_info(|i| {
             i.models = models;
             i.efforts = efforts;
@@ -520,17 +522,15 @@ impl Chat {
             i.commands = commands;
             i.images = true;
             if let Some(m) = mode.filter(|_| i.mode.is_empty()) { i.mode = m }
-            if let Some((id, _)) = default_model.clone().filter(|_| i.model.is_empty()) { i.model = id }
+            if let Some(id) = default_model.clone().filter(|_| i.model.is_empty()) { i.model = id }
         });
-        if let Some((id, name)) = default_model.filter(|_| self.model_name.is_empty()) {
-            self.model_name = name;
-            self.efforts_for(&id);
-        }
-        if !self.model_name.is_empty() || self.info.model.is_empty() {
-            return;
-        }
+        self.default_model = default_model.unwrap_or_default();
+        // The model it runs: the default, or the one chosen before it started.
         let m = self.info.model.clone();
-        self.model_name = self.info.models.iter().find(|c| c.id == m).map(|c| c.name.clone()).unwrap_or_default();
+        self.efforts_for(&m);
+        if self.model_name.is_empty() {
+            self.model_name = self.resolved.iter().find(|r| r.1 == m).map(|r| r.2.clone()).unwrap_or_default();
+        }
     }
 
     /// Claude says which model answers (`claude-opus-5-5`): the choice it is, and its name.
@@ -591,7 +591,7 @@ impl Chat {
     /// What it offers (not what's chosen here, nor this context).
     pub fn offers(&self) -> Option<ChatInfo> {
         (!self.info.models.is_empty() || !self.info.commands.is_empty()).then(|| ChatInfo {
-            model: self.info.model.clone(),
+            model: if self.default_model.is_empty() { self.info.model.clone() } else { self.default_model.clone() },
             models: self.info.models.clone(),
             efforts: self.info.efforts.clone(),
             modes: self.info.modes.clone(),

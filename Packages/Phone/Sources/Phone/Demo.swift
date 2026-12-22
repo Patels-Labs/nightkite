@@ -85,7 +85,7 @@ import Shuttle
             var i = remote.chatInfo[session] ?? ChatInfo()
             i.model = model ?? i.model; i.effort = effort ?? i.effort; i.mode = mode ?? i.mode
             remote.apply(.chatInfo(session: session, info: i))
-        case let .newSession(folder, agent, title, prompt, chat, _, _, _):
+        case let .newSession(folder, agent, title, prompt, chat, _, _, _, _):
             next += 1
             let id = "demo-\(next)", now = UInt64(Date.now.timeIntervalSince1970)
             let s = Self.session(id, folder, title ?? prompt.map { String($0.prefix(48)) } ?? "New agent", "idle", "", created: now, agent: agent)
