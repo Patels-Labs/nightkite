@@ -358,8 +358,9 @@ private func graph(_ lines: String...) -> CommitGraph {
     #expect(read("|a|\\||\n|:-|-:|\n|1||\n```\n|x|\n```") == [.table([["a", "|"], ["1", ""]]), .words("```\n|x|\n```")])
     #expect(read("> [!NOTE]\n> x") == [.words("> **Note**\n> x")])
     // Whatever it's made of, it's read in time to its length and nests only so far.
-    #expect(read(String(repeating: "![", count: 60_000) + "](").count == 1)
+    #expect(read(String(repeating: "![", count: 60_000) + "](").count < 50)
+    #expect(read(String(repeating: "é", count: 60_000)).allSatisfy { if case let .words(w) = $0 { w.count <= 3000 } else { false } })
     #expect(read(String(repeating: "|a", count: 30_000)) == [.table([Array(repeating: "a", count: 30)])])
     #expect(read(String(repeating: "- a\n", count: 16_000)).allSatisfy { if case let .words(w) = $0 { w.utf8.count < 7000 } else { false } })
-    for s in ["<details>", "![", "<a <a ", "`", "<!--", "<b", "[![a](", "<a href='x'>", "|\n"] { #expect(read(String(repeating: s, count: 200_000 / s.count)).count < 10) }
+    for s in ["<details>", "![", "<a <a ", "`", "<!--", "<b", "[![a](", "<a href='x'>", "|\n"] { #expect(read(String(repeating: s, count: 200_000 / s.count)).count < 100) }
 }

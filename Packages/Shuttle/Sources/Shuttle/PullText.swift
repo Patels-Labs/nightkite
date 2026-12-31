@@ -182,6 +182,14 @@ public indirect enum PullText: Equatable, Sendable {
                 // Long writing comes in pieces, broken between paragraphs, so a view can draw only those in sight.
                 if !code, size > 600, words.last?.isEmpty == true, !t.isEmpty, l.first != " ", t.first != "#" { end() }
                 if !code, size > 6000, !t.isEmpty { end() }  // nobody writes a paragraph that long, but anybody could
+                var l = l
+                while !code, fence == nil, l.utf8.count > 6000 {
+                    let at = l.index(l.startIndex, offsetBy: 3000, limitedBy: l.endIndex) ?? l.endIndex, space = l[..<at].lastIndex(of: " ") ?? at
+                    let cut = space == l.startIndex ? at : space
+                    words.append(l[..<cut])
+                    end()
+                    l = l[cut...]
+                }
                 words.append(l)
                 size += l.utf8.count + 20
                 continue

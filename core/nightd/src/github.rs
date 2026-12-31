@@ -47,6 +47,10 @@ pub struct Repo {
 impl Repo {
     pub fn at(page: &str) -> Option<Repo> {
         let (owner, name) = page.strip_prefix("https://github.com/")?.split_once('/')?;
+        // Only what GitHub allows in a name: they come from the folder's own settings, and go on a command line.
+        if [owner, name].iter().any(|n| n.trim_matches('.').is_empty() || !n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))) {
+            return None;
+        }
         Some(Repo { owner: owner.into(), name: name.into() })
     }
 
@@ -87,7 +91,7 @@ async fn api(gh: &Gh, args: &[&str]) -> Result<Value, Problem> {
         r => return r,
     }
     let mut shell = tokio::process::Command::new(&gh.shell);
-    let words: Vec<String> = [gh.path.as_str(), "api", "--hostname", "github.com"].iter().chain(args).map(|a| format!("'{}'", a.replace('\'', r"'\''"))).collect();
+    let words: Vec<String> = [gh.path.as_str(), "api", "--hostname", "github.com"].iter().chain(args).map(|a| crate::chat::acp::shell_quote(a)).collect();
     shell.args(["-l", "-i", "-c", &format!("exec {}", words.join(" "))]);
     run(shell, &[]).await
 }
@@ -534,5 +538,8 @@ mod tests {
         assert!(explain(Some(1), "error connecting to api.github.com").text.starts_with("Couldn’t reach GitHub"));
         assert_eq!(explain(Some(1), "gh: Something else").text, "Something else");
         assert_eq!(Repo::at("https://github.com/o/r"), Some(Repo { owner: "o".into(), name: "r".into() }));
+        for bad in ["o/r'; id", "o/$(id)", "o/..", "o/a/b", "/r", "o/r\\'"] {
+            assert_eq!(Repo::at(&format!("https://github.com/{bad}")), None, "{bad}");
+        }
     }
 }

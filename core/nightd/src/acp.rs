@@ -594,7 +594,7 @@ fn tool_arg(u: &Value) -> String {
 }
 
 /// A word as the shell reads it back unchanged: bare when it's plain, else in single quotes.
-fn shell_quote(s: &str) -> String {
+pub fn shell_quote(s: &str) -> String {
     if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:@%+,".contains(c)) {
         s.to_string()
     } else {
