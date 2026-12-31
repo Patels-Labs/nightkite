@@ -75,7 +75,7 @@ struct Daemon {
     /// Looking for them now (one login shell at a time), and whether to look again after (the list changed).
     finding_agents: bool,
     /// Where GitHub's `gh` is, once found.
-    gh: Option<String>,
+    gh: Option<github::Gh>,
     /// The files of pull requests someone has open, by the commit and base they were read at: their diffs come with them.
     pulls: HashMap<(github::Repo, u32), (String, Rc<github::Files>)>,
     /// What each kind of chat agent offers ("claude", or an ACP agent's id), from its last chat or a quick look.
@@ -133,7 +133,7 @@ impl Daemon {
             procs: HashMap::new(),
             relaunch: HashSet::new(),
             login: HashSet::new(),
-            gh: std::env::var("NIGHTKITE_GH").ok(),
+            gh: std::env::var("NIGHTKITE_GH").ok().map(|path| github::Gh { path, shell: login_shell() }),
             pulls: HashMap::new(),
             edits: HashMap::new(),
             turns: HashMap::new(),
@@ -1749,7 +1749,7 @@ fn read_git<T: Send + 'static>(daemon: &Shared, folder: u32, out: &Out, read: im
 }
 
 /// Asks GitHub about the folder's repository, off the event loop, and sends what `say` makes of the answer.
-fn ask_github<T: 'static>(daemon: &Shared, folder: u32, out: &Out, ask: impl AsyncFnOnce(String, github::Repo, Shared) -> Result<T, github::Problem> + 'static,
+fn ask_github<T: 'static>(daemon: &Shared, folder: u32, out: &Out, ask: impl AsyncFnOnce(github::Gh, github::Repo, Shared) -> Result<T, github::Problem> + 'static,
                           say: impl FnOnce(Result<T, github::Problem>) -> DaemonMsg + 'static) {
     let root = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path));
     let (daemon, out) = (daemon.clone(), out.clone());
@@ -1761,7 +1761,8 @@ fn ask_github<T: 'static>(daemon: &Shared, folder: u32, out: &Out, ask: impl Asy
             let gh = match known {
                 Some(gh) => gh,
                 None => {
-                    let gh = agents::locate(login_shell(), vec!["gh".into()]).await.remove("gh").flatten().ok_or_else(github::missing)?;
+                    let path = agents::locate(login_shell(), vec!["gh".into()]).await.remove("gh").flatten().ok_or_else(github::missing)?;
+                    let gh = github::Gh { path, shell: login_shell() };
                     daemon.borrow_mut().gh = Some(gh.clone());
                     gh
                 }
@@ -1779,7 +1780,7 @@ fn ask_github<T: 'static>(daemon: &Shared, folder: u32, out: &Out, ask: impl Asy
 }
 
 /// A pull request's files at a commit, from memory when they were read already. `base`: the branch it's against, when known.
-async fn pull_files(daemon: &Shared, gh: &str, repo: github::Repo, number: u32, hash: &str, base: Option<&str>) -> Result<Rc<github::Files>, github::Problem> {
+async fn pull_files(daemon: &Shared, gh: &github::Gh, repo: github::Repo, number: u32, hash: &str, base: Option<&str>) -> Result<Rc<github::Files>, github::Problem> {
     let key = (repo, number);
     if let Some((at, f)) = daemon.borrow().pulls.get(&key)
         && at.split_once(' ').is_some_and(|(h, b)| h == hash && base.is_none_or(|base| base == b))
@@ -1787,6 +1788,10 @@ async fn pull_files(daemon: &Shared, gh: &str, repo: github::Repo, number: u32, 
         return Ok(f.clone());
     }
     let f = Rc::new(github::files(gh, &key.0, number).await?);
+    // GitHub gives the files as they are now, which after a push aren't this commit's.
+    if github::head(gh, &key.0, number).await? != hash {
+        return Err(github::Problem { need: None, text: "The pull request has just changed. Update it to see its files.".into() });
+    }
     let mut d = daemon.borrow_mut();
     // A diff can be megabytes: only the few looked at last.
     if d.pulls.len() >= 4 && !d.pulls.contains_key(&key) {

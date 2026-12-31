@@ -349,11 +349,17 @@ private func graph(_ lines: String...) -> CommitGraph {
     #expect(read("[![alt](https://x.y/a.png)](https://z)") == [.image(alt: "alt", url: u)])
     #expect(read(#"<a href="https://z"><img alt="alt" src="https://x.y/a.png"></a>"#) == [.image(alt: "alt", url: u)])
     #expect(read(#"See <a href="https://z">this</a>, Vec<T> & <b>bold</b>"#) == [.words("See [this](https://z), Vec<T> & **bold**")])
+    let long = String(repeating: "a", count: 700)
+    #expect(read("\(long)\n\nb\n\n# c") == [.words(long), .words("b\n\n# c")])
+    #expect(read("```\n\(long)\n\nb\n\n```\n- c\n  d") == [.words("```\n\(long)\n\nb\n\n```\n- c\n  d")])
     #expect(read("![x](file:///etc/passwd)![x](http://x.y/a.png)").isEmpty)
     #expect(read("<details>\n<summary>More</summary>\n\n```\n</details> <!--\n```\nIn\n</details>\nOut") == [.fold(title: "More", [.words("```\n</details> <!--\n```\nIn")]), .words("Out")])
     #expect(read("Hi\n| a | b |\n|---|---|\nEnd") == [.words("Hi"), .table([["a", "b"]]), .words("End")])
     #expect(read("|a|\\||\n|:-|-:|\n|1||\n```\n|x|\n```") == [.table([["a", "|"], ["1", ""]]), .words("```\n|x|\n```")])
     #expect(read("> [!NOTE]\n> x") == [.words("> **Note**\n> x")])
     // Whatever it's made of, it's read in time to its length and nests only so far.
+    #expect(read(String(repeating: "![", count: 60_000) + "](").count == 1)
+    #expect(read(String(repeating: "|a", count: 30_000)) == [.table([Array(repeating: "a", count: 30)])])
+    #expect(read(String(repeating: "- a\n", count: 16_000)).allSatisfy { if case let .words(w) = $0 { w.utf8.count < 7000 } else { false } })
     for s in ["<details>", "![", "<a <a ", "`", "<!--", "<b", "[![a](", "<a href='x'>", "|\n"] { #expect(read(String(repeating: s, count: 200_000 / s.count)).count < 10) }
 }

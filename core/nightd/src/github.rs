@@ -14,6 +14,7 @@ use crate::files;
 const MAX_BODY: usize = 200_000;
 const MAX_COMMENT: usize = 50_000;
 const MAX_COMMENTS: usize = 350_000;
+const MAX_THREAD: usize = 150_000;
 const MAX_FILE_BYTES: usize = 250_000;
 /// GitHub gives a pull request's files by the hundred.
 const MAX_FILE_PAGES: usize = 10;
@@ -66,16 +67,37 @@ impl Files {
         let Some(i) = self.list.iter().position(|f| f.path == path) else { return (vec!["The pull request doesn’t change this file any more.".into()], false) };
         match &self.patches[i] {
             Some(p) => files::hunks(p.as_bytes()),
-            None if self.list[i].added.is_none() => (vec!["Binary file".into()], false),
+            None if self.list[i].added.is_none() => (vec!["No text to show: it’s a binary file, or only its permissions changed.".into()], false),
             None => (vec![], self.list[i].added != Some(0) || self.list[i].removed != Some(0)),  // GitHub leaves out one it finds too long
         }
     }
 }
 
-/// Runs `gh api`, with its own extras (telemetry, looking for updates, asking questions) off.
-async fn api(gh: &str, args: &[&str]) -> Result<Value, Problem> {
-    let out = tokio::process::Command::new(gh)
-        .args(["api", "--hostname", "github.com"])
+/// GitHub's tool. Run by itself; or, when it isn't signed in that way, in the shell agents start in, whose settings may
+/// be what signs it in. That one stays between them: what the shell sets isn't read.
+#[derive(Debug, Clone)]
+pub struct Gh {
+    pub path: String,
+    pub shell: String,
+}
+
+async fn api(gh: &Gh, args: &[&str]) -> Result<Value, Problem> {
+    match run(tokio::process::Command::new(&gh.path), args).await {
+        Err(p) if p.need == Some(GhNeed::SignIn) => {}
+        r => return r,
+    }
+    let mut shell = tokio::process::Command::new(&gh.shell);
+    let words: Vec<String> = [gh.path.as_str(), "api", "--hostname", "github.com"].iter().chain(args).map(|a| format!("'{}'", a.replace('\'', r"'\''"))).collect();
+    shell.args(["-l", "-i", "-c", &format!("exec {}", words.join(" "))]);
+    run(shell, &[]).await
+}
+
+/// Runs `gh api` with its own extras (telemetry, looking for updates, asking questions) off. Without `args`, `gh` has them already.
+async fn run(mut gh: tokio::process::Command, args: &[&str]) -> Result<Value, Problem> {
+    if !args.is_empty() {
+        gh.args(["api", "--hostname", "github.com"]);
+    }
+    let out = gh
         .args(args)
         .envs([("GH_TELEMETRY", "0"), ("GH_NO_UPDATE_NOTIFIER", "1"), ("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1"), ("GH_PROMPT_DISABLED", "1"), ("GH_PAGER", "cat"), ("NO_COLOR", "1")])
         .env_remove("GH_DEBUG")
@@ -89,12 +111,17 @@ async fn api(gh: &str, args: &[&str]) -> Result<Value, Problem> {
         Ok(Err(e)) => return Err(problem(&e.to_string())),
         Ok(Ok(o)) => o,
     };
-    let answer = serde_json::from_slice::<Value>(&out.stdout).ok();
-    // GraphQL can answer and complain at once, about a part you may not see: what it did answer is worth having.
+    // On the last line: a shell can have printed something of its own first.
+    let answer = out.stdout.trim_ascii().rsplit(|b| *b == b'\n').next().and_then(|l| serde_json::from_slice::<Value>(l).ok());
+    // GraphQL can answer and complain at once, about a part you may not see. Whoever asked looks for what they need.
     if let Some(a) = answer && (out.status.success() || a["data"]["repository"].is_object()) {
         return Ok(a);
     }
     Err(explain(out.status.code(), &String::from_utf8_lossy(&out.stderr)))
+}
+
+fn partial() -> Problem {
+    problem("GitHub didn’t answer in full. Try again in a moment.")
 }
 
 fn explain(code: Option<i32>, stderr: &str) -> Problem {
@@ -132,8 +159,8 @@ const ONE: &str = "query($owner:String!,$name:String!,$number:Int!){viewer{login
 headRefOid createdAt body \
 commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{login}}}}} \
 comments(last:50){totalCount nodes{author{login} createdAt body isMinimized}} \
-reviews(last:50){totalCount nodes{author{login} submittedAt state body}} \
-reviewThreads(last:50){totalCount nodes{isResolved isOutdated path line originalLine diffSide comments(first:20){nodes{author{login} createdAt body}}}} \
+reviews(last:50){totalCount nodes{author{login} submittedAt state body isMinimized}} \
+reviewThreads(last:50){totalCount nodes{isResolved isOutdated path line originalLine diffSide comments(first:30){totalCount nodes{author{login} createdAt body isMinimized}}}} \
 head:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename \
 ... on CheckRun{name status conclusion startedAt completedAt detailsUrl title checkSuite{workflowRun{workflow{name}}}} \
 ... on StatusContext{context state description targetUrl}}}}}}}}}}";
@@ -144,17 +171,21 @@ pub struct List {
     pub pulls: Vec<Pull>,
 }
 
-pub async fn list(gh: &str, repo: &Repo, now: u64) -> Result<List, Problem> {
+pub async fn list(gh: &Gh, repo: &Repo, now: u64) -> Result<List, Problem> {
     let Repo { owner, name } = repo;
     let find = |who: &str| format!("repo:{owner}/{name} is:pr is:open {who}:@me");
     // -f, not -F: that one turns `true` or `12` into something other than a name, and `@x` into a file's contents.
     let a = api(gh, &["graphql", "-f", &format!("owner={owner}"), "-f", &format!("name={name}"), "-f", &format!("mine={}", find("author")), "-f", &format!("asked={}", find("review-requested")),
                       "-f", &format!("query={LIST} {ROW}")]).await?;
-    Ok(read_list(&a, now))
+    read_list(&a, now).ok_or_else(partial)
 }
 
-fn read_list(a: &Value, now: u64) -> List {
+/// None if a part is missing, which would read as there being none.
+fn read_list(a: &Value, now: u64) -> Option<List> {
     let d = &a["data"];
+    if [&d["asked"], &d["mine"], &d["repository"]["open"], &d["repository"]["merged"]].iter().any(|n| !n["nodes"].is_array()) {
+        return None;
+    }
     let mut pulls: Vec<Pull> = Vec::new();
     for (nodes, asked) in [(&d["asked"], true), (&d["mine"], false), (&d["repository"]["open"], false), (&d["repository"]["merged"], false)] {
         for p in each(&nodes["nodes"]).filter_map(|p| row(p, asked)) {
@@ -164,19 +195,27 @@ fn read_list(a: &Value, now: u64) -> List {
         }
     }
     pulls.sort_by_key(|p| std::cmp::Reverse((p.at, p.number)));
-    List { me: text(&d["viewer"]["login"]), open: num(&d["repository"]["open"]["totalCount"]), pulls }
+    Some(List { me: text(&d["viewer"]["login"]), open: num(&d["repository"]["open"]["totalCount"]), pulls })
 }
 
 /// A pull request without its files, which `files` reads: `number` can't be one of an issue's.
-pub async fn read(gh: &str, repo: &Repo, number: u32) -> Result<(String, PullDetail), Problem> {
+pub async fn read(gh: &Gh, repo: &Repo, number: u32) -> Result<(String, PullDetail), Problem> {
     let Repo { owner, name } = repo;
     let a = api(gh, &["graphql", "-f", &format!("owner={owner}"), "-f", &format!("name={name}"), "-F", &format!("number={number}"), "-f", &format!("query={ONE} {ROW}")]).await?;
-    let d = detail(&a["data"]["repository"]["pullRequest"]).ok_or(explain(None, "Could not resolve to a PullRequest"))?;
+    let d = detail(&a["data"]["repository"]["pullRequest"]).ok_or_else(|| match each(&a["errors"]).any(|e| e["type"] == "NOT_FOUND") {
+        true => explain(None, "Could not resolve to a PullRequest"),
+        false => partial(),
+    })?;
     Ok((text(&a["data"]["viewer"]["login"]), d))
 }
 
+/// Its latest commit.
+pub async fn head(gh: &Gh, repo: &Repo, number: u32) -> Result<String, Problem> {
+    Ok(text(&api(gh, &[&format!("repos/{}/{}/pulls/{number}", repo.owner, repo.name)]).await?["head"]["sha"]))
+}
+
 /// Every file it changes, with their diffs.
-pub async fn files(gh: &str, repo: &Repo, number: u32) -> Result<Files, Problem> {
+pub async fn files(gh: &Gh, repo: &Repo, number: u32) -> Result<Files, Problem> {
     let mut f = Files { list: vec![], truncated: false, patches: vec![] };
     let mut bytes = 0;
     for page in 1..=MAX_FILE_PAGES {
@@ -281,7 +320,7 @@ fn detail(p: &Value) -> Option<PullDetail> {
     // One hidden as spam or off topic stays hidden.
     comments.extend(each(&p["comments"]["nodes"]).filter(|c| c["isMinimized"] != true).map(|c| comment(c, &c["createdAt"])));
     // A review with neither words nor a verdict only holds the threads, which come next; a pending one isn't posted.
-    comments.extend(each(&p["reviews"]["nodes"]).filter(|r| r["state"] != "PENDING").filter_map(|r| {
+    comments.extend(each(&p["reviews"]["nodes"]).filter(|r| r["state"] != "PENDING" && r["isMinimized"] != true).filter_map(|r| {
         let verdict = match r["state"].as_str() {
             Some("APPROVED") => Some(Verdict::Approved),
             Some("CHANGES_REQUESTED") => Some(Verdict::Changes),
@@ -291,15 +330,24 @@ fn detail(p: &Value) -> Option<PullDetail> {
         (verdict.is_some() || !c.body.trim().is_empty()).then_some(c)
     }));
     comments.extend(each(&p["reviewThreads"]["nodes"]).filter_map(|t| {
-        let mut said = each(&t["comments"]["nodes"]);
+        let mut said = each(&t["comments"]["nodes"]).filter(|c| c["isMinimized"] != true);
         let first = said.next()?;
+        let mut replies: Vec<PullReply> = said.map(|c| PullReply { author: login(&c["author"]), at: unix(&c["createdAt"]).unwrap_or(0), body: cut(&text(&c["body"]), MAX_COMMENT) }).collect();
+        let mut bytes = 0;
+        let fit = replies.iter().take_while(|r| {
+            bytes += serde_json::to_string(r).map_or(0, |j| j.len()) + 1;
+            bytes <= MAX_THREAD
+        }).count();
+        let more = num(&t["comments"]["totalCount"]).saturating_sub(each(&t["comments"]["nodes"]).count() as u32) + (replies.len() - fit) as u32;
+        replies.truncate(fit);
         Some(PullComment {
             path: t["path"].as_str().map(String::from),
             line: t["line"].as_u64().or(t["originalLine"].as_u64()).map(|n| n as u32),
             old: t["diffSide"] == "LEFT",
             outdated: t["isOutdated"] == true,
             resolved: t["isResolved"] == true,
-            replies: said.map(|c| PullReply { author: login(&c["author"]), at: unix(&c["createdAt"]).unwrap_or(0), body: cut(&text(&c["body"]), MAX_COMMENT) }).collect(),
+            replies,
+            more,
             ..comment(first, &first["createdAt"])
         })
     }));
@@ -331,11 +379,11 @@ fn detail(p: &Value) -> Option<PullDetail> {
 }
 
 fn comment(c: &Value, at: &Value) -> PullComment {
-    PullComment { author: login(&c["author"]), at: unix(at).unwrap_or(0), body: cut(&text(&c["body"]), MAX_COMMENT), verdict: None, path: None, line: None, old: false, outdated: false, resolved: false, replies: vec![] }
+    PullComment { author: login(&c["author"]), at: unix(at).unwrap_or(0), body: cut(&text(&c["body"]), MAX_COMMENT), verdict: None, path: None, line: None, old: false, outdated: false, resolved: false, replies: vec![], more: 0 }
 }
 
 fn check(c: &Value) -> PullCheck {
-    let url = |k: &str| c[k].as_str().filter(|u| u.len() < 2000).map(String::from);
+    let url = |k: &str| c[k].as_str().filter(|u| u.len() < 500 && !u.contains(char::is_control)).map(String::from);
     if c["__typename"] == "StatusContext" {
         return PullCheck { name: cut(&text(&c["context"]), 200), state: check_state(c["state"].as_str().unwrap_or("")), detail: cut(&text(&c["description"]), 200), secs: None, url: url("targetUrl") };
     }
@@ -405,11 +453,13 @@ mod tests {
         let mut old = merged.clone();
         old["number"] = json!(3);
         old["mergedAt"] = json!("2026-11-01T00:00:00Z");
-        let a = json!({"data": {"viewer": {"login": "me"}, "asked": {"nodes": [p(1, "2025-01-01T00:00:00Z"), {}]}, "mine": {"nodes": []},
+        let mut a = json!({"data": {"viewer": {"login": "me"}, "asked": {"nodes": [p(1, "2025-01-01T00:00:00Z"), {}]}, "mine": {"nodes": []},
                        "repository": {"open": {"totalCount": 70, "nodes": [p(2, "2026-12-31T00:00:00Z"), p(1, "2025-01-01T00:00:00Z")]}, "merged": {"nodes": [merged, old]}}}});
-        let l = read_list(&a, 1_798_699_227);
+        let l = read_list(&a, 1_798_699_227).unwrap();
         assert_eq!((l.me.as_str(), l.open), ("me", 70));
         assert_eq!(l.pulls.iter().map(|p| (p.number, p.asked)).collect::<Vec<_>>(), vec![(2, false), (4, false), (1, true)]);
+        a["data"]["mine"] = Value::Null;
+        assert!(read_list(&a, 0).is_none(), "a part GitHub gave up on isn't an empty one");
     }
 
     #[test]
@@ -446,9 +496,18 @@ mod tests {
         let long = "\u{1}".repeat(65536);
         p["body"] = json!(long);
         p["comments"]["nodes"] = json!((0..50).map(|_| said("a", "2026-12-31T04:00:00Z", &long)).collect::<Vec<_>>());
+        p["commits"]["nodes"] = json!((0..100).map(|_| json!({"commit": {"oid": "a".repeat(40), "messageHeadline": long, "author": {"name": long}}})).collect::<Vec<_>>());
+        p["head"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"] = json!((0..100).map(|_| json!({"name": long, "title": long, "detailsUrl": "\"".repeat(499)})).collect::<Vec<_>>());
         let d = detail(&p).unwrap();
         assert!(d.comments.len() < 50 && d.earlier > 40 && !d.comments.is_empty());
-        assert!(serde_json::to_string(&d).unwrap().len() + MAX_FILE_BYTES < night_proto::MAX_FRAME * 9 / 10);
+        assert!(serde_json::to_string(&d).unwrap().len() + MAX_FILE_BYTES + 5000 < night_proto::MAX_FRAME);
+
+        // One endless thread keeps its start and says what's missing.
+        p["comments"] = Value::Null;
+        p["reviewThreads"]["nodes"] = json!([{"path": "x", "comments": {"totalCount": 90, "nodes": (0..30).map(|_| said("a", "2026-12-31T04:00:00Z", &long)).collect::<Vec<_>>()}}]);
+        let d = detail(&p).unwrap();
+        let t = d.comments.iter().find(|c| c.path.is_some()).unwrap();
+        assert!(!t.replies.is_empty() && t.replies.len() as u32 + t.more == 89);
     }
 
     #[test]
@@ -463,7 +522,7 @@ mod tests {
         let (list, patches) = each(&v).map(file).unzip();
         let f = Files { list, patches, truncated: false };
         assert_eq!(f.diff("a.rs"), (vec!["@@ -1 +1 @@".into(), "-a".into(), "+b".into()], false));
-        assert_eq!((f.diff("logo.png").0[0].as_str(), f.list[1].added), ("Binary file", None));
+        assert_eq!((f.diff("logo.png").0[0].starts_with("No text"), f.list[1].added), (true, None));
         assert_eq!((f.diff("empty"), f.diff("new"), f.list[3].old.as_deref()), ((vec![], false), (vec![], false), Some("old")));
         assert_eq!(f.diff("huge.json"), (vec![], true));
     }

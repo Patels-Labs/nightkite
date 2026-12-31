@@ -72,14 +72,14 @@ public indirect enum PullText: Equatable, Sendable {
 
         private mutating func prose(_ c: [Character]) {
             var i = 0, plain = 0
-            // What the rest of the line doesn't have isn't looked for again.
-            var none: Set<String> = []
+            // Where each was found last, looking from where: until that's passed, it's still the next one, or there's none.
+            var last: [String: (from: Int, at: Int?)] = [:]
             func find(_ what: String, _ from: Int) -> Int? {
-                if none.contains(what) { return nil }
+                if let l = last[what], from >= l.from, l.at.map({ from <= $0 }) ?? true { return l.at }
                 let w = Array(what)
                 var j = from
-                while j + w.count <= c.count { if c[j] == w[0], w.count == 1 || c[j + 1] == w[1], w.count < 3 || c[j + 2] == w[2] { return j }; j += 1 }
-                none.insert(what)
+                while j + w.count <= c.count { if c[j] == w[0], w.count == 1 || c[j + 1] == w[1], w.count < 3 || c[j + 2] == w[2] { last[what] = (from, j); return j }; j += 1 }
+                last[what] = (from, nil)
                 return nil
             }
             func text(_ a: Int, _ b: Int) -> String { a < b ? String(c[a..<b]) : "" }
@@ -162,24 +162,37 @@ public indirect enum PullText: Equatable, Sendable {
 
     /// Words and the tables among them, whose first row is their heading.
     private static func parts(_ s: String) -> [PullText] {
-        var out: [PullText] = [], words: [Substring] = [], rows: [[String]] = [], fence: Substring?
+        var out: [PullText] = [], words: [Substring] = [], rows: [[String]] = [], size = 0, fence: Substring?
         func end() {
             let w = words.joined(separator: "\n").trimmingCharacters(in: .newlines)
             if !w.allSatisfy(\.isWhitespace) { out.append(.words(w)) }
-            words = []
+            (words, size) = ([], 0)
         }
         func endTable() {
             if !rows.isEmpty { out.append(.table(rows)) }
             rows = []
         }
+        var cellsLeft = 1000
         for l in s.split(separator: "\n", omittingEmptySubsequences: false) {
             let t = l.drop { $0 == " " }
+            let code = fence != nil
             if let f = fence { if t.hasPrefix(f) { fence = nil } } else if t.hasPrefix("```") || t.hasPrefix("~~~") { fence = t.prefix(3) }
-            guard fence == nil, t.hasPrefix("|") else { endTable(); words.append(l); continue }
+            guard fence == nil, t.hasPrefix("|") else {
+                endTable()
+                // Long writing comes in pieces, broken between paragraphs, so a view can draw only those in sight.
+                if !code, size > 600, words.last?.isEmpty == true, !t.isEmpty, l.first != " ", t.first != "#" { end() }
+                if !code, size > 6000, !t.isEmpty { end() }  // nobody writes a paragraph that long, but anybody could
+                words.append(l)
+                size += l.utf8.count + 20
+                continue
+            }
             end()
             var cells = t.replacingOccurrences(of: "\\|", with: "\u{0}").split(separator: "|", omittingEmptySubsequences: false).dropFirst()
                 .map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "\u{0}", with: "|") }
             if cells.last?.isEmpty == true { cells.removeLast() }
+            // More than anyone reads here; every cell is a view.
+            cells = Array(cells.prefix(min(30, cellsLeft)))
+            cellsLeft -= cells.count
             // Under the heading, a row of dashes.
             if !cells.isEmpty, !cells.allSatisfy({ $0.contains("-") && $0.allSatisfy { "-:".contains($0) } }) { rows.append(cells) }
         }

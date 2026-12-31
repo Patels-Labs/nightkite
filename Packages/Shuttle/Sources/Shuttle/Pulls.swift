@@ -66,6 +66,8 @@ public struct PullDetail: Decodable, Sendable, Equatable {
         @Missing public var outdated: Bool
         @Missing public var resolved: Bool
         public let replies: [Reply]?
+        /// How many replies aren't here, in a long thread.
+        public let more: Int?
 
         /// Whether it sits under this line of its file's diff.
         public func isOn(_ l: DiffLine) -> Bool { !outdated && l.number == line && (old ? l.sign == "-" : l.sign == "+" || l.sign == " ") }

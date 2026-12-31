@@ -517,9 +517,10 @@ fn pull_requests_are_read_through_gh() {
     let gh = home.join("gh");
     std::fs::write(&gh, r#"#!/bin/sh
 cd "$(dirname "$0")"
-[ -f out ] && { echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4; }
+[ -f out ] && [ -z "$SIGNED" ] && { echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4; }
 case "$*" in
   *pulls/7/files*) echo files >> asked; cat files.json;;
+  *pulls/7) cat head.json;;
   *number=7*) cat one.json;;
   *number=*) cat none.json; echo "gh: Could not resolve to a PullRequest with the number of 8." >&2; exit 1;;
   *owner=o*name=r*) cat list.json;;
@@ -528,12 +529,18 @@ esac
 "#).unwrap();
     std::fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let row = r#""number":7,"title":"Faster","state":"OPEN","updatedAt":"2026-12-31T00:00:00Z","author":{"login":"a"},"headRefName":"fast","baseRefName":"main","additions":1,"deletions":1"#;
-    std::fs::write(home.join("list.json"), format!(r#"{{"data":{{"viewer":{{"login":"me"}},"repository":{{"open":{{"totalCount":1,"nodes":[{{{row}}}]}}}},"asked":{{"nodes":[{{{row}}}]}}}}}}"#)).unwrap();
+    std::fs::write(home.join("list.json"), format!(r#"{{"data":{{"viewer":{{"login":"me"}},"repository":{{"open":{{"totalCount":1,"nodes":[{{{row}}}]}},"merged":{{"nodes":[]}}}},"mine":{{"nodes":[]}},"asked":{{"nodes":[{{{row}}}]}}}}}}"#)).unwrap();
     std::fs::write(home.join("one.json"), format!(r#"{{"data":{{"viewer":{{"login":"me"}},"repository":{{"pullRequest":{{{row},"headRefOid":"abcd","body":"Why"}}}}}}}}"#)).unwrap();
-    std::fs::write(home.join("none.json"), r#"{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":null}}}"#).unwrap();
+    std::fs::write(home.join("none.json"), r#"{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND"}]}"#).unwrap();
     std::fs::write(home.join("files.json"), r#"[{"filename":"a.txt","additions":1,"deletions":1,"patch":"@@ -1 +1 @@\n-one\n+two"}]"#).unwrap();
 
-    let d = Daemon::start_with(&[("NIGHTKITE_GH", &gh)]);
+    std::fs::write(home.join("head.json"), r#"{"head":{"sha":"abcd"}}"#).unwrap();
+    // A login shell with something to say, whose settings are what signs `gh` in once `shell` exists.
+    let shell = home.join("sh");
+    std::fs::write(&shell, "#!/bin/sh\ncd \"$(dirname \"$0\")\"\necho Hello\n[ -f shell ] && export SIGNED=1\nexec /bin/sh -c \"$4\"\n").unwrap();
+    std::fs::set_permissions(&shell, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+    let d = Daemon::start_with(&[("NIGHTKITE_GH", &gh), ("SHELL", &shell)]);
     let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(home.join("repo")).args(args).output().unwrap().status.success(), "{args:?}");
     git(&["init", "-q"]);
     let mut c = d.client();
@@ -560,10 +567,15 @@ esac
     let DaemonMsg::Diffed { lines, commit, .. } = c.wait_event(|m| matches!(m, DaemonMsg::Diffed { .. })) else { unreachable!() };
     assert_eq!((lines[1..].to_vec(), commit.as_deref()), (vec!["-one".to_string(), "+two".into()], Some("abcd")));
     assert_eq!(std::fs::read_to_string(home.join("asked")).unwrap(), "files\n", "the files of a commit already read come from memory");
+    assert_eq!(c.request(10, ClientMsg::PullDiff { folder, number: 7, hash: "old".into(), path: "a.txt".into() }), DaemonMsg::Done);
+    let DaemonMsg::Diffed { lines, .. } = c.wait_event(|m| matches!(m, DaemonMsg::Diffed { .. })) else { unreachable!() };
+    assert!(lines[0].contains("has just changed"), "a commit pushed over isn't shown with the new one's files: {lines:?}");
 
     assert!(matches!(read(&mut c, 7, 8), DaemonMsg::PullRead { number: 8, pull: None, problem: Some(p), .. } if p.contains("no pull request")));
     std::fs::write(home.join("out"), "").unwrap();
     assert!(matches!(list(&mut c, 8), DaemonMsg::PullList { need: Some(night_proto::GhNeed::SignIn), .. }));
+    std::fs::write(home.join("shell"), "").unwrap();
+    assert!(matches!(list(&mut c, 11), DaemonMsg::PullList { open: 1, need: None, problem: None, .. }), "signed in by what the shell sets");
     std::fs::remove_dir_all(&home).unwrap();
     assert!(matches!(read(&mut c, 9, 7), DaemonMsg::PullRead { pull: None, problem: Some(_), .. }));
 }

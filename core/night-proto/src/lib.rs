@@ -807,6 +807,9 @@ pub struct PullComment {
     pub resolved: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replies: Vec<PullReply>,
+    /// How many replies aren't here, in a long thread.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
