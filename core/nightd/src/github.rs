@@ -133,7 +133,7 @@ fn explain(code: Option<i32>, stderr: &str) -> Problem {
         return Problem { need: Some(GhNeed::SignIn), text: "gh isn’t signed in to GitHub.".into() };
     }
     let line = stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().trim_start_matches("gh: ");
-    if line.starts_with("error connecting to") || line.contains("dial tcp") {
+    if line.starts_with("error connecting to") || ["dial tcp", "net/http", "i/o timeout", "connection reset"].iter().any(|e| line.contains(e)) {
         return problem("Couldn’t reach GitHub. Check your internet connection.");
     }
     if line.contains("rate limit") {
@@ -536,6 +536,7 @@ mod tests {
         assert_eq!(explain(Some(4), "To get started with GitHub CLI, please run:  gh auth login").need, Some(GhNeed::SignIn));
         assert_eq!(explain(Some(1), "gh: Bad credentials (HTTP 401)").need, Some(GhNeed::SignIn));
         assert!(explain(Some(1), "error connecting to api.github.com").text.starts_with("Couldn’t reach GitHub"));
+        assert!(explain(Some(1), "Post \"https://api.github.com/graphql\": net/http: TLS handshake timeout").text.starts_with("Couldn’t reach GitHub"));
         assert_eq!(explain(Some(1), "gh: Something else").text, "Something else");
         assert_eq!(Repo::at("https://github.com/o/r"), Some(Repo { owner: "o".into(), name: "r".into() }));
         for bad in ["o/r'; id", "o/$(id)", "o/..", "o/a/b", "/r", "o/r\\'"] {
