@@ -311,9 +311,16 @@ private func graph(_ lines: String...) -> CommitGraph {
     #expect(graph().width == 0 && graph("only").lanes == [0])
 }
 
+@Test func commitsKnowTheirPageOnGitHub() {
+    func page(_ s: String) -> String? { Commit(hash: "abc", subject: s).page(on: "https://github.com/o/r")?.absoluteString }
+    #expect(page("Merge pull request #12 from o/side") == "https://github.com/o/r/pull/12")
+    #expect(page("fix: a thing (#7) (#34)") == "https://github.com/o/r/pull/34")
+    for s in ["Fix it", "Revert \"fix: a thing (#7)\"", "See #12", "Merge branch 'side'", ""] { #expect(page(s) == "https://github.com/o/r/commit/abc") }
+}
+
 @Test func historyMessagesDecode() {
-    let log = #"{"type":"logged","folder":1,"tips":"t","more":false,"commits":[{"hash":"abcdef0123","parents":["1"],"subject":"Hi","author":"me","at":5,"refs":[{"name":"main","kind":"branch","head":true},{"name":"v1","kind":"tag"}]},{"hash":"1","parents":[],"subject":"","author":"","at":0}]}"#
-    guard case let .logged(1, "t", commits?, false, nil) = DaemonMsg(json: Data(log.utf8)) else { Issue.record("no log"); return }
+    let log = #"{"type":"logged","folder":1,"tips":"t","more":false,"github":"https://github.com/o/r","commits":[{"hash":"abcdef0123","parents":["1"],"subject":"Hi","author":"me","at":5,"refs":[{"name":"main","kind":"branch","head":true},{"name":"v1","kind":"tag"}]},{"hash":"1","parents":[],"subject":"","author":"","at":0}]}"#
+    guard case let .logged(1, "t", commits?, false, "https://github.com/o/r", nil) = DaemonMsg(json: Data(log.utf8)) else { Issue.record("no log"); return }
     #expect(commits[0].short == "abcdef0" && commits[0].refs == [GitRef(name: "main", kind: .branch, head: true), GitRef(name: "v1", kind: .tag)] && commits[1].refs.isEmpty)
     let detail = #"{"type":"committed","folder":1,"hash":"h","body":"b","truncated":false,"files":[{"path":"a","added":1,"removed":0},{"path":"b.png","old":"a.png"}]}"#
     #expect(DaemonMsg(json: Data(detail.utf8)) == .committed(folder: 1, hash: "h", body: "b", files: [ChangedFile(path: "a", added: 1, removed: 0), ChangedFile(path: "b.png", old: "a.png")], truncated: false, problem: nil))

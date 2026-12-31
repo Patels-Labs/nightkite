@@ -11,6 +11,8 @@ struct CommitList: NSViewRepresentable {
     /// Changes when the commits do.
     let tips: String
     let more: Bool
+    /// The repository's page there, if it has one.
+    let github: String?
     let chosen: Int?
     /// Only so that it draws again when the accent is picked.
     let accent: String
@@ -57,6 +59,13 @@ struct CommitList: NSViewRepresentable {
             table.delegate = self
             table.target = self
             table.action = #selector(clicked)
+            table.doubleAction = #selector(doubleClicked)
+        }
+
+        /// Its pull request or commit, in the browser.
+        @objc private func doubleClicked() {
+            guard list.graph.commits.indices.contains(table.clickedRow), let url = list.github.flatMap(list.graph.commits[table.clickedRow].page) else { return }
+            NSWorkspace.shared.open(url)
         }
 
         /// The chosen one again: the selection doesn't change, but the keys come back here.
@@ -108,6 +117,7 @@ struct CommitList: NSViewRepresentable {
             }
             let cell = table.makeView(withIdentifier: CommitCell.id, owner: nil) as? CommitCell ?? CommitCell()
             cell.choose = { [weak self] in self?.list.choose($0) }
+            cell.github = list.github
             cell.hovering = row == self.table.hovered
             cell.show(look(row), fresh: true)
             return cell
@@ -182,6 +192,7 @@ final class CommitCell: NSView {
     private static let most = 10
 
     var choose: (Int) -> Void = { _ in }
+    var github: String?
     var hovering = false { didSet { if hovering != oldValue { fade(.snap) } } }
     private var look: Look?
 
@@ -390,6 +401,11 @@ final class CommitCell: NSView {
 
     func menu() -> NSMenu {
         let menu = NSMenu()
+        if let look, let url = github.flatMap(look.commit.page) {
+            let item = menu.addItem(withTitle: look.commit.pull.map { "Open Pull Request #\($0) on GitHub" } ?? "Open Commit on GitHub", action: #selector(open), keyEquivalent: look.chosen ? "\r" : "")
+            (item.target, item.representedObject) = (self, url)
+            menu.addItem(.separator())
+        }
         // Each carries its text: this row can be another commit's by the time one is picked.
         for (title, text) in [("Copy Commit Hash", look?.commit.hash), ("Copy Message", look?.commit.subject)] {
             let item = menu.addItem(withTitle: title, action: #selector(copyText), keyEquivalent: "")
@@ -397,6 +413,8 @@ final class CommitCell: NSView {
         }
         return menu
     }
+
+    @objc private func open(_ item: NSMenuItem) { (item.representedObject as? URL).map { _ = NSWorkspace.shared.open($0) } }
 
     @objc private func copyText(_ item: NSMenuItem) {
         NSPasteboard.general.clearContents()

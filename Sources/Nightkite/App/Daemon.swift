@@ -176,6 +176,8 @@ final class Daemon {
         var tips: String
         var graph: CommitGraph
         var more: Bool
+        /// The repository's page there.
+        var github: String?
         var problem: String?
     }
 
@@ -417,9 +419,9 @@ final class Daemon {
             if let wanted { shownDiff = (wanted, lines, truncated) }
             // A newer change, or the file chosen since: ask (again) now that nothing is in flight.
             if diffAgain || (diffing != nil && wanted == nil) { diffAgain = false; askDiff() }
-        case let .logged(folder, tips, commits, more, problem):
+        case let .logged(folder, tips, commits, more, github, problem):
             logAsked = false
-            if folder == logging, let commits { log = FolderLog(folder: folder, tips: tips, graph: CommitGraph(commits), more: more, problem: problem) }
+            if folder == logging, let commits { log = FolderLog(folder: folder, tips: tips, graph: CommitGraph(commits), more: more, github: github, problem: problem) }
             if logAgain || (logging != nil && folder != logging) { logAgain = false; askLog() }
         case let .committed(folder, hash, body, files, truncated, problem):
             if let c = committing, c == (folder, hash) { commit = CommitDetail(folder: folder, hash: hash, body: body, files: files, truncated: truncated, problem: problem) }

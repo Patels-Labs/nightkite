@@ -548,7 +548,8 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     /// A file's unified diff from its first `@@` on. `commit`: the one that made it (`commitDiff`); nil: not committed.
     case diffed(folder: UInt32, path: String, lines: [String], truncated: Bool, commit: String? = nil)
     /// A repository's commits, children before their parents; nil: as they were. `more`: it has older ones.
-    case logged(folder: UInt32, tips: String, commits: [Commit]?, more: Bool, problem: String?)
+    /// `github`: its page there, if it has one.
+    case logged(folder: UInt32, tips: String, commits: [Commit]?, more: Bool, github: String?, problem: String?)
     /// A commit's message after its first line, and its files. `truncated`: it changed more.
     case committed(folder: UInt32, hash: String, body: String, files: [ChangedFile], truncated: Bool, problem: String?)
     /// A chat's items: all of them when `reset`, else the changed and new ones.
@@ -578,7 +579,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case relayPairing(name: String, digits: String)
     case done
 
-    private enum K: String, CodingKey { case type, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, item, at, text, info, lines, query, hits, archived, archiveAfter, agentPaths, newMode, agents, models, model, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem, commit, commits, tips, more, hash, body }
+    private enum K: String, CodingKey { case type, github, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, item, at, text, info, lines, query, hits, archived, archiveAfter, agentPaths, newMode, agents, models, model, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem, commit, commits, tips, more, hash, body }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -603,7 +604,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
         case "logged":
             self = .logged(folder: try c.decode(UInt32.self, forKey: .folder), tips: try c.decode(String.self, forKey: .tips),
                            commits: try c.decodeIfPresent([Commit].self, forKey: .commits), more: try c.decode(Bool.self, forKey: .more),
-                           problem: try c.decodeIfPresent(String.self, forKey: .problem))
+                           github: try c.decodeIfPresent(String.self, forKey: .github), problem: try c.decodeIfPresent(String.self, forKey: .problem))
         case "committed":
             self = .committed(folder: try c.decode(UInt32.self, forKey: .folder), hash: try c.decode(String.self, forKey: .hash),
                               body: try c.decode(String.self, forKey: .body), files: try c.decode([ChangedFile].self, forKey: .files),

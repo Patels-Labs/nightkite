@@ -286,13 +286,15 @@ pub enum DaemonMsg {
     },
     /// A repository's commits, children before their parents. `tips`: names where every branch and tag is, for the next
     /// `Log`. `commits` None: as you have them. `more`: there are older ones the list doesn't hold.
-    /// `problem`: why there's nothing to show.
+    /// `github`: the repository's page there, if it has one. `problem`: why there's nothing to show.
     Logged {
         folder: u32,
         tips: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         commits: Option<Vec<Commit>>,
         more: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        github: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
     },

@@ -519,8 +519,8 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
         }
         ClientMsg::Log { folder, tips } => {
             read_git(daemon, folder, out, move |root| root.and_then(|r| history::log(&r, tips.as_deref())), move |r| match r {
-                Ok(l) => DaemonMsg::Logged { folder, tips: l.tips, commits: l.commits, more: l.more, problem: None },
-                Err(e) => DaemonMsg::Logged { folder, tips: String::new(), commits: Some(vec![]), more: false, problem: Some(e) },
+                Ok(l) => DaemonMsg::Logged { folder, tips: l.tips, commits: l.commits, more: l.more, github: l.github, problem: None },
+                Err(e) => DaemonMsg::Logged { folder, tips: String::new(), commits: Some(vec![]), more: false, github: None, problem: Some(e) },
             });
             Ok(DaemonMsg::Done)
         }

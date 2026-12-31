@@ -30,6 +30,16 @@ public struct Commit: Decodable, Sendable, Equatable, Identifiable {
     }
 }
 
+extension Commit {
+    /// The pull request it merged, as GitHub words a merge ("Merge pull request #12 from …") or a squash ("… (#12)").
+    public var pull: Int? {
+        (subject.firstMatch(of: #/^Merge pull request #([0-9]+) /#) ?? subject.firstMatch(of: #/ \(#([0-9]+)\)$/#)).flatMap { Int($0.1) }
+    }
+
+    /// Its page on GitHub, in the repository at `github`: the pull request it merged, else the commit.
+    public func page(on github: String) -> URL? { URL(string: github + (pull.map { "/pull/\($0)" } ?? "/commit/\(hash)")) }
+}
+
 /// A branch or tag. `head`: it's checked out (or it's "HEAD" itself, when no branch is).
 public struct GitRef: Decodable, Sendable, Equatable, Hashable {
     public enum Kind: String, Decodable, Sendable { case branch, remote, tag }

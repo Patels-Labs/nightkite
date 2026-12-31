@@ -31,7 +31,12 @@ struct HistoryView: View {
         .focused($focused)
         .onKeyPress(.downArrow) { move(1) }
         .onKeyPress(.upArrow) { move(-1) }
-        .onKeyPress(.return) {
+        .onKeyPress(keys: [.return]) { press in
+            if press.modifiers == .command {
+                guard let log = daemon.log, log.folder == folder.id, let url = log.github.flatMap({ page in workspace.commit.flatMap(log.graph.row).flatMap { log.graph.commits[$0].page(on: page) } }) else { return .ignored }
+                NSWorkspace.shared.open(url)
+                return .handled
+            }
             guard workspace.commitFile == nil, let first = files.first else { return .ignored }
             workspace.commitFile = first
             return .handled
@@ -74,7 +79,7 @@ struct HistoryView: View {
     }
 
     private func list(_ log: Daemon.FolderLog) -> some View {
-        CommitList(graph: log.graph, tips: log.tips, more: log.more, chosen: workspace.commit.flatMap(log.graph.row), accent: Accent.shared.id) {
+        CommitList(graph: log.graph, tips: log.tips, more: log.more, github: log.github, chosen: workspace.commit.flatMap(log.graph.row), accent: Accent.shared.id) {
             workspace.commit = log.graph.commits[$0].hash
             focused = true
         }

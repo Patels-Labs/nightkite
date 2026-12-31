@@ -25,6 +25,8 @@ pub struct Log {
     /// None: nothing moved since the tips asked with.
     pub commits: Option<Vec<Commit>>,
     pub more: bool,
+    /// The repository's page on GitHub.
+    pub github: Option<String>,
 }
 
 pub struct Detail {
@@ -56,6 +58,30 @@ fn cut(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
+/// The GitHub page a repository's remotes point at: the one a fork came from first, as that's where its pull requests are.
+/// Made from the owner and name alone, as a remote's address can hold a password.
+fn github(remotes: &str) -> Option<String> {
+    let found: Vec<_> = remotes.lines().filter_map(|l| {
+        let mut words = l.split_whitespace();
+        let (name, url) = (words.next()?, words.next()?);
+        // `https://…`, `ssh://…`, or ssh's short `git@github.com:owner/name`.
+        let (host, path) = match url.split_once("://") {
+            Some((_, rest)) => rest.split_once('/')?,
+            None => url.split_once(':')?,
+        };
+        let host = host.rsplit('@').next()?.split(':').next()?.to_ascii_lowercase();
+        // `github.com-work`: how people name a second account in their ssh settings.
+        if !matches!(host.as_str(), "github.com" | "www.github.com" | "ssh.github.com") && !host.starts_with("github.com-") {
+            return None;
+        }
+        let path = path.trim_matches('/');
+        let (owner, repo) = path.strip_suffix(".git").unwrap_or(path).split_once('/')?;
+        let plain = |s: &str| !s.is_empty() && !s.starts_with("..") && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+        (plain(owner) && plain(repo)).then(|| (name, format!("https://github.com/{owner}/{repo}")))
+    }).collect();
+    ["upstream", "origin"].iter().find_map(|n| found.iter().find(|f| f.0 == *n)).or(found.first()).map(|f| f.1.clone())
+}
+
 /// Blocking: every branch's and tag's commits, latest first, children before their parents.
 pub fn log(root: &Path, known: Option<&str>) -> Result<Log, String> {
     if git(root, &["rev-parse", "--git-dir"]).is_err() {
@@ -64,10 +90,11 @@ pub fn log(root: &Path, known: Option<&str>) -> Result<Log, String> {
     // None on a branch without a commit yet; the others can still have theirs.
     let head = git(root, &["rev-parse", "--verify", "-q", "HEAD"]).ok();
     let mut h = std::hash::DefaultHasher::new();
-    (&head, git(root, &["for-each-ref", "--format=%(HEAD)%(objectname) %(refname)"])?).hash(&mut h);
+    let github = git(root, &["remote", "-v"]).ok().and_then(|r| github(&String::from_utf8_lossy(&r)));
+    (&head, &github, git(root, &["for-each-ref", "--format=%(HEAD)%(objectname) %(refname)"])?).hash(&mut h);
     let tips = format!("{:016x}", h.finish());
     if known == Some(&tips) {
-        return Ok(Log { tips, commits: None, more: false });
+        return Ok(Log { tips, commits: None, more: false, github });
     }
     let count = format!("--max-count={}", MAX_COMMITS + 1);
     // Not --all: that has the stash too, which looks like merges nobody made.
@@ -99,7 +126,7 @@ pub fn log(root: &Path, known: Option<&str>) -> Result<Log, String> {
     if commits.is_empty() {
         return Err("No commits yet.".into());
     }
-    Ok(Log { tips, commits: Some(commits), more })
+    Ok(Log { tips, commits: Some(commits), more, github })
 }
 
 /// One of `%D`'s names: `HEAD -> refs/heads/main`, `tag: refs/tags/v1`, `refs/remotes/origin/main`, or a lone `HEAD`.
@@ -198,6 +225,19 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_github_page_and_never_a_password() {
+        let page = |url: &str| github(&format!("origin\t{url} (fetch)\norigin\t{url} (push)"));
+        for url in ["git@github.com:o/r.git", "https://github.com/o/r", "https://me:secret@github.com/o/r.git/", "ssh://git@ssh.github.com:443/o/r.git", "git@github.com-work:o/r.git", "https://GitHub.com/o/r.git"] {
+            assert_eq!(page(url).as_deref(), Some("https://github.com/o/r"), "{url}");
+        }
+        for url in ["git@gitlab.com:o/r.git", "https://github.com.evil.com/o/r", "https://evil.com/github.com/o/r", "/Users/me/github.com/o/r", "https://github.com/o", "https://github.com/o/r/x", "https://github.com/../r"] {
+            assert_eq!(page(url), None, "{url}");
+        }
+        let fork = "mine\tgit@github.com:me/r (fetch)\norigin\tgit@github.com:me/r (fetch)\nupstream\tgit@github.com:them/r (fetch) [blob:none]";
+        assert_eq!(github(fork).as_deref(), Some("https://github.com/them/r"));
+    }
+
+    #[test]
     fn reads_a_repository_with_a_merge_from_a_folder_inside_it() {
         let dir = std::env::temp_dir().join(format!("nightd-history-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -231,7 +271,11 @@ mod tests {
         assert!(commits[3].parents.is_empty() && !l.more);
         assert!(log(&sub, Some(&l.tips)).unwrap().commits.is_none(), "nothing moved");
         run(&["branch", "another"]);
-        assert!(log(&sub, Some(&l.tips)).unwrap().commits.is_some(), "a new branch");
+        let l = log(&sub, Some(&l.tips)).unwrap();
+        assert!(l.commits.is_some() && l.github.is_none(), "a new branch");
+        run(&["remote", "add", "origin", "git@github.com:o/r.git"]);
+        let l = log(&sub, Some(&l.tips)).unwrap();
+        assert!(l.commits.is_some() && l.github.as_deref() == Some("https://github.com/o/r"), "a new remote");
 
         // The merge shows what it brought in: the move, with one line changed.
         let merge = commit(&sub, &commits[0].hash).unwrap();
