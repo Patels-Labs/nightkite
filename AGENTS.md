@@ -83,6 +83,16 @@ You may be running inside it. The person you work for may have it open, with age
 
 ## Pull requests
 
+**Read [CONTRIBUTING.md](CONTRIBUTING.md) before you commit or open a PR, and follow it.** It applies to PRs you open for someone. For you, that means:
+
+- **A person has to try the change before the PR is opened.** Tell them exactly what to run and what to look for, and wait. Never write that someone tested something unless they told you they did.
+- **For a change to the interface, ask whether it's been discussed**, and whether it belongs in NightKit. If it hasn't been, help them write the issue before you open a PR.
+- **For a change to the interface or Relay, measure a Release build** and put the numbers in the PR. Never estimate them.
+- **Commit as you go**, one piece of work at a time, not the whole PR at the end.
+- **Write a short description for a person**: what changed, why, what was tested and what wasn't. Don't list files or retell the diff.
+
+And for the PR itself:
+
 - Work on a branch; `main` only takes PRs. Keep each PR to one thing.
 - **The title is a [Conventional Commit](https://www.conventionalcommits.org)**, because releases and their notes are written from it: `feat: choose the starting model in New Agent`. `feat`, `fix` and `perf` reach users' release notes, so say what changed for them. Use `docs`, `chore`, `ci`, `refactor` or `test` for the rest, and `!` for a breaking change.
 - To word the release note yourself, put `Release note: <text>` on its own line in the description, or `Release note: none` to leave it out.
