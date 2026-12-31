@@ -32,7 +32,7 @@ struct HistoryView: View {
         .onKeyPress(.downArrow) { move(1) }
         .onKeyPress(.upArrow) { move(-1) }
         .onKeyPress(keys: [.return]) { press in
-            if press.modifiers == .command {
+            if press.modifiers.contains(.command) {
                 guard let log = daemon.log, log.folder == folder.id, let url = log.github.flatMap({ page in workspace.commit.flatMap(log.graph.row).flatMap { log.graph.commits[$0].page(on: page) } }) else { return .ignored }
                 NSWorkspace.shared.open(url)
                 return .handled

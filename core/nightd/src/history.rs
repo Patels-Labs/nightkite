@@ -71,7 +71,7 @@ fn github(remotes: &str) -> Option<String> {
         };
         let host = host.rsplit('@').next()?.split(':').next()?.to_ascii_lowercase();
         // `github.com-work`: how people name a second account in their ssh settings.
-        if !matches!(host.as_str(), "github.com" | "www.github.com" | "ssh.github.com") && !host.starts_with("github.com-") {
+        if !matches!(host.as_str(), "github.com" | "www.github.com" | "ssh.github.com") && !host.strip_prefix("github.com-").is_some_and(|account| !account.contains('.')) {
             return None;
         }
         let path = path.trim_matches('/');
@@ -230,7 +230,7 @@ mod tests {
         for url in ["git@github.com:o/r.git", "https://github.com/o/r", "https://me:secret@github.com/o/r.git/", "ssh://git@ssh.github.com:443/o/r.git", "git@github.com-work:o/r.git", "https://GitHub.com/o/r.git"] {
             assert_eq!(page(url).as_deref(), Some("https://github.com/o/r"), "{url}");
         }
-        for url in ["git@gitlab.com:o/r.git", "https://github.com.evil.com/o/r", "https://evil.com/github.com/o/r", "/Users/me/github.com/o/r", "https://github.com/o", "https://github.com/o/r/x", "https://github.com/../r"] {
+        for url in ["git@gitlab.com:o/r.git", "https://github.com.evil.com/o/r", "https://github.com-mirror.corp.com/o/r", "https://evil.com/github.com/o/r", "/Users/me/github.com/o/r", "https://github.com/o", "https://github.com/o/r/x", "https://github.com/../r"] {
             assert_eq!(page(url), None, "{url}");
         }
         let fork = "mine\tgit@github.com:me/r (fetch)\norigin\tgit@github.com:me/r (fetch)\nupstream\tgit@github.com:them/r (fetch) [blob:none]";

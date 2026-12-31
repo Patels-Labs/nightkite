@@ -401,9 +401,13 @@ final class CommitCell: NSView {
 
     func menu() -> NSMenu {
         let menu = NSMenu()
-        if let look, let url = github.flatMap(look.commit.page) {
-            let item = menu.addItem(withTitle: look.commit.pull.map { "Open Pull Request #\($0) on GitHub" } ?? "Open Commit on GitHub", action: #selector(open), keyEquivalent: look.chosen ? "\r" : "")
-            (item.target, item.representedObject) = (self, url)
+        if let look, let github {
+            // The commit too when there's a pull request, as its number is only what the message says.
+            let pull = look.commit.pull.map { ("Open Pull Request #\($0) on GitHub", look.commit.page(on: github)) }
+            for (i, (title, url)) in [pull, ("Open Commit on GitHub", URL(string: "\(github)/commit/\(look.commit.hash)"))].compactMap({ $0 }).enumerated() {
+                let item = menu.addItem(withTitle: title, action: #selector(open), keyEquivalent: i == 0 && look.chosen ? "\r" : "")
+                (item.target, item.representedObject) = (self, url)
+            }
             menu.addItem(.separator())
         }
         // Each carries its text: this row can be another commit's by the time one is picked.
