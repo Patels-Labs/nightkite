@@ -6,6 +6,7 @@ Nightkite, for Mac and iPhone, collects nothing. There's no account, no analytic
 
 - Your sessions stay on your Mac, in Nightkite's store and the agents' own files.
 - Nightkite checks GitHub for updates, which you can turn off in Settings › About. GitHub sees that request as it would any visit.
+- While you look at a folder's pull requests, Nightkite reads them from GitHub through GitHub's own tool, `gh`, with your sign-in there. It never sees your token, never asks in the background, and doesn't save what it reads. Pictures in a pull request load, from wherever they're kept, only when you click them.
 - The agents you run (Claude Code and others) talk to their makers' services, under those makers' terms and privacy policies, as they would in your terminal.
 
 ## On your iPhone

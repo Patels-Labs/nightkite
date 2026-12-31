@@ -11,6 +11,7 @@
 - **Nothing gets missed.** A tab says when an agent needs you, ⌘J goes to the next one, and asks are answered where they are. The overview shows every session in the folder at once.
 - **Review in one place.** Every change in the folder, with which agent made it. Leave notes for the agent, or ask it to commit.
 - **The repository's history, as a graph.** Every branch and merge in the folder. Pick a merge to light up the commits it brought in, or any commit to read what it changed. Double-click one to open it, or the pull request it merged, on GitHub.
+- **Pull requests, without the browser.** The folder's pull requests on GitHub, those waiting on your review first. Open one to read what's said, how its checks went, and its changes with the comments on their lines. It needs GitHub's command line tool, [gh](https://cli.github.com), signed in.
 - **An editor in the middle.** Code with syntax highlighting, Markdown with a preview, and Jupyter notebooks, kept in step with the agents' edits.
 - **Your history stays.** Search every past session. Sessions are archived after a time you choose, and only deleted when you say so.
 - **Usage at a glance.** Claude's rate limits and resets, in the sidebar.
@@ -27,7 +28,7 @@ Download the latest `Nightkite-<version>.dmg` from [Releases](https://github.com
 
 ## Privacy
 
-Nightkite has no accounts and no telemetry. It sends nothing anywhere apart from checking GitHub for updates, which you can turn off. Your sessions stay on your Mac; the agents talk to their own services, as they do in your terminal. Relay is off until you turn it on, and it seals everything end to end. More in [SECURITY.md](SECURITY.md).
+Nightkite has no accounts and no telemetry. It sends nothing anywhere apart from checking GitHub for updates, which you can turn off, and asking GitHub for pull requests while you're looking at them. Your sessions stay on your Mac; the agents talk to their own services, as they do in your terminal. Relay is off until you turn it on, and it seals everything end to end. More in [SECURITY.md](SECURITY.md).
 
 ## Problems and ideas
 

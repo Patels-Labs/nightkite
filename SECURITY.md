@@ -16,6 +16,6 @@ The agents themselves (Claude Code, ACP agents) are their makers' software: repo
 
 ## How Nightkite handles what's yours
 
-- **No telemetry.** Nightkite itself sends nothing anywhere, apart from checking GitHub for updates (which you can turn off): no analytics, no crash reports, no accounts. The agents talk to their own services, as they would in your terminal.
+- **No telemetry.** Nightkite itself sends nothing anywhere, apart from checking GitHub for updates (which you can turn off) and, while you're looking at pull requests, reading them from GitHub through your own `gh`, whose token it never sees: no analytics, no crash reports, no accounts. The agents talk to their own services, as they would in your terminal.
 - **Your sessions stay on your Mac**, in Nightkite's store and the agents' own files.
 - **Relay is end-to-end encrypted** with Noise. A relay server sees sealed bytes, your Mac's public key, and the addresses and timing of connections: nothing readable. Relay is off until you turn it on.
