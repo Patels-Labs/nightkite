@@ -47,7 +47,8 @@ struct NightkiteApp: App {
                     .keyboardShortcut(.search, in: shortcuts)
                 Button("Review Changes") { Workspace.inMain { Workspace.shared.open(Workspace.review) } }
                     .keyboardShortcut(.review, in: shortcuts)
-                Button("Commit History") { Workspace.inMain { Workspace.shared.showOverview(history: true) } }
+                Button("Commit History") { Workspace.inMain { Workspace.shared.showOverview(.history) } }
+                Button("Pull Requests") { Workspace.inMain { Workspace.shared.showOverview(.pulls) } }
                 Divider()
                 Button("All Agents in the Folder") { Workspace.inMain { Workspace.shared.selectTab(1) } }.keyboardShortcut("1")
                 ForEach(2...9, id: \.self) { n in

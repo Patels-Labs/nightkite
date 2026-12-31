@@ -645,10 +645,7 @@ struct ChatPane: View {
             return
         }
         Task {
-            guard case let .sessionChanged(shell) = await daemon.request(.newSession(folder: session.folder, agent: .shell, title: "Sign in", cols: 100, rows: 30)),
-                  let t = shell.terminal else { failure = "Couldn’t open a terminal"; return }
-            Workspace.shared.open(shell.id)
-            daemon.input(Data((command + "\r").utf8), to: t)
+            if !(await daemon.runInTerminal(command, folder: session.folder, title: "Sign in")) { failure = "Couldn’t open a terminal" }
         }
     }
 }

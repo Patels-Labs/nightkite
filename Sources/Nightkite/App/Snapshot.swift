@@ -39,6 +39,8 @@ enum Snapshot {
     /// a flag's is a file to open, to AppKit, and the main window never comes.
     /// `--snapshot-history-to row[,file]`: as the frames start, that commit is chosen (for motion), then that file of it opens.
     static var history: Bool { CommandLine.arguments.contains("--snapshot-history") }
+    /// `--snapshot-pulls`: with the folder's pull requests open (put it last, too).
+    static var pulls: Bool { CommandLine.arguments.contains("--snapshot-pulls") }
     /// `--snapshot-hover-link`: Markdown links' hit areas are tinted, to check that they sit over the links.
     static var hoverLink: Bool { CommandLine.arguments.contains("--snapshot-hover-link") }
     /// `--snapshot-settings-to <page>`: with `--snapshot-settings`, moves Settings to that page as the frames start.
@@ -63,6 +65,19 @@ enum Snapshot {
         }
         Task { @MainActor in
             if search { Workspace.shared.open(Workspace.search) }
+            // `--snapshot-pull number[,part[,file]]`: with that pull request open, on part 0 to 2, at a file by its place.
+            let pull = argument("--snapshot-pull")?.split(separator: ",").compactMap { Int($0) } ?? []
+            if let number = pull.first {
+                try? await Task.sleep(for: .seconds(max(0, delay - 5)))
+                if let folder = Workspace.shared.folder {
+                    let key = Daemon.PullKey(folder: folder, number: number)
+                    Workspace.shared.openPull(key)
+                    try? await Task.sleep(for: .seconds(4))
+                    if pull.count > 1 {
+                        Workspace.shared.pullViews[Workspace.pull(key)] = .init(part: Workspace.PullView.Part.allCases[pull[1]], file: pull.count > 2 ? Daemon.shared.pullDetails[key]?.value?.files[pull[2]].path : nil)
+                    }
+                }
+            }
             // `--snapshot-draft <text>`: the open chat's reply box holds this (for its `/` and `@` lists).
             if let draft = argument("--snapshot-draft") {
                 try? await Task.sleep(for: .seconds(max(0, delay - 1.5)))
