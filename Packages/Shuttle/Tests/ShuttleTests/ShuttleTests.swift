@@ -326,3 +326,17 @@ private func graph(_ lines: String...) -> CommitGraph {
     #expect(DaemonMsg(json: Data(detail.utf8)) == .committed(folder: 1, hash: "h", body: "b", files: [ChangedFile(path: "a", added: 1, removed: 0), ChangedFile(path: "b.png", old: "a.png")], truncated: false, problem: nil))
     #expect(DaemonMsg(json: Data(#"{"type":"diffed","folder":1,"path":"a","lines":[],"truncated":false,"commit":"h"}"#.utf8)) == .diffed(folder: 1, path: "a", lines: [], truncated: false, commit: "h"))
 }
+
+@Test func pullRequestsDecode() {
+    let row = #""number":7,"title":"T","author":"a","head":"them:fast","base":"main","state":"open","fork":true,"at":5,"added":1,"removed":2"#
+    let list = #"{"type":"pullList","folder":1,"me":"me","open":9,"pulls":[{\#(row),"asked":true,"checks":{"passed":1,"failed":2,"running":0}},{\#(row)}]}"#
+    guard case let .pullList(1, "me", 9, pulls, nil, nil) = DaemonMsg(json: Data(list.utf8)) else { Issue.record("no list"); return }
+    #expect(pulls[0].fork && pulls[0].checks?.failed == 2 && !pulls[1].conflicts && pulls[1].checks == nil)
+    #expect(pulls[0].group(me: "me") == .asked && pulls[0].group(me: "a") == .yours && pulls[1].group(me: "me") == .others)
+    let out = #"{"type":"pullList","folder":1,"me":"","open":0,"pulls":[],"need":"signIn","problem":"p"}"#
+    #expect(DaemonMsg(json: Data(out.utf8)) == .pullList(folder: 1, me: "", open: 0, pulls: [], need: .signIn, problem: "p"))
+    let read = #"{"type":"pullRead","folder":1,"number":7,"me":"me","pull":{"pull":{\#(row)},"hash":"h","opened":1,"body":"b","commits":1,"log":[{"hash":"h","subject":"s","author":"a","at":1}],"checks":[{"name":"ci","state":"passed","secs":65}],"comments":[{"author":"a","at":2,"body":"b","path":"x","line":3,"old":true,"replies":[{"author":"b","at":3,"body":"c"}]}],"earlier":0,"files":[{"path":"x","added":1,"removed":0}],"truncated":false}}"#
+    guard case let .pullRead(1, 7, "me", d?, nil, nil) = DaemonMsg(json: Data(read.utf8)) else { Issue.record("no pull request"); return }
+    let lines = DiffLine.parse(["@@ -3,2 +3,2 @@", "-old", "+new", " same"])
+    #expect(d.comments[0].replies?.count == 1 && lines.map(d.comments[0].isOn) == [false, true, false, false])
+}

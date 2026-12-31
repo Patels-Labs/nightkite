@@ -706,6 +706,10 @@ mod tests {
             ClientMsg::Log { folder: 1, tips: None },
             ClientMsg::Commit { folder: 1, hash: "abcd".into() },
             ClientMsg::CommitDiff { folder: 1, hash: "abcd".into(), path: "a".into(), old: None },
+            // GitHub, as whoever is signed in on the Mac.
+            ClientMsg::Pulls { folder: 1 },
+            ClientMsg::Pull { folder: 1, number: 1 },
+            ClientMsg::PullDiff { folder: 1, number: 1, hash: "abcd".into(), path: "a".into() },
             ClientMsg::RelayForget { key: "k".into() },
         ] {
             assert!(allowed(&never, true).is_err(), "{never:?}");

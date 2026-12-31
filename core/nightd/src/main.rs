@@ -5,6 +5,7 @@
 mod agents;
 mod chat;
 mod files;
+mod github;
 mod handover;
 mod highlight;
 mod history;
@@ -73,6 +74,10 @@ struct Daemon {
     agents_found: HashMap<String, Option<String>>,
     /// Looking for them now (one login shell at a time), and whether to look again after (the list changed).
     finding_agents: bool,
+    /// Where GitHub's `gh` is, once found.
+    gh: Option<String>,
+    /// The files of pull requests someone has open, by the commit and base they were read at: their diffs come with them.
+    pulls: HashMap<(github::Repo, u32), (String, Rc<github::Files>)>,
     /// What each kind of chat agent offers ("claude", or an ACP agent's id), from its last chat or a quick look.
     offers: HashMap<String, night_proto::ChatInfo>,
     /// A quick look at what Claude offers was made (once per daemon: a failed one isn't tried again). Its answer is
@@ -128,6 +133,8 @@ impl Daemon {
             procs: HashMap::new(),
             relaunch: HashSet::new(),
             login: HashSet::new(),
+            gh: std::env::var("NIGHTKITE_GH").ok(),
+            pulls: HashMap::new(),
             edits: HashMap::new(),
             turns: HashMap::new(),
             answered: HashMap::new(),
@@ -530,6 +537,31 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
                 Ok(c) => DaemonMsg::Committed { folder, hash, body: c.body, files: c.files, truncated: c.truncated, problem: None },
                 Err(e) => DaemonMsg::Committed { folder, hash, body: String::new(), files: vec![], truncated: false, problem: Some(e) },
             });
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::Pulls { folder } => {
+            ask_github(daemon, folder, out, async move |gh, repo, _| github::list(&gh, &repo, store::now()).await, move |r| match r {
+                Ok(l) => DaemonMsg::PullList { folder, me: l.me, open: l.open, pulls: l.pulls, need: None, problem: None },
+                Err(p) => DaemonMsg::PullList { folder, me: String::new(), open: 0, pulls: vec![], need: p.need, problem: Some(p.text) },
+            });
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::Pull { folder, number } => {
+            ask_github(daemon, folder, out, async move |gh, repo, daemon| {
+                let (me, mut d) = github::read(&gh, &repo, number).await?;
+                let files = pull_files(&daemon, &gh, repo, number, &d.hash, Some(&d.pull.base)).await?;
+                (d.files, d.truncated) = (files.list.clone(), files.truncated);
+                Ok((me, d))
+            }, move |r| match r {
+                Ok((me, d)) => DaemonMsg::PullRead { folder, number, me, pull: Some(Box::new(d)), need: None, problem: None },
+                Err(p) => DaemonMsg::PullRead { folder, number, me: String::new(), pull: None, need: p.need, problem: Some(p.text) },
+            });
+            Ok(DaemonMsg::Done)
+        }
+        ClientMsg::PullDiff { folder, number, hash, path } => {
+            let (h, p) = (hash.clone(), path.clone());
+            ask_github(daemon, folder, out, async move |gh, repo, daemon| Ok(pull_files(&daemon, &gh, repo, number, &h, None).await?.diff(&p)),
+                       move |r| diffed(folder, path, Some(hash), r.map_err(|p| p.text)));
             Ok(DaemonMsg::Done)
         }
         ClientMsg::UnwatchFiles { folder } => {
@@ -1713,6 +1745,54 @@ fn read_git<T: Send + 'static>(daemon: &Shared, folder: u32, out: &Out, read: im
         let r = tokio::task::spawn_blocking(move || read(root)).await.unwrap_or_else(|e| Err(e.to_string()));
         let _ = out.send(reply(None, say(r))).await;
     });
+}
+
+/// Asks GitHub about the folder's repository, off the event loop, and sends what `say` makes of the answer.
+fn ask_github<T: 'static>(daemon: &Shared, folder: u32, out: &Out, ask: impl AsyncFnOnce(String, github::Repo, Shared) -> Result<T, github::Problem> + 'static,
+                          say: impl FnOnce(Result<T, github::Problem>) -> DaemonMsg + 'static) {
+    let root = daemon.borrow().store.folder(folder).map(|f| PathBuf::from(&f.path));
+    let (daemon, out) = (daemon.clone(), out.clone());
+    tokio::task::spawn_local(async move {
+        let answer = async {
+            let page = tokio::task::spawn_blocking(move || root.and_then(|r| history::page(&r))).await.ok().flatten();
+            let repo = page.and_then(|p| github::Repo::at(&p)).ok_or(github::Problem { need: None, text: "This folder’s repository isn’t on GitHub.".into() })?;
+            let known = daemon.borrow().gh.clone();
+            let gh = match known {
+                Some(gh) => gh,
+                None => {
+                    let gh = agents::locate(login_shell(), vec!["gh".into()]).await.remove("gh").flatten().ok_or_else(github::missing)?;
+                    daemon.borrow_mut().gh = Some(gh.clone());
+                    gh
+                }
+            };
+            let r = ask(gh, repo, daemon.clone()).await;
+            // Moved or uninstalled since: look for it again next time.
+            if r.as_ref().is_err_and(|p| p.need == Some(night_proto::GhNeed::Install)) {
+                daemon.borrow_mut().gh = None;
+            }
+            r
+        };
+        let r = answer.await;
+        let _ = out.send(reply(None, say(r))).await;
+    });
+}
+
+/// A pull request's files at a commit, from memory when they were read already. `base`: the branch it's against, when known.
+async fn pull_files(daemon: &Shared, gh: &str, repo: github::Repo, number: u32, hash: &str, base: Option<&str>) -> Result<Rc<github::Files>, github::Problem> {
+    let key = (repo, number);
+    if let Some((at, f)) = daemon.borrow().pulls.get(&key)
+        && at.split_once(' ').is_some_and(|(h, b)| h == hash && base.is_none_or(|base| base == b))
+    {
+        return Ok(f.clone());
+    }
+    let f = Rc::new(github::files(gh, &key.0, number).await?);
+    let mut d = daemon.borrow_mut();
+    // A diff can be megabytes: only the few looked at last.
+    if d.pulls.len() >= 4 && !d.pulls.contains_key(&key) {
+        d.pulls.clear();
+    }
+    d.pulls.insert(key, (format!("{hash} {}", base.unwrap_or("")), f.clone()));
+    Ok(f)
 }
 
 fn diffed(folder: u32, path: String, commit: Option<String>, r: Result<(Vec<String>, bool), String>) -> DaemonMsg {
