@@ -16,7 +16,7 @@ struct HistoryView: View {
         let log = daemon.log.flatMap { $0.folder == folder.id ? $0 : nil }
         ZStack {  // not a Group: that would put the focus on whichever of these shows, and lose it as they change
             if let file = workspace.commitFile, let hash = workspace.commit {
-                CommitDiffPane(daemon: daemon, key: .init(folder: folder.id, path: file.path, commit: hash, old: file.old), file: file)
+                FileDiffPane(daemon: daemon, key: .init(folder: folder.id, path: file.path, commit: hash, old: file.old), file: file)
             } else if let log, let problem = log.problem {
                 Text(problem).nightText(.body).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let log {
@@ -128,7 +128,7 @@ struct CommitPanel: View {
                         } else if let detail {
                             Text(detail.files.count == 1 ? "1 file changed" : "\(detail.files.count.formatted()) files changed" + (detail.truncated ? ", and more" : ""))
                                 .nightText(.footnote).padding(.horizontal, Space.s12).frame(height: Height.h28).padding(.top, Space.s8)
-                            LazyVStack(spacing: 0) { ForEach(detail.files, id: \.self) { file($0) } }
+                            LazyVStack(spacing: 0) { ForEach(detail.files, id: \.self) { f in ChangedFileRow(file: f, shown: workspace.commitFile == f) { workspace.commitFile = f } } }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -151,24 +151,31 @@ struct CommitPanel: View {
         if b.rows.isEmpty { return b.whole ? "Brought in nothing new." : "What it brought in is older than this list." }
         return "Brought in \(b.whole ? "" : "at least ")\(b.rows.count == 1 ? "1 commit" : "\(b.rows.count.formatted()) commits"), lit in the graph."
     }
+}
 
-    private func file(_ f: ChangedFile) -> some View {
-        Button { workspace.commitFile = f } label: {
+/// A changed file in the right column: its name and how much of it changed.
+struct ChangedFileRow: View {
+    let file: ChangedFile
+    let shown: Bool
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
             HStack(spacing: Space.s8) {
-                Text((f.path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
+                Text((file.path as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-                LineCounts(file: f)
+                LineCounts(file: file)
             }
             .nightText(.body)
             .padding(.horizontal, Space.s12)
             .frame(height: Height.h28)
         }
-        .buttonStyle(RowButtonStyle(selected: workspace.commitFile == f))
-        .help(f.old.map { "\(f.path)\nMoved from \($0)" } ?? f.path)
+        .buttonStyle(RowButtonStyle(selected: shown))
+        .help(file.old.map { "\(file.path)\nMoved from \($0)" } ?? file.path)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([f.path, f.old.map { "moved from \($0)" }, f.added.map { "\($0) added, \(f.removed ?? 0) removed" } ?? "not text"].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityAddTraits(workspace.commitFile == f ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { workspace.commitFile = f }
+        .accessibilityLabel([file.path, file.old.map { "moved from \($0)" }, file.added.map { "\($0) added, \(file.removed ?? 0) removed" } ?? "not text"].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(shown ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default, open)
     }
 }
 
@@ -189,11 +196,13 @@ private struct LineCounts: View {
     }
 }
 
-/// What a commit changed in one file: Review's diff, without the notes, as it's past changing.
-private struct CommitDiffPane: View {
+/// What a commit or a pull request changed in one file: Review's diff, without the notes, and with `under` below each
+/// line (what people said about it).
+struct FileDiffPane<Under: View>: View {
     let daemon: Daemon
     let key: Daemon.DiffKey
     let file: ChangedFile
+    @ViewBuilder let under: (DiffLine) -> Under
 
     var body: some View {
         let shown = daemon.shownDiff.flatMap { $0.key == key ? $0 : nil }
@@ -214,14 +223,21 @@ private struct CommitDiffPane: View {
             } else if lines.isEmpty, shown?.truncated != true {
                 Text(file.old == nil ? "No lines changed." : "Moved, with no lines changed.").nightText(.footnote).padding(Space.s12).frame(maxHeight: .infinity, alignment: .top)
             } else {
-                DiffLines(lines: lines, truncated: shown?.truncated == true) { DiffRow(line: $0) }
+                DiffLines(lines: lines, truncated: shown?.truncated == true) { line in
+                    DiffRow(line: line)
+                    under(line)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .tileSurface()
         .task(id: key) { daemon.showDiff(key) }
-        .onDisappear { daemon.showDiff(nil) }
+        .onDisappear { daemon.hideDiff(key) }
     }
+}
+
+extension FileDiffPane where Under == EmptyView {
+    init(daemon: Daemon, key: Daemon.DiffKey, file: ChangedFile) { self.init(daemon: daemon, key: key, file: file) { _ in EmptyView() } }
 }
 
 extension Date {

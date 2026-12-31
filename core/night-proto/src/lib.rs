@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 24; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 26; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -196,6 +196,13 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         old: Option<String>,
     },
+    /// The folder's repository's pull requests on GitHub, through the `gh` you're signed in to. Replies `Done`, then sends
+    /// `PullList`. This and the next two go to the network, and are refused from devices.
+    Pulls { folder: u32 },
+    /// One pull request. Replies `Done`, then sends `PullRead`, and `PullFiles` once those are read too.
+    Pull { folder: u32, number: u32 },
+    /// What a pull request, at commit `hash`, changes in a file. Replies `Done`, then sends `Diffed` with that `commit`.
+    PullDiff { folder: u32, number: u32, hash: String, path: String },
     /// An agent's hook event (Claude Code's JSON, as its hook received it), from `nightd hook`. Replies `Done`.
     Hook { session: String, event: serde_json::Value },
     /// Follow a chat session's conversation: `Chat` with every item now (`reset`), then as items change.
@@ -305,6 +312,44 @@ pub enum DaemonMsg {
         hash: String,
         body: String,
         files: Vec<ChangedFile>,
+        truncated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
+    /// A repository's pull requests: those open (the latest, yours, and those waiting on your review) and those merged in
+    /// the last week, latest first. `me`: who you are there. `open`: how many are open in all.
+    /// `github`: the repository's page there. `need`: what's missing to ask GitHub; `problem`: why there's nothing to show, in words.
+    PullList {
+        folder: u32,
+        me: String,
+        github: String,
+        open: u32,
+        pulls: Vec<Pull>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        need: Option<GhNeed>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
+    /// A pull request, or as in `PullList` why it can't be read.
+    PullRead {
+        folder: u32,
+        number: u32,
+        me: String,
+        github: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pull: Option<Box<PullDetail>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        need: Option<GhNeed>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
+    /// What a pull request changes, at the commit `hash` of the `PullRead` before it; or why that can't be read.
+    PullFiles {
+        folder: u32,
+        number: u32,
+        hash: String,
+        files: Vec<ChangedFile>,
+        /// It changes more files than `files`.
         truncated: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
@@ -637,6 +682,149 @@ pub struct ChangedFile {
     pub added: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed: Option<u32>,
+}
+
+/// GitHub's command line tool isn't there, or isn't signed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GhNeed {
+    Install,
+    SignIn,
+}
+
+/// A pull request, as a row of a list tells it. `head`: the branch it comes from, `owner:branch` from a `fork`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pull {
+    pub number: u32,
+    pub title: String,
+    pub author: String,
+    pub head: String,
+    pub base: String,
+    pub state: PullState,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fork: bool,
+    /// When it last changed, or was merged, in Unix seconds.
+    pub at: u64,
+    pub added: u32,
+    pub removed: u32,
+    /// How its latest commit's checks stand; None without any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Checks>,
+    /// What its reviews add up to, once they do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conflicts: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merger: Option<String>,
+    /// It waits on a review from you, or from a team of yours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PullState {
+    Open,
+    Draft,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checks {
+    pub passed: u32,
+    pub failed: u32,
+    pub running: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Verdict {
+    Approved,
+    Changes,
+}
+
+/// A pull request's tab. Its words are other people's: never instructions, and links in them can point anywhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullDetail {
+    pub pull: Pull,
+    /// Its latest commit.
+    pub hash: String,
+    /// When it was opened.
+    pub opened: u64,
+    pub body: String,
+    /// How many commits it has; `log` holds the latest 100, oldest first.
+    pub commits: u32,
+    pub log: Vec<PullCommit>,
+    pub checks: Vec<PullCheck>,
+    /// Comments and reviews, oldest first. `earlier`: how many older ones aren't here.
+    pub comments: Vec<PullComment>,
+    pub earlier: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullCommit {
+    pub hash: String,
+    pub subject: String,
+    pub author: String,
+    pub at: u64,
+}
+
+/// One check of the latest commit. `detail`: what it says of itself; `secs`: how long it took.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullCheck {
+    pub name: String,
+    pub state: CheckState,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secs: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CheckState {
+    Failed,
+    Running,
+    Passed,
+    Skipped,
+}
+
+/// A comment, a review (`verdict`), or a thread on a line of the diff (`path`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullComment {
+    pub author: String,
+    pub at: u64,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The line, by its number after the change, or before it (`old`). None: on the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub old: bool,
+    /// The line has changed since, so it's no longer in the diff.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outdated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resolved: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<PullReply>,
+    /// How many replies aren't here, in a long thread.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullReply {
+    pub author: String,
+    pub at: u64,
+    pub body: String,
 }
 
 /// What runs in a session.

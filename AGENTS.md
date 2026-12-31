@@ -39,7 +39,7 @@ xcodebuild -project Nightkite.xcodeproj -scheme Nightkite -configuration Debug -
 - **The protocol is written twice, by hand**: `core/night-proto/src/lib.rs` in Rust and `Packages/Shuttle/Sources/Shuttle/Protocol.swift` in Swift. Change both together, and on every wire change raise `PROTOCOL_VERSION` (Rust) and `Wire.protocolVersion` (Swift) to the same number.
 - **Paired phones are less trusted than the Mac.** `core/nightd/src/relay.rs` decides which messages a device may send. Don't let a new one through without a reason you can put in the PR.
 - **Nightkite only reads git.** It shows branches, status and diffs. It never commits, switches branches or pushes; the agents do that.
-- **No telemetry, and no network calls** beyond the update check and Relay. See [SECURITY.md](SECURITY.md).
+- **No telemetry, and no network calls** beyond the update check, Relay, and reading GitHub through the user's own `gh` while they look at pull requests (never in the background). See [SECURITY.md](SECURITY.md).
 
 [docs/architecture.md](docs/architecture.md) has the reasoning. It began as a plan, so some crates and flags it names were never built: where it disagrees with the code, trust the code.
 

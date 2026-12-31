@@ -140,19 +140,20 @@ final class Daemon {
     }
 
     /// A file in a folder, whose diff Review shows; or with a `commit`, what that did to it, which History shows
-    /// (`old`: where the file was before).
+    /// (`old`: where the file was before); or with a `pull` too, what that pull request does to it at that commit.
     struct DiffKey: Equatable {
         var folder: UInt32
         var path: String
         var commit: String?
         var old: String?
+        var pull: Int?
     }
 
     /// The diff on show, for `key`; one that isn't committed is asked for again whenever that folder's files change.
     private(set) var shownDiff: (key: DiffKey, lines: [String], truncated: Bool)?
     @ObservationIgnored private var diffing: DiffKey?
     /// One request at a time, so answers can't arrive out of order; a change meanwhile asks again after it.
-    @ObservationIgnored private var diffAsked = false
+    @ObservationIgnored private var diffAsked: DiffKey?
     @ObservationIgnored private var diffAgain = false
 
     /// Shows `key`'s diff in `shownDiff` and keeps it current; nil stops.
@@ -163,11 +164,76 @@ final class Daemon {
         askDiff()
     }
 
+    /// Only if it's still that one: another view's can appear before the last one's goes.
+    func hideDiff(_ key: DiffKey) {
+        if diffing == key { showDiff(nil) }
+    }
+
     private func askDiff() {
         guard let d = diffing else { return }
-        if diffAsked { diffAgain = true; return }
-        diffAsked = true
-        conn?.send(d.commit.map { .commitDiff(folder: d.folder, hash: $0, path: d.path, old: d.old) } ?? .diff(folder: d.folder, path: d.path))
+        if let asked = diffAsked, asked.pull == nil || asked == d { diffAgain = true; return }  // GitHub can be slow: nothing else waits for it
+        diffAsked = d
+        conn?.send(d.commit.map { hash in
+            d.pull.map { .pullDiff(folder: d.folder, number: $0, hash: hash, path: d.path) } ?? .commitDiff(folder: d.folder, hash: hash, path: d.path, old: d.old)
+        } ?? .diff(folder: d.folder, path: d.path))
+    }
+
+    /// What GitHub last said, kept so that a view opens with it at once. `problem`: why the latest look brought nothing
+    /// (`value` is then from the one before); `need`: what would fix that.
+    struct Heard<Value> {
+        var value: Value?
+        var me = ""
+        /// The repository's page there.
+        var github = ""
+        var need: GhNeed?
+        var problem: String?
+        /// When it was asked last, and when it last answered.
+        var asked = Date.distantPast
+        var at = Date.distantPast
+        var asking = false
+    }
+
+    struct PullKey: Hashable { var folder: UInt32, number: Int }
+
+    /// Pull requests by folder, and how many are open in all.
+    private(set) var pulls: [UInt32: Heard<(open: Int, list: [Pull])>] = [:]
+    /// Pull requests looked at, each asked for until its files are here too.
+    private(set) var pullDetails: [PullKey: Heard<PullDetail>] = [:]
+
+    /// Asks GitHub again. Only ever for something on show: nothing asks in the background.
+    func askPulls(_ folder: UInt32) {
+        guard pulls[folder]?.asking != true else { return }
+        pulls[folder, default: Heard()].asking = true
+        pulls[folder]?.asked = .now
+        conn?.send(.pulls(folder: folder))
+    }
+
+    func askPull(_ key: PullKey) {
+        guard pullDetails[key]?.asking != true else { return }
+        pullDetails[key, default: Heard()].asking = true
+        pullDetails[key]?.asked = .now
+        conn?.send(.pull(folder: key.folder, number: key.number))
+    }
+
+    /// How many of a folder's pull requests waited on your review when last looked at.
+    func waiting(_ folder: UInt32) -> Int {
+        pulls[folder].map { p in p.value?.list.count { $0.group(me: p.me) == .asked } ?? 0 } ?? 0
+    }
+
+    private func hear<V>(_ old: Heard<V>?, _ value: V?, me: String, github: String, need: GhNeed?, problem: String?) -> Heard<V> {
+        var h = old ?? Heard()
+        h.asking = false
+        (h.need, h.problem) = (need, problem)
+        if let value { (h.value, h.me, h.github, h.at) = (value, me, github, .now) }
+        return h
+    }
+
+    /// Runs a command in a new terminal of a folder, for what you have to do yourself there (sign in, say). False if it couldn't open.
+    func runInTerminal(_ command: String, folder: UInt32, title: String) async -> Bool {
+        guard case let .sessionChanged(shell) = await request(.newSession(folder: folder, agent: .shell, title: title, cols: 100, rows: 30)), let t = shell.terminal else { return false }
+        Workspace.shared.open(shell.id)
+        input(Data((command + "\r").utf8), to: t)
+        return true
     }
 
     /// A folder's commits, laid out. `problem`: why there are none.
@@ -335,12 +401,14 @@ final class Daemon {
                 if let old = lastPID, old != c.daemonPID { restarted = .now }
                 pid = c.daemonPID
                 lastPID = c.daemonPID
-                diffAsked = false  // a request on the old connection won't be answered
+                diffAsked = nil  // a request on the old connection won't be answered
                 diffAgain = false
                 if diffing != nil { Task { askDiff() } }
                 logAsked = false
                 if logging != nil { Task { askLog() } }
                 if let c = committing { Task { showCommit(c.folder, c.hash) } }
+                for f in pulls.keys where pulls[f]?.asking == true { c.send(ClientMsg.pulls(folder: f).frame(req: 0)) }
+                for k in pullDetails.keys where pullDetails[k]?.asking == true { c.send(ClientMsg.pull(folder: k.folder, number: k.number).frame(req: 0)) }
                 connection += 1
                 let screens = screens
                 c.start(onFrame: { f in
@@ -405,6 +473,8 @@ final class Daemon {
             folders.removeAll { $0.id == id }
             files[id] = nil
             watched[id] = nil
+            pulls[id] = nil
+            pullDetails = pullDetails.filter { $0.key.folder != id }
         case let .files(folder, branch, entries, truncated):
             // Many listings say what the last did: those sort and redraw nothing. The diff is asked for either way, as a
             // file edited again lists the same.
@@ -415,16 +485,32 @@ final class Daemon {
             if logging == folder { askLog() }
         case let .diffed(folder, path, lines, truncated, commit):
             let wanted = diffing.flatMap { $0.folder == folder && $0.path == path && $0.commit == commit ? $0 : nil }
-            diffAsked = false
+            if diffAsked.map({ $0.folder == folder && $0.path == path && $0.commit == commit }) == true { diffAsked = nil }
             if let wanted { shownDiff = (wanted, lines, truncated) }
             // A newer change, or the file chosen since: ask (again) now that nothing is in flight.
-            if diffAgain || (diffing != nil && wanted == nil) { diffAgain = false; askDiff() }
+            if diffAsked == nil, diffAgain || (diffing != nil && wanted == nil) { diffAgain = false; askDiff() }
         case let .logged(folder, tips, commits, more, github, problem):
             logAsked = false
             if folder == logging, let commits { log = FolderLog(folder: folder, tips: tips, graph: CommitGraph(commits), more: more, github: github, problem: problem) }
             if logAgain || (logging != nil && folder != logging) { logAgain = false; askLog() }
         case let .committed(folder, hash, body, files, truncated, problem):
             if let c = committing, c == (folder, hash) { commit = CommitDetail(folder: folder, hash: hash, body: body, files: files, truncated: truncated, problem: problem) }
+        case let .pullList(folder, me, github, open, list, need, problem):
+            guard folders.contains(where: { $0.id == folder }) else { return }
+            pulls[folder] = hear(pulls[folder], problem == nil ? (open, list) : nil, me: me, github: github, need: need, problem: problem)
+        case .pullRead(let folder, let number, let me, let github, var pull, let need, let problem):
+            guard folders.contains(where: { $0.id == folder }) else { return }
+            let key = PullKey(folder: folder, number: number), old = pullDetails[key]
+            if pull?.hash == old?.value?.hash { pull?.files = old?.value?.files }  // the same commit's: they stay while they're read again
+            var h = hear(old, pull, me: me, github: github, need: need, problem: problem)
+            h.asking = pull != nil
+            pullDetails[key] = h
+        case let .pullFiles(folder, number, hash, files):
+            let key = PullKey(folder: folder, number: number)
+            guard var h = pullDetails[key], h.value?.hash == hash else { return }
+            h.asking = false
+            h.value?.files = files
+            pullDetails[key] = h
         case let .sessionChanged(s):
             let old = sessions.first { $0.id == s.id }?.state
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }

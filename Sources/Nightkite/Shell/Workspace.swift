@@ -16,16 +16,40 @@ final class Workspace {
     static let review = "review"
     static let views: Set<String> = [overview, search, archive, review]
 
-    /// The overview shows the folder's commits, not its agents.
-    var history = false { didSet { if !history { commitFile = nil } } }
+    /// What the overview shows of its folder.
+    enum Shows: String, CaseIterable { case agents = "Agents", history = "History", pulls = "Pull Requests" }
+    var shows = Shows.agents { didSet { if shows != .history { commitFile = nil } } }
     /// The commit chosen there, and the file of it that shows in place of the graph.
     var commit: String? { didSet { if commit != oldValue { commitFile = nil } } }
     var commitFile: ChangedFile?
 
-    /// The overview of the folder's agents, or of its commits.
-    func showOverview(history: Bool) {
-        self.history = history
+    func showOverview(_ shows: Shows) {
+        self.shows = shows
         selected = Self.overview
+    }
+
+    /// What a pull request's tab shows of it, and which of its files.
+    struct PullView: Equatable {
+        enum Part: String, CaseIterable { case conversation = "Conversation", changes = "Changes", commits = "Commits" }
+        var part = Part.conversation
+        var file: String?
+    }
+
+    /// By tab. Not kept across launches: a pull request opens with its conversation.
+    var pullViews: [String: PullView] = [:]
+
+    /// A pull request's tab: `p:<folder>:<number>`.
+    static func pull(_ key: Daemon.PullKey) -> String { "p:\(key.folder):\(key.number)" }
+
+    static func parsePull(_ id: String) -> Daemon.PullKey? {
+        let parts = id.split(separator: ":")
+        guard parts.count == 3, parts[0] == "p", let f = UInt32(parts[1]), let n = Int(parts[2]) else { return nil }
+        return .init(folder: f, number: n)
+    }
+
+    func openPull(_ key: Daemon.PullKey) {
+        folder = key.folder
+        open(Self.pull(key))
     }
 
     private(set) var tabs: [String] = []
@@ -146,13 +170,14 @@ final class Workspace {
             FileDoc.closed(url)
         }
         tabs.remove(at: i)
+        pullViews[id] = nil
         if selected == id { selected = tabs.isEmpty ? Self.overview : tabs[min(i, tabs.count - 1)] }
         save()
     }
 
     /// ⌘1 is the overview of the agents, ⌘2… the tabs after it.
     func selectTab(_ n: Int) {
-        if n == 1 { showOverview(history: false) } else if tabs.indices.contains(n - 2) { selected = tabs[n - 2] }
+        if n == 1 { showOverview(.agents) } else if tabs.indices.contains(n - 2) { selected = tabs[n - 2] }
     }
 
     /// ⌘J: the next session that needs you, oldest question first, cycling past the one in front.
@@ -166,8 +191,8 @@ final class Workspace {
     /// Drops tabs whose session is gone or archived; the session in front always has a tab.
     func prune(to sessions: [Session]) {
         let folders = Daemon.shared.folders
-        // File tabs stay while their folder does; a removed folder's go, unsaved edits and all.
-        let files = tabs.filter { id in Self.parseFile(id).map { f in folders.contains { $0.id == f.folder } } ?? false }
+        // File and pull request tabs stay while their folder does; a removed folder's go, unsaved edits and all.
+        let files = tabs.filter { id in (Self.parseFile(id)?.folder ?? Self.parsePull(id)?.folder).map { f in folders.contains { $0.id == f } } ?? false }
         FileDoc.keep(under: folders.map(\.path))
         let live = Set(sessions.filter { !$0.archived }.map(\.id)).union(Self.views).union(files)
         let kept = tabs.filter(live.contains)

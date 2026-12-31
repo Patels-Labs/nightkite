@@ -65,7 +65,7 @@ struct MarkdownView: View {
         for raw in text.components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if var f = fence {
-                if line.hasPrefix("```") || line.hasPrefix("~~~") { out.append(.code(f.joined(separator: "\n"), lang: lang)); fence = nil } else { f.append(raw); fence = f }
+                if line.hasPrefix("```") || line.hasPrefix("~~~") { out.append(.code(f.joined(separator: "\n"), lang: lang)); fence = nil } else { fence = nil; f.append(raw); fence = f }  // nil first, so it isn’t copied
                 continue
             }
             if line.hasPrefix("```") || line.hasPrefix("~~~") { flush(); fence = []; lang = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces).lowercased(); continue }
@@ -101,7 +101,8 @@ struct LinkText: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        if text.runs.contains(where: { $0.link != nil }) {
+        // Each run nests the text once more: past some hundreds, plain text whose links work but don’t answer the pointer.
+        if text.runs.contains(where: { $0.link != nil }), text.runs.count < 300 {
             text.runs.reduce(Text(verbatim: "")) { all, run in
                 var piece = Text(AttributedString(text[run.range]))
                 if let url = run.link {

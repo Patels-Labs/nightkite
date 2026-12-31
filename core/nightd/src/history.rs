@@ -82,6 +82,11 @@ fn github(remotes: &str) -> Option<String> {
     ["upstream", "origin"].iter().find_map(|n| found.iter().find(|f| f.0 == *n)).or(found.first()).map(|f| f.1.clone())
 }
 
+/// Blocking: the repository's page on GitHub, if a remote points there.
+pub fn page(root: &Path) -> Option<String> {
+    git(root, &["remote", "-v"]).ok().and_then(|r| github(&String::from_utf8_lossy(&r)))
+}
+
 /// Blocking: every branch's and tag's commits, latest first, children before their parents.
 pub fn log(root: &Path, known: Option<&str>) -> Result<Log, String> {
     if git(root, &["rev-parse", "--git-dir"]).is_err() {
@@ -90,7 +95,7 @@ pub fn log(root: &Path, known: Option<&str>) -> Result<Log, String> {
     // None on a branch without a commit yet; the others can still have theirs.
     let head = git(root, &["rev-parse", "--verify", "-q", "HEAD"]).ok();
     let mut h = std::hash::DefaultHasher::new();
-    let github = git(root, &["remote", "-v"]).ok().and_then(|r| github(&String::from_utf8_lossy(&r)));
+    let github = page(root);
     (&head, &github, git(root, &["for-each-ref", "--format=%(HEAD)%(objectname) %(refname)"])?).hash(&mut h);
     let tips = format!("{:016x}", h.finish());
     if known == Some(&tips) {

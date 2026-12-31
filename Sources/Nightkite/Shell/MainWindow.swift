@@ -16,6 +16,8 @@ struct MainWindow: View {
             panel
             if showsHistory, let folder = overviewFolder {
                 CommitPanel(daemon: daemon, workspace: workspace, folder: folder).frame(width: 240)
+            } else if let key = frontPull {
+                PullPanel(daemon: daemon, workspace: workspace, key: key).frame(width: 240)
             } else if let folder = filesFolder {
                 FilesPanel(daemon: daemon, folder: folder).frame(width: 240)
             }
@@ -40,7 +42,8 @@ struct MainWindow: View {
         .frame(minWidth: 1120, minHeight: 520)
         .task {
             if Snapshot.settings != nil { SettingsView.show() }
-            if Snapshot.history { workspace.showOverview(history: true) }
+            if Snapshot.history { workspace.showOverview(.history) }
+            if Snapshot.pulls { workspace.showOverview(.pulls) }
             if Snapshot.palette != nil { workspace.paletteShown = true }
             await daemon.start()
         }
@@ -80,6 +83,8 @@ struct MainWindow: View {
         if workspace.selected == Workspace.overview, let folder = overviewFolder {
             if showsHistory {
                 HistoryView(daemon: daemon, workspace: workspace, folder: folder).id(folder.id)
+            } else if workspace.shows == .pulls {
+                PullsView(daemon: daemon, workspace: workspace, folder: folder).id(folder.id)
             } else {
                 Overview(daemon: daemon, workspace: workspace, folder: folder)
             }
@@ -91,6 +96,8 @@ struct MainWindow: View {
             ReviewView(daemon: daemon, workspace: workspace, folder: folder).id(folder.id)
         } else if let (f, path) = workspace.selected.flatMap(Workspace.parseFile), let folder = daemon.folders.first(where: { $0.id == f }) {
             FileView(daemon: daemon, workspace: workspace, folder: folder, path: path).id(workspace.selected)
+        } else if let key = frontPull {
+            PullView(daemon: daemon, workspace: workspace, key: key).id(key)
         } else if let s = front, s.chat {
             ChatPane(session: s, daemon: daemon, folder: daemon.folders.first { $0.id == s.folder })
                 .id(s.id)
@@ -125,7 +132,12 @@ struct MainWindow: View {
         daemon.folders.first { $0.id == front?.folder } ?? overviewFolder
     }
 
-    private var showsHistory: Bool { workspace.history && workspace.selected == Workspace.overview }
+    /// The pull request in front, while its folder is here.
+    private var frontPull: Daemon.PullKey? {
+        workspace.selected.flatMap(Workspace.parsePull).flatMap { key in daemon.folders.contains { $0.id == key.folder } ? key : nil }
+    }
+
+    private var showsHistory: Bool { workspace.shows == .history && workspace.selected == Workspace.overview }
 
     private var overviewFolder: Folder? {
         daemon.folders.first { $0.id == workspace.folder } ?? daemon.folders.first
@@ -151,6 +163,9 @@ private struct Toolbar: View {
             return CapsuleTab(id: id, symbol: "archivebox", title: "Archived")
         case Workspace.review:
             return CapsuleTab(id: id, symbol: "plusminus", title: "Changes")
+        case _ where id.hasPrefix("p:"):
+            guard let key = Workspace.parsePull(id), daemon.folders.contains(where: { $0.id == key.folder }) else { return nil }
+            return CapsuleTab(id: id, symbol: Pull.symbol, title: ["#\(key.number)", daemon.pull(key)?.title].compactMap { $0 }.joined(separator: " "))
         case _ where id.hasPrefix("f:"):
             guard let (f, path) = Workspace.parseFile(id), let folder = daemon.folders.first(where: { $0.id == f }) else { return nil }
             let dirty = FileDoc.existing(URL(fileURLWithPath: folder.path).appending(path: path))?.dirty == true
@@ -165,7 +180,7 @@ private struct Toolbar: View {
             HStack(spacing: Space.s8) {
                 let folder = daemon.folders.first { $0.id == workspace.folder } ?? daemon.folders.first
                 let overview = CapsuleTab(id: Workspace.overview, symbol: "square.grid.2x2", title: "", closable: false,
-                                          accessibilityLabel: "\(workspace.history ? "History of" : "All agents in") \(folder?.name ?? "the folder")")
+                                          accessibilityLabel: "\(["Agents": "All agents in", "History": "History of"][workspace.shows.rawValue] ?? "Pull requests of") \(folder?.name ?? "the folder")")
                 CapsuleTabs([overview] + workspace.tabs.compactMap { tab($0) },
                             selection: Binding(get: { workspace.selected }, set: { workspace.selected = $0 }),
                             onClose: { workspace.close($0) })
@@ -190,8 +205,8 @@ private struct Breadcrumb: View {
         HStack(spacing: Space.s4) {
             if workspace.selected == Workspace.overview, let f = daemon.folders.first(where: { $0.id == workspace.folder }) ?? daemon.folders.first {
                 let n = daemon.sessions.count { $0.folder == f.id && !$0.archived }
-                let log = daemon.log.flatMap { workspace.history && $0.folder == f.id ? $0 : nil }
-                if workspace.history, workspace.commitFile != nil, let c = workspace.commit.flatMap({ log?.graph.row(of: $0) }).map({ log!.graph.commits[$0] }) {
+                let log = daemon.log.flatMap { workspace.shows == .history && $0.folder == f.id ? $0 : nil }
+                if workspace.shows == .history, workspace.commitFile != nil, let c = workspace.commit.flatMap({ log?.graph.row(of: $0) }).map({ log!.graph.commits[$0] }) {
                     Text(f.name).foregroundStyle(.secondary).padding(.horizontal, 6).help(f.path)
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                     Button { workspace.commitFile = nil } label: {
@@ -203,17 +218,17 @@ private struct Breadcrumb: View {
                     Text(c.subject).fontWeight(.semibold).padding(.horizontal, 6)
                 } else {
                     Text(f.name).fontWeight(.semibold).padding(.horizontal, 6).help(f.path)
-                    Text(workspace.history ? (log?.problem == nil ? "All branches" : "") : [daemon.files[f.id]?.branch, n == 1 ? "1 agent" : "\(n) agents"].compactMap { $0 }.joined(separator: " · "))
+                    Text(note(f, agents: n))
                         .font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
                 }
                 Spacer(minLength: Space.s8)
                 let changed = daemon.files[f.id]?.tree.entries.count { !$0.dir && $0.status != nil } ?? 0
-                if changed > 0, !workspace.history {
+                if changed > 0, workspace.shows == .agents {
                     Button(changed == 1 ? "Review 1 Change" : "Review \(changed) Changes") { workspace.open(Workspace.review) }
                         .quietButton(small: true)
                 }
-                ChoiceTrack("Show the folder’s", options: [.init(id: "agents", name: "Agents"), .init(id: "history", name: "History")],
-                            chosen: workspace.history ? "history" : "agents") { workspace.history = $0 == "history" }
+                ChoiceTrack("Show the folder’s", options: Workspace.Shows.allCases.map { .init(id: $0.rawValue, name: $0.rawValue) },
+                            chosen: workspace.shows.rawValue) { workspace.shows = .init(rawValue: $0) ?? .agents }
                     .fixedSize()
             } else if workspace.selected == Workspace.review, let f = daemon.folders.first(where: { $0.id == workspace.folder }) ?? daemon.folders.first {
                 let changed = daemon.files[f.id]?.tree.entries.count { !$0.dir && $0.status != nil } ?? 0
@@ -231,6 +246,23 @@ private struct Breadcrumb: View {
                     let n = found.hits.count { h in daemon.sessions.contains { $0.id == h.session } }
                     Text(n == 1 ? "1 result" : "\(n) results").font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
                 }
+            } else if let id = workspace.selected, let key = Workspace.parsePull(id), let folder = daemon.folders.first(where: { $0.id == key.folder }) {
+                Button { workspace.showOverview(.pulls) } label: {
+                    Text(folder.name).foregroundStyle(.secondary).padding(.horizontal, 6).frame(height: Height.h24)
+                }
+                .buttonStyle(HoverButtonStyle(radius: Radius.xs))
+                .help("Back to its pull requests")
+                .accessibilityLabel("\(folder.name), back to its pull requests")
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+                HStack(spacing: 6) {
+                    Image(systemName: Pull.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text("#\(String(key.number))").fontWeight(.semibold)
+                }
+                .padding(.horizontal, 6)
+                Spacer(minLength: Space.s8)
+                ChoiceTrack("Show the pull request’s", options: Workspace.PullView.Part.allCases.map { .init(id: $0.rawValue, name: $0.rawValue) },
+                            chosen: (workspace.pullViews[id]?.part ?? .conversation).rawValue) { workspace.pullViews[id, default: .init()].part = .init(rawValue: $0) ?? .conversation }
+                    .fixedSize()
             } else if let id = workspace.selected, let (f, path) = Workspace.parseFile(id), let folder = daemon.folders.first(where: { $0.id == f }) {
                 Text(folder.name).foregroundStyle(.secondary).padding(.horizontal, 6).help(folder.path)
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
@@ -291,6 +323,15 @@ private struct Breadcrumb: View {
         .animation(Motion.quick.animation, value: workspace.selected)
         .onChange(of: workspace.selected) { refused = nil }
         .onChange(of: daemon.sessions.first { $0.id == workspace.selected }?.state) { refused = nil }  // not busy any more, say
+    }
+
+    /// Beside the folder's name: what the overview shows of it.
+    private func note(_ f: Folder, agents n: Int) -> String {
+        switch workspace.shows {
+        case .agents: [daemon.files[f.id]?.branch, n == 1 ? "1 agent" : "\(n) agents"].compactMap { $0 }.joined(separator: " · ")
+        case .history: daemon.log?.folder == f.id && daemon.log?.problem != nil ? "" : "All branches"
+        case .pulls: daemon.pulls[f.id]?.value.map { "\($0.open.formatted()) open" } ?? ""
+        }
     }
 }
 

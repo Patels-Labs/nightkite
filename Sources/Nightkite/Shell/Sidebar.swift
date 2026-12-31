@@ -38,6 +38,24 @@ struct Sidebar: View {
                                 .nightText(.headline)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
+                            let waiting = daemon.waiting(folder.id)
+                            if waiting > 0 {
+                                Button {
+                                    workspace.folder = folder.id
+                                    workspace.showOverview(.pulls)
+                                } label: {
+                                    HStack(spacing: Space.s4) {
+                                        Image(systemName: Pull.symbol)
+                                        Text("\(waiting)").monospacedDigit()
+                                    }
+                                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6).frame(height: Height.h24)
+                                }
+                                .buttonStyle(HoverButtonStyle(radius: Radius.xs))
+                                .padding(.trailing, -6)
+                                .help(waiting == 1 ? "1 pull request needs your review" : "\(waiting) pull requests need your review")
+                                .accessibilityLabel("\(folder.name), \(waiting == 1 ? "1 pull request needs" : "\(waiting) pull requests need") your review")
+                            }
                             // Moved or renamed since it was opened: point Nightkite at it again, sessions and all.
                             if !FileManager.default.fileExists(atPath: folder.path) {
                                 Button("Locate…") { Recovery.locate(folder) }
@@ -58,7 +76,7 @@ struct Sidebar: View {
                                 workspace.selected = Workspace.overview
                             }
                             .accessibilityAddTraits(.isButton)
-                            .accessibilityHint("Shows \(folder.name)’s agents, or its history")
+                            .accessibilityHint("Shows \(folder.name)’s agents, history or pull requests")
                             .accessibilityAction {
                                 workspace.folder = folder.id
                                 workspace.selected = Workspace.overview

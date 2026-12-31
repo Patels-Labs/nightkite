@@ -3,7 +3,7 @@ import Foundation
 
 /// Swift side of `core/night-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 24
+    public static let protocolVersion: UInt32 = 26
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -386,6 +386,12 @@ public enum ClientMsg: Sendable, Equatable {
     case commit(folder: UInt32, hash: String)
     /// What a commit changed in a file (`old`: its path before): replies `done`, then `diffed`.
     case commitDiff(folder: UInt32, hash: String, path: String, old: String? = nil)
+    /// The repository's pull requests on GitHub, through `gh`: replies `done`, then `pullList`.
+    case pulls(folder: UInt32)
+    /// One pull request: replies `done`, then `pullRead`, and `pullFiles` once those are read too.
+    case pull(folder: UInt32, number: Int)
+    /// What a pull request, at commit `hash`, changes in a file: replies `done`, then `diffed` with that `commit`.
+    case pullDiff(folder: UInt32, number: Int, hash: String, path: String)
     case chatAttach(session: String)
     case chatDetach(session: String)
     case chatSend(session: String, text: String, images: [ChatImage] = [])
@@ -441,6 +447,9 @@ public enum ClientMsg: Sendable, Equatable {
         case let .log(folder, tips): ["type": "log", "folder": folder, "tips": tips ?? NSNull()]
         case let .commit(folder, hash): ["type": "commit", "folder": folder, "hash": hash]
         case let .commitDiff(folder, hash, path, old): ["type": "commitDiff", "folder": folder, "hash": hash, "path": path, "old": old ?? NSNull()]
+        case let .pulls(folder): ["type": "pulls", "folder": folder]
+        case let .pull(folder, number): ["type": "pull", "folder": folder, "number": number]
+        case let .pullDiff(folder, number, hash, path): ["type": "pullDiff", "folder": folder, "number": number, "hash": hash, "path": path]
         case let .chatAttach(session): ["type": "chatAttach", "session": session]
         case let .chatDetach(session): ["type": "chatDetach", "session": session]
         case let .chatSend(session, text, images):
@@ -552,6 +561,13 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case logged(folder: UInt32, tips: String, commits: [Commit]?, more: Bool, github: String?, problem: String?)
     /// A commit's message after its first line, and its files. `truncated`: it changed more.
     case committed(folder: UInt32, hash: String, body: String, files: [ChangedFile], truncated: Bool, problem: String?)
+    /// A repository's pull requests, latest first. `open`: how many are open in all. `github`: the repository's
+    /// page there. `need`: what's missing to ask GitHub;
+    /// `problem`: why there's nothing to show.
+    case pullList(folder: UInt32, me: String, github: String, open: Int, pulls: [Pull], need: GhNeed?, problem: String?)
+    case pullRead(folder: UInt32, number: Int, me: String, github: String, pull: PullDetail?, need: GhNeed?, problem: String?)
+    /// What a pull request changes, at the commit `hash` of the `pullRead` before it; or why that can't be read.
+    case pullFiles(folder: UInt32, number: Int, hash: String, PullDetail.Files)
     /// A chat's items: all of them when `reset`, else the changed and new ones.
     case chat(session: String, items: [ChatItem], reset: Bool)
     /// More of an item's words as they stream (`[ChatItem].add`).
@@ -579,7 +595,7 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case relayPairing(name: String, digits: String)
     case done
 
-    private enum K: String, CodingKey { case type, github, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, item, at, text, info, lines, query, hits, archived, archiveAfter, agentPaths, newMode, agents, models, model, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem, commit, commits, tips, more, hash, body }
+    private enum K: String, CodingKey { case type, github, version, pid, id, message, folders, sessions, folder, session, branch, files, truncated, path, items, reset, item, at, text, info, lines, query, hits, archived, archiveAfter, agentPaths, newMode, agents, models, model, limits, updated, connect, answer, port, devices, url, expires, name, digits, pairing, server, reached, problem, commit, commits, tips, more, hash, body, me, open, pulls, pull, need, number }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -609,6 +625,14 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
             self = .committed(folder: try c.decode(UInt32.self, forKey: .folder), hash: try c.decode(String.self, forKey: .hash),
                               body: try c.decode(String.self, forKey: .body), files: try c.decode([ChangedFile].self, forKey: .files),
                               truncated: try c.decode(Bool.self, forKey: .truncated), problem: try c.decodeIfPresent(String.self, forKey: .problem))
+        case "pullList":
+            self = .pullList(folder: try c.decode(UInt32.self, forKey: .folder), me: try c.decode(String.self, forKey: .me), github: try c.decode(String.self, forKey: .github), open: try c.decode(Int.self, forKey: .open),
+                             pulls: try c.decode([Pull].self, forKey: .pulls), need: try c.decodeIfPresent(GhNeed.self, forKey: .need), problem: try c.decodeIfPresent(String.self, forKey: .problem))
+        case "pullFiles":
+            self = .pullFiles(folder: try c.decode(UInt32.self, forKey: .folder), number: try c.decode(Int.self, forKey: .number), hash: try c.decode(String.self, forKey: .hash), try PullDetail.Files(from: decoder))
+        case "pullRead":
+            self = .pullRead(folder: try c.decode(UInt32.self, forKey: .folder), number: try c.decode(Int.self, forKey: .number), me: try c.decode(String.self, forKey: .me),
+                             github: try c.decode(String.self, forKey: .github), pull: try c.decodeIfPresent(PullDetail.self, forKey: .pull), need: try c.decodeIfPresent(GhNeed.self, forKey: .need), problem: try c.decodeIfPresent(String.self, forKey: .problem))
         case "chat":
             self = .chat(session: try c.decode(String.self, forKey: .session), items: try c.decode([ChatItem].self, forKey: .items),
                          reset: try c.decode(Bool.self, forKey: .reset))
