@@ -187,7 +187,7 @@ public final class Remote {
             reply = await withCheckedContinuation { diffWaiters[key, default: []].append($0) }
         }
         switch reply {
-        case let .diffed(_, _, lines, truncated): return .success((lines, truncated))
+        case let .diffed(_, _, lines, truncated, _): return .success((lines, truncated))
         case let .error(m): return .failure(Refusal(message: m))
         default: return .failure(Refusal(message: "\(macName) sent no diff"))
         }
@@ -319,7 +319,7 @@ public final class Remote {
             if followed[session] != nil, chatInfo[session] != info { chatInfo[session] = info }
         case let .agents(a):
             agents = a
-        case let .diffed(folder, path, _, _):
+        case let .diffed(folder, path, _, _, _):
             for w in diffWaiters.removeValue(forKey: "\(folder)/\(path)") ?? [] { w.resume(returning: msg) }
         case let .limits(l, _):
             limits = Limit.ordered(l)

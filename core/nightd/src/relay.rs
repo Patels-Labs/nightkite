@@ -702,6 +702,10 @@ mod tests {
             ClientMsg::RelayPair { name: None },
             ClientMsg::AddFolder { path: "/".into() },
             ClientMsg::DeleteSession { id: "s".into() },
+            // A repository's past can hold what was since taken out of it.
+            ClientMsg::Log { folder: 1, tips: None },
+            ClientMsg::Commit { folder: 1, hash: "abcd".into() },
+            ClientMsg::CommitDiff { folder: 1, hash: "abcd".into(), path: "a".into(), old: None },
             ClientMsg::RelayForget { key: "k".into() },
         ] {
             assert!(allowed(&never, true).is_err(), "{never:?}");

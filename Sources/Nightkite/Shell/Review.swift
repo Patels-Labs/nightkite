@@ -203,23 +203,11 @@ struct DiffPane: View {
             } else if lines.isEmpty, shown?.truncated != true {
                 Text("No changes to show.").nightText(.footnote).padding(Space.s12).frame(maxHeight: .infinity, alignment: .top)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                            if line.sign == "@" {
-                                Text(line.text).foregroundStyle(.secondary).lineLimit(1).padding(EdgeInsets(top: i == 0 ? 0 : Space.s8, leading: 56, bottom: 2, trailing: 0))
-                            } else {
-                                row(line)
-                                notes(line)
-                                if noting == Self.key(line) { editor(line) }
-                            }
-                        }
-                        if shown?.truncated == true { Text("The rest of the diff is too long to show.").nightText(.footnote).padding(Space.s12) }
-                    }
-                    .font(.system(size: 12, design: .monospaced))
-                    .padding(.bottom, Space.s8)
+                DiffLines(lines: lines, truncated: shown?.truncated == true) { line in
+                    row(line)
+                    notes(line)
+                    if noting == Self.key(line) { editor(line) }
                 }
-                .scrollIndicators(.automatic)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -235,21 +223,12 @@ struct DiffPane: View {
     }
 
     private func row(_ line: DiffLine) -> some View {
-        HStack(spacing: 0) {
-            Text(line.sign == " " ? "\(line.number)" : "\(line.sign == "-" ? "−" : "+")\(line.number)")
-                .foregroundStyle(.secondary).frame(width: 44, alignment: .trailing).padding(.trailing, Space.s12)
-            Text(line.text).foregroundStyle(line.sign == "+" ? Diff.added : line.sign == "-" ? Diff.removed : .primary).lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .frame(height: 20)
-        .background(line.sign == "+" ? Diff.addedFill : line.sign == "-" ? Diff.removedFill : .clear)
-        .contentShape(Rectangle())
-        .onTapGesture { note(line) }
-        .hoverFill(radius: 0)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(line.sign == "+" ? "Added" : line.sign == "-" ? "Removed" : "Line") \(line.number): \(line.text)")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: "Add Note") { note(line) }
+        DiffRow(line: line)
+            .contentShape(Rectangle())
+            .onTapGesture { note(line) }
+            .hoverFill(radius: 0)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: "Add Note") { note(line) }
     }
 
     private func notes(_ line: DiffLine) -> some View {
@@ -293,5 +272,48 @@ struct DiffPane: View {
             workspace.notes.append(ReviewNote(folder: folder.id, path: entry.path, session: entry.by.last, line: line.number, sign: line.sign, code: line.text, text: text))
         }
         noting = nil
+    }
+}
+
+/// A file's diff, scrolling: each hunk's header, and `row` for each of its lines.
+struct DiffLines<Row: View>: View {
+    let lines: [DiffLine]
+    let truncated: Bool
+    @ViewBuilder let row: (DiffLine) -> Row
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
+                    if line.sign == "@" {
+                        Text(line.text).foregroundStyle(.secondary).lineLimit(1).padding(EdgeInsets(top: i == 0 ? 0 : Space.s8, leading: 56, bottom: 2, trailing: 0))
+                    } else {
+                        row(line)
+                    }
+                }
+                if truncated { Text("The rest of the diff is too long to show.").nightText(.footnote).padding(Space.s12) }
+            }
+            .font(.system(size: 12, design: .monospaced))
+            .padding(.bottom, Space.s8)
+        }
+        .scrollIndicators(.automatic)
+    }
+}
+
+/// A numbered line of a diff, added in green or removed in red.
+struct DiffRow: View {
+    let line: DiffLine
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(line.sign == " " ? "\(line.number)" : "\(line.sign == "-" ? "−" : "+")\(line.number)")
+                .foregroundStyle(.secondary).frame(width: 44, alignment: .trailing).padding(.trailing, Space.s12)
+            Text(line.text).foregroundStyle(line.sign == "+" ? Diff.added : line.sign == "-" ? Diff.removed : .primary).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .frame(height: 20)
+        .background(line.sign == "+" ? Diff.addedFill : line.sign == "-" ? Diff.removedFill : .clear)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(line.sign == "+" ? "Added" : line.sign == "-" ? "Removed" : "Line") \(line.number): \(line.text)")
     }
 }

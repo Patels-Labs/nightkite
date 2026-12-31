@@ -162,7 +162,8 @@ struct CommandPalette: View {
         }
         all += [
             Item(group: "Commands", label: "Next Agent That Needs You", keys: k(.nextNeedingYou)) { workspace.nextNeedingYou(in: daemon.sessions) },
-            Item(group: "Commands", label: "All Agents in the Folder", keys: ["⌘", "1"]) { workspace.selected = Workspace.overview },
+            Item(group: "Commands", label: "All Agents in the Folder", keys: ["⌘", "1"]) { workspace.showOverview(history: false) },
+            Item(group: "Commands", label: "Commit History") { workspace.showOverview(history: true) },
             Item(group: "Commands", label: "Review Changes", keys: k(.review)) { workspace.open(Workspace.review) },
             Item(group: "Commands", label: "Archived Sessions") { workspace.open(Workspace.archive) },
             Item(group: "Commands", label: "Open Folder…", keys: k(.openFolder)) { workspace.openFolder() },

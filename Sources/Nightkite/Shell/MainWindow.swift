@@ -14,7 +14,9 @@ struct MainWindow: View {
             Sidebar(daemon: daemon, workspace: workspace)
                 .frame(width: 240)
             panel
-            if let folder = filesFolder {
+            if showsHistory, let folder = overviewFolder {
+                CommitPanel(daemon: daemon, workspace: workspace, folder: folder).frame(width: 240)
+            } else if let folder = filesFolder {
                 FilesPanel(daemon: daemon, folder: folder).frame(width: 240)
             }
         }
@@ -38,6 +40,7 @@ struct MainWindow: View {
         .frame(minWidth: 1120, minHeight: 520)
         .task {
             if Snapshot.settings != nil { SettingsView.show() }
+            if Snapshot.history { workspace.showOverview(history: true) }
             if Snapshot.palette != nil { workspace.paletteShown = true }
             await daemon.start()
         }
@@ -75,7 +78,11 @@ struct MainWindow: View {
 
     @ViewBuilder private var stage: some View {
         if workspace.selected == Workspace.overview, let folder = overviewFolder {
-            Overview(daemon: daemon, workspace: workspace, folder: folder)
+            if showsHistory {
+                HistoryView(daemon: daemon, workspace: workspace, folder: folder).id(folder.id)
+            } else {
+                Overview(daemon: daemon, workspace: workspace, folder: folder)
+            }
         } else if workspace.selected == Workspace.search {
             SearchView(daemon: daemon, workspace: workspace)
         } else if workspace.selected == Workspace.archive {
@@ -118,6 +125,8 @@ struct MainWindow: View {
         daemon.folders.first { $0.id == front?.folder } ?? overviewFolder
     }
 
+    private var showsHistory: Bool { workspace.history && workspace.selected == Workspace.overview }
+
     private var overviewFolder: Folder? {
         daemon.folders.first { $0.id == workspace.folder } ?? daemon.folders.first
     }
@@ -156,7 +165,7 @@ private struct Toolbar: View {
             HStack(spacing: Space.s8) {
                 let folder = daemon.folders.first { $0.id == workspace.folder } ?? daemon.folders.first
                 let overview = CapsuleTab(id: Workspace.overview, symbol: "square.grid.2x2", title: "", closable: false,
-                                          accessibilityLabel: "All agents in \(folder?.name ?? "the folder")")
+                                          accessibilityLabel: "\(workspace.history ? "History of" : "All agents in") \(folder?.name ?? "the folder")")
                 CapsuleTabs([overview] + workspace.tabs.compactMap { tab($0) },
                             selection: Binding(get: { workspace.selected }, set: { workspace.selected = $0 }),
                             onClose: { workspace.close($0) })
@@ -181,15 +190,31 @@ private struct Breadcrumb: View {
         HStack(spacing: Space.s4) {
             if workspace.selected == Workspace.overview, let f = daemon.folders.first(where: { $0.id == workspace.folder }) ?? daemon.folders.first {
                 let n = daemon.sessions.count { $0.folder == f.id && !$0.archived }
-                Text(f.name).fontWeight(.semibold).padding(.horizontal, 6).help(f.path)
-                Text([daemon.files[f.id]?.branch, n == 1 ? "1 agent" : "\(n) agents"].compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
+                let log = daemon.log.flatMap { workspace.history && $0.folder == f.id ? $0 : nil }
+                if workspace.history, workspace.commitFile != nil, let c = workspace.commit.flatMap({ log?.graph.row(of: $0) }).map({ log!.graph.commits[$0] }) {
+                    Text(f.name).foregroundStyle(.secondary).padding(.horizontal, 6).help(f.path)
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Button { workspace.commitFile = nil } label: {
+                        Text("History").foregroundStyle(.secondary).padding(.horizontal, 6).frame(height: Height.h24)
+                    }
+                    .buttonStyle(HoverButtonStyle(radius: Radius.xs))
+                    .help("Back to the graph")
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(c.subject).fontWeight(.semibold).padding(.horizontal, 6)
+                } else {
+                    Text(f.name).fontWeight(.semibold).padding(.horizontal, 6).help(f.path)
+                    Text(workspace.history ? (log?.problem == nil ? "All branches" : "") : [daemon.files[f.id]?.branch, n == 1 ? "1 agent" : "\(n) agents"].compactMap { $0 }.joined(separator: " · "))
+                        .font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, Space.s4)
+                }
                 Spacer(minLength: Space.s8)
                 let changed = daemon.files[f.id]?.tree.entries.count { !$0.dir && $0.status != nil } ?? 0
-                if changed > 0 {
+                if changed > 0, !workspace.history {
                     Button(changed == 1 ? "Review 1 Change" : "Review \(changed) Changes") { workspace.open(Workspace.review) }
                         .quietButton(small: true)
                 }
+                ChoiceTrack("Show the folder’s", options: [.init(id: "agents", name: "Agents"), .init(id: "history", name: "History")],
+                            chosen: workspace.history ? "history" : "agents") { workspace.history = $0 == "history" }
+                    .fixedSize()
             } else if workspace.selected == Workspace.review, let f = daemon.folders.first(where: { $0.id == workspace.folder }) ?? daemon.folders.first {
                 let changed = daemon.files[f.id]?.tree.entries.count { !$0.dir && $0.status != nil } ?? 0
                 Text(f.name).foregroundStyle(.secondary).padding(.horizontal, 6).help(f.path)
