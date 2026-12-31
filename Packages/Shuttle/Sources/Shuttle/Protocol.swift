@@ -561,10 +561,11 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     case logged(folder: UInt32, tips: String, commits: [Commit]?, more: Bool, github: String?, problem: String?)
     /// A commit's message after its first line, and its files. `truncated`: it changed more.
     case committed(folder: UInt32, hash: String, body: String, files: [ChangedFile], truncated: Bool, problem: String?)
-    /// A repository's pull requests, latest first. `open`: how many are open in all. `need`: what's missing to ask GitHub;
+    /// A repository's pull requests, latest first. `open`: how many are open in all. `github`: the repository's
+    /// page there. `need`: what's missing to ask GitHub;
     /// `problem`: why there's nothing to show.
-    case pullList(folder: UInt32, me: String, open: Int, pulls: [Pull], need: GhNeed?, problem: String?)
-    case pullRead(folder: UInt32, number: Int, me: String, pull: PullDetail?, need: GhNeed?, problem: String?)
+    case pullList(folder: UInt32, me: String, github: String, open: Int, pulls: [Pull], need: GhNeed?, problem: String?)
+    case pullRead(folder: UInt32, number: Int, me: String, github: String, pull: PullDetail?, need: GhNeed?, problem: String?)
     /// A chat's items: all of them when `reset`, else the changed and new ones.
     case chat(session: String, items: [ChatItem], reset: Bool)
     /// More of an item's words as they stream (`[ChatItem].add`).
@@ -623,11 +624,11 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
                               body: try c.decode(String.self, forKey: .body), files: try c.decode([ChangedFile].self, forKey: .files),
                               truncated: try c.decode(Bool.self, forKey: .truncated), problem: try c.decodeIfPresent(String.self, forKey: .problem))
         case "pullList":
-            self = .pullList(folder: try c.decode(UInt32.self, forKey: .folder), me: try c.decode(String.self, forKey: .me), open: try c.decode(Int.self, forKey: .open),
+            self = .pullList(folder: try c.decode(UInt32.self, forKey: .folder), me: try c.decode(String.self, forKey: .me), github: try c.decode(String.self, forKey: .github), open: try c.decode(Int.self, forKey: .open),
                              pulls: try c.decode([Pull].self, forKey: .pulls), need: try c.decodeIfPresent(GhNeed.self, forKey: .need), problem: try c.decodeIfPresent(String.self, forKey: .problem))
         case "pullRead":
             self = .pullRead(folder: try c.decode(UInt32.self, forKey: .folder), number: try c.decode(Int.self, forKey: .number), me: try c.decode(String.self, forKey: .me),
-                             pull: try c.decodeIfPresent(PullDetail.self, forKey: .pull), need: try c.decodeIfPresent(GhNeed.self, forKey: .need), problem: try c.decodeIfPresent(String.self, forKey: .problem))
+                             github: try c.decode(String.self, forKey: .github), pull: try c.decodeIfPresent(PullDetail.self, forKey: .pull), need: try c.decodeIfPresent(GhNeed.self, forKey: .need), problem: try c.decodeIfPresent(String.self, forKey: .problem))
         case "chat":
             self = .chat(session: try c.decode(String.self, forKey: .session), items: try c.decode([ChatItem].self, forKey: .items),
                          reset: try c.decode(Bool.self, forKey: .reset))

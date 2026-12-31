@@ -329,14 +329,31 @@ private func graph(_ lines: String...) -> CommitGraph {
 
 @Test func pullRequestsDecode() {
     let row = #""number":7,"title":"T","author":"a","head":"them:fast","base":"main","state":"open","fork":true,"at":5,"added":1,"removed":2"#
-    let list = #"{"type":"pullList","folder":1,"me":"me","open":9,"pulls":[{\#(row),"asked":true,"checks":{"passed":1,"failed":2,"running":0}},{\#(row)}]}"#
-    guard case let .pullList(1, "me", 9, pulls, nil, nil) = DaemonMsg(json: Data(list.utf8)) else { Issue.record("no list"); return }
+    let list = #"{"type":"pullList","folder":1,"me":"me","github":"g","open":9,"pulls":[{\#(row),"asked":true,"checks":{"passed":1,"failed":2,"running":0}},{\#(row)}]}"#
+    guard case let .pullList(1, "me", "g", 9, pulls, nil, nil) = DaemonMsg(json: Data(list.utf8)) else { Issue.record("no list"); return }
     #expect(pulls[0].fork && pulls[0].checks?.failed == 2 && !pulls[1].conflicts && pulls[1].checks == nil)
     #expect(pulls[0].group(me: "me") == .asked && pulls[0].group(me: "a") == .yours && pulls[1].group(me: "me") == .others)
-    let out = #"{"type":"pullList","folder":1,"me":"","open":0,"pulls":[],"need":"signIn","problem":"p"}"#
-    #expect(DaemonMsg(json: Data(out.utf8)) == .pullList(folder: 1, me: "", open: 0, pulls: [], need: .signIn, problem: "p"))
-    let read = #"{"type":"pullRead","folder":1,"number":7,"me":"me","pull":{"pull":{\#(row)},"hash":"h","opened":1,"body":"b","commits":1,"log":[{"hash":"h","subject":"s","author":"a","at":1}],"checks":[{"name":"ci","state":"passed","secs":65}],"comments":[{"author":"a","at":2,"body":"b","path":"x","line":3,"old":true,"replies":[{"author":"b","at":3,"body":"c"}]}],"earlier":0,"files":[{"path":"x","added":1,"removed":0}],"truncated":false}}"#
-    guard case let .pullRead(1, 7, "me", d?, nil, nil) = DaemonMsg(json: Data(read.utf8)) else { Issue.record("no pull request"); return }
+    let out = #"{"type":"pullList","folder":1,"me":"","github":"","open":0,"pulls":[],"need":"signIn","problem":"p"}"#
+    #expect(DaemonMsg(json: Data(out.utf8)) == .pullList(folder: 1, me: "", github: "", open: 0, pulls: [], need: .signIn, problem: "p"))
+    let read = #"{"type":"pullRead","folder":1,"number":7,"me":"me","github":"g","pull":{"pull":{\#(row)},"hash":"h","opened":1,"body":"b","commits":1,"log":[{"hash":"h","subject":"s","author":"a","at":1}],"checks":[{"name":"ci","state":"passed","secs":65}],"comments":[{"author":"a","at":2,"body":"b","path":"x","line":3,"old":true,"replies":[{"author":"b","at":3,"body":"c"}]}],"earlier":0,"files":[{"path":"x","added":1,"removed":0}],"truncated":false}}"#
+    guard case let .pullRead(1, 7, "me", "g", d?, nil, nil) = DaemonMsg(json: Data(read.utf8)) else { Issue.record("no pull request"); return }
     let lines = DiffLine.parse(["@@ -3,2 +3,2 @@", "-old", "+new", " same"])
     #expect(d.comments[0].replies?.count == 1 && lines.map(d.comments[0].isOn) == [false, true, false, false])
+}
+
+@Test func whatPeopleWriteOnGitHubIsReadInParts() {
+    func read(_ s: String) -> [PullText] { PullText.read(s) }
+    let u = URL(string: "https://x.y/a.png")!
+    #expect(read("One\r\n<!-- a\nb -->\n- [x] Two `<b>`\n\n") == [.words("One\n\n\n- ☑ Two `<b>`")])
+    #expect(read("a ![alt](https://x.y/a.png \"t\") b") == [.words("a "), .image(alt: "alt", url: u), .words(" b")])
+    #expect(read("[![alt](https://x.y/a.png)](https://z)") == [.image(alt: "alt", url: u)])
+    #expect(read(#"<a href="https://z"><img alt="alt" src="https://x.y/a.png"></a>"#) == [.image(alt: "alt", url: u)])
+    #expect(read(#"See <a href="https://z">this</a>, Vec<T> & <b>bold</b>"#) == [.words("See [this](https://z), Vec<T> & **bold**")])
+    #expect(read("![x](file:///etc/passwd)![x](http://x.y/a.png)").isEmpty)
+    #expect(read("<details>\n<summary>More</summary>\n\n```\n</details> <!--\n```\nIn\n</details>\nOut") == [.fold(title: "More", [.words("```\n</details> <!--\n```\nIn")]), .words("Out")])
+    #expect(read("Hi\n| a | b |\n|---|---|\nEnd") == [.words("Hi"), .table([["a", "b"]]), .words("End")])
+    #expect(read("|a|\\||\n|:-|-:|\n|1||\n```\n|x|\n```") == [.table([["a", "|"], ["1", ""]]), .words("```\n|x|\n```")])
+    #expect(read("> [!NOTE]\n> x") == [.words("> **Note**\n> x")])
+    // Whatever it's made of, it's read in time to its length and nests only so far.
+    for s in ["<details>", "![", "<a <a ", "`", "<!--", "<b", "[![a](", "<a href='x'>", "|\n"] { #expect(read(String(repeating: s, count: 200_000 / s.count)).count < 10) }
 }

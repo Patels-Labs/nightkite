@@ -318,10 +318,11 @@ pub enum DaemonMsg {
     },
     /// A repository's pull requests: those open (the latest, yours, and those waiting on your review) and those merged in
     /// the last week, latest first. `me`: who you are there. `open`: how many are open in all.
-    /// `need`: what's missing to ask GitHub; `problem`: why there's nothing to show, in words.
+    /// `github`: the repository's page there. `need`: what's missing to ask GitHub; `problem`: why there's nothing to show, in words.
     PullList {
         folder: u32,
         me: String,
+        github: String,
         open: u32,
         pulls: Vec<Pull>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -334,6 +335,7 @@ pub enum DaemonMsg {
         folder: u32,
         number: u32,
         me: String,
+        github: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pull: Option<Box<PullDetail>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

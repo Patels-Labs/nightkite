@@ -540,21 +540,22 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             Ok(DaemonMsg::Done)
         }
         ClientMsg::Pulls { folder } => {
-            ask_github(daemon, folder, out, async move |gh, repo, _| github::list(&gh, &repo, store::now()).await, move |r| match r {
-                Ok(l) => DaemonMsg::PullList { folder, me: l.me, open: l.open, pulls: l.pulls, need: None, problem: None },
-                Err(p) => DaemonMsg::PullList { folder, me: String::new(), open: 0, pulls: vec![], need: p.need, problem: Some(p.text) },
+            ask_github(daemon, folder, out, async move |gh, repo, _| Ok((repo.page(), github::list(&gh, &repo, store::now()).await?)), move |r| match r {
+                Ok((github, l)) => DaemonMsg::PullList { folder, github, me: l.me, open: l.open, pulls: l.pulls, need: None, problem: None },
+                Err(p) => DaemonMsg::PullList { folder, github: String::new(), me: String::new(), open: 0, pulls: vec![], need: p.need, problem: Some(p.text) },
             });
             Ok(DaemonMsg::Done)
         }
         ClientMsg::Pull { folder, number } => {
             ask_github(daemon, folder, out, async move |gh, repo, daemon| {
+                let page = repo.page();
                 let (me, mut d) = github::read(&gh, &repo, number).await?;
                 let files = pull_files(&daemon, &gh, repo, number, &d.hash, Some(&d.pull.base)).await?;
                 (d.files, d.truncated) = (files.list.clone(), files.truncated);
-                Ok((me, d))
+                Ok((page, me, d))
             }, move |r| match r {
-                Ok((me, d)) => DaemonMsg::PullRead { folder, number, me, pull: Some(Box::new(d)), need: None, problem: None },
-                Err(p) => DaemonMsg::PullRead { folder, number, me: String::new(), pull: None, need: p.need, problem: Some(p.text) },
+                Ok((github, me, d)) => DaemonMsg::PullRead { folder, number, me, github, pull: Some(Box::new(d)), need: None, problem: None },
+                Err(p) => DaemonMsg::PullRead { folder, number, me: String::new(), github: String::new(), pull: None, need: p.need, problem: Some(p.text) },
             });
             Ok(DaemonMsg::Done)
         }

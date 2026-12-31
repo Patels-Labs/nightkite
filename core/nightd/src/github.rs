@@ -48,6 +48,10 @@ impl Repo {
         let (owner, name) = page.strip_prefix("https://github.com/")?.split_once('/')?;
         Some(Repo { owner: owner.into(), name: name.into() })
     }
+
+    pub fn page(&self) -> String {
+        format!("https://github.com/{}/{}", self.owner, self.name)
+    }
 }
 
 /// A pull request's files, and the diff of each that GitHub gives one for.
@@ -117,10 +121,11 @@ const ROW: &str = "fragment P on PullRequest{number title state isDraft isCrossR
 author{login} mergedBy{login} headRepositoryOwner{login} \
 latest:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:1){checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}";
 
-/// The searches find yours, and those that ask for you or a team of yours, however long ago they last changed.
+/// The searches find yours, and those that ask for you or a team of yours, however long ago they last changed. Only so many
+/// of the rest: GitHub takes some 60 ms over each.
 const LIST: &str = "query($owner:String!,$name:String!,$mine:String!,$asked:String!){viewer{login} repository(owner:$owner,name:$name){\
-open:pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount nodes{...P}} \
-merged:pullRequests(states:MERGED,first:20,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...P}}} \
+open:pullRequests(states:OPEN,first:30,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount nodes{...P}} \
+merged:pullRequests(states:MERGED,first:10,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...P}}} \
 mine:search(type:ISSUE,first:50,query:$mine){nodes{...P}} asked:search(type:ISSUE,first:50,query:$asked){nodes{...P}}}";
 
 const ONE: &str = "query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){pullRequest(number:$number){...P \
