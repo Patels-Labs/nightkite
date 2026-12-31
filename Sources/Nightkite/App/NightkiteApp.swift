@@ -10,6 +10,7 @@ struct NightkiteApp: App {
     init() {
         SelfTest.runIfRequested()  // exits: a check of the build never touches your folder
         _shortcuts = State(initialValue: Shortcuts.shared)
+        ButtonDesign.standard = .quiet
     }
 
     /// Opens a new GitHub issue on the bug form, with Nightkite's and macOS's versions filled in. Nothing is sent from here:
