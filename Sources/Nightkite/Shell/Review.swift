@@ -60,7 +60,7 @@ struct ReviewView: View {
         .onAppear { daemon.watch(folder.id) }
         .onDisappear {
             daemon.unwatch(folder.id)
-            daemon.showDiff(nil)
+            if let chosen { daemon.hideDiff(.init(folder: folder.id, path: chosen)) }
         }
         // The first changed file until you choose; another when the chosen one is committed away.
         .onChange(of: groups.flatMap { $0.files.map(\.path) }, initial: true) { _, paths in

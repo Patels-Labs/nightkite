@@ -28,7 +28,8 @@ private struct Looking: ViewModifier {
             // Moments after the last look, wait: going back and forth between two views isn't a reason to ask.
             var wait = max(0, 10 - Date.now.timeIntervalSince(asked))
             while inFront, (try? await Task.sleep(for: .seconds(wait))) != nil {
-                ask()
+                // A window can be in front behind a locked screen, with nobody looking.
+                if (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool != true { ask() }
                 wait = 60
             }
         }
@@ -49,7 +50,7 @@ struct PullsView: View {
         let groups = Self.groups(heard)
         ZStack {
             if let need = heard?.need {
-                Connect(daemon: daemon, folder: folder, need: need, asking: heard?.asking == true)
+                Connect(daemon: daemon, folder: folder.id, need: need, asking: heard?.asking == true) { daemon.askPulls(folder.id) }
             } else if let list = heard?.value {
                 ScrollViewReader { scroll in
                     ScrollView {
@@ -132,8 +133,10 @@ private struct Freshness: View {
 
     var body: some View {
         HStack(spacing: Space.s4) {
-            let ago = at.nightAgo
-            Text(asking ? "Updating" : problem != nil ? "Couldn’t update" : ago == "now" ? "Updated just now" : "Updated \(ago) ago").nightText(.footnote).help(problem ?? "")
+            TimelineView(.everyMinute) { _ in
+                let ago = at.nightAgo
+                Text(asking ? "Updating" : problem != nil ? "Couldn’t update" : ago == "now" ? "Updated just now" : "Updated \(ago) ago").nightText(.footnote).help(problem ?? "")
+            }
             Button(action: ask) {
                 Image(systemName: "arrow.clockwise").foregroundStyle(.secondary)
                     .symbolEffect(.rotate, options: .repeat(.continuous), isActive: asking && !Motion.reduced)
@@ -219,9 +222,10 @@ private struct CheckGlyph: View {
 /// `gh` isn't there, or isn't signed in: what to do about it, which happens in a terminal, in your hands.
 private struct Connect: View {
     let daemon: Daemon
-    let folder: Folder
+    let folder: UInt32
     let need: GhNeed
     let asking: Bool
+    let check: () -> Void
     @State private var failed = false
 
     var body: some View {
@@ -234,9 +238,9 @@ private struct Connect: View {
             Text(command).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                 .padding(.horizontal, Space.s16).frame(height: Height.h36).tileSurface()
             HStack(spacing: Space.s8) {
-                Button(asking ? "Checking" : "Check Again") { daemon.askPulls(folder.id) }.quietButton().disabled(asking)
+                Button(asking ? "Checking" : "Check Again", action: check).quietButton().disabled(asking)
                 Button(need == .install ? "Install in Terminal" : "Sign In in Terminal") {
-                    Task { failed = !(await daemon.runInTerminal(command, folder: folder.id, title: need == .install ? "Install gh" : "Sign in to GitHub")) }
+                    Task { failed = !(await daemon.runInTerminal(command, folder: folder, title: need == .install ? "Install gh" : "Sign in to GitHub")) }
                 }
                 .prominentButton()
             }
@@ -257,6 +261,11 @@ struct PullView: View {
     let workspace: Workspace
     let key: Daemon.PullKey
     @FocusState private var focused: Bool
+    @State private var scroll = ScrollPosition()
+    @State private var offset = Offset()
+
+    /// Where the conversation or the commits are scrolled to, and how far they go. Not observed: it changes every frame.
+    fileprivate final class Offset { var y: CGFloat = 0, end: CGFloat = 0 }
 
     private var tab: String { Workspace.pull(key) }
     private var shown: Workspace.PullView { workspace.pullViews[tab] ?? .init() }
@@ -264,13 +273,15 @@ struct PullView: View {
     var body: some View {
         let heard = daemon.pullDetails[key], detail = heard?.value
         VStack(alignment: .leading, spacing: Space.s12) {
-            if let pull = daemon.pull(key) { header(pull, detail, heard?.github ?? daemon.pulls[key.folder]?.github ?? "") }
+            if let pull = daemon.pull(key) { header(pull, detail, heard) }
             if let detail {
                 switch shown.part {
-                case .conversation: Conversation(detail: detail, github: heard?.github ?? "", key: key, show: show)
+                case .conversation: Conversation(detail: detail, github: github, key: key, show: show).modifier(Paged(scroll: $scroll, offset: offset))
                 case .changes: changes(detail)
-                case .commits: commits(detail, heard?.github ?? "")
+                case .commits: commits(detail, github).modifier(Paged(scroll: $scroll, offset: offset))
                 }
+            } else if let need = heard?.need {
+                Connect(daemon: daemon, folder: key.folder, need: need, asking: heard?.asking == true) { daemon.askPull(key) }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let problem = heard?.problem {
                 VStack(spacing: Space.s12) {
                     Text(problem).font(NightFont.body.font).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 400)
@@ -284,12 +295,22 @@ struct PullView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.top, 92)
         // Anyone can write in a pull request, and a link there opens in the browser or not at all.
-        .environment(\.openURL, OpenURLAction { ["http", "https"].contains($0.scheme?.lowercased()) ? .systemAction : .discarded })
+        .environment(\.openURL, OpenURLAction {
+            if ["http", "https"].contains($0.scheme?.lowercased()) { return .systemAction }
+            // To a file or a heading, which only its page there can follow.
+            if $0.scheme == nil, let page { NSWorkspace.shared.open(page) }
+            return .discarded
+        })
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
         .onKeyPress(.downArrow) { move(1) }
         .onKeyPress(.upArrow) { move(-1) }
+        .onKeyPress(.space) {
+            guard shown.part != .changes else { return .ignored }
+            page(500)
+            return .handled
+        }
         .onKeyPress(keys: [.return]) { press in
             guard press.modifiers.contains(.command), let page else { return .ignored }
             NSWorkspace.shared.open(page)
@@ -300,27 +321,39 @@ struct PullView: View {
     }
 
     private var page: URL? {
-        let github = daemon.pullDetails[key]?.github ?? daemon.pulls[key.folder]?.github ?? ""
-        return github.isEmpty ? nil : URL(string: "\(github)/pull/\(key.number)")
+        github.isEmpty ? nil : URL(string: "\(github)/pull/\(key.number)")
     }
+
+    // From the list until its own answer comes.
+    private var github: String { [daemon.pullDetails[key]?.github, daemon.pulls[key.folder]?.github].compactMap(\.self).first { !$0.isEmpty } ?? "" }
+    private var me: String { [daemon.pullDetails[key]?.me, daemon.pulls[key.folder]?.me].compactMap(\.self).first { !$0.isEmpty } ?? "" }
 
     private func show(_ path: String) { workspace.pullViews[tab] = .init(part: .changes, file: path) }
 
-    /// The next file, while the changes show.
+    /// The keys scroll too, though the list isn't what has them.
+    private func page(_ by: CGFloat) { scroll.scrollTo(y: min(max(0, offset.y + by), offset.end)) }
+
+    /// The next file, while the changes show; else a little further down.
     private func move(_ by: Int) -> KeyPress.Result {
-        guard shown.part == .changes, let files = daemon.pullDetails[key]?.value?.files else { return .ignored }
+        guard let detail = daemon.pullDetails[key]?.value else { return .ignored }
+        guard shown.part == .changes else {
+            page(CGFloat(by) * 60)
+            return .handled
+        }
+        let files = detail.files
         let i = (files.firstIndex { $0.path == shown.file } ?? 0) + by
         if files.indices.contains(i) { show(files[i].path) }
         return .handled
     }
 
-    private func header(_ p: Pull, _ d: PullDetail?, _ github: String) -> some View {
+    private func header(_ p: Pull, _ d: PullDetail?, _ heard: Daemon.Heard<PullDetail>?) -> some View {
         HStack(alignment: .top, spacing: Space.s12) {
             VStack(alignment: .leading, spacing: Space.s4) {
                 Text(p.title).nightText(.title).lineLimit(2).textSelection(.enabled).accessibilityAddTraits(.isHeader)
                 Text(meta(p, d)).font(NightFont.body.font).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 0)
+            if d != nil, let heard { Freshness(at: heard.at, asking: heard.asking, problem: heard.problem) { daemon.askPull(key) }.fixedSize().padding(.top, 6) }
             if let page {
                 Button { NSWorkspace.shared.open(page) } label: { Label("GitHub", systemImage: "arrow.up.right.square") }
                     .quietButton()
@@ -333,7 +366,6 @@ struct PullView: View {
 
     private func meta(_ p: Pull, _ d: PullDetail?) -> String {
         let commits = d.map { $0.commits == 1 ? "1 commit" : "\($0.commits.formatted()) commits" } ?? "commits"
-        let me = daemon.pullDetails[key]?.me ?? daemon.pulls[key.folder]?.me
         func who(_ login: String) -> String { login == me ? "You" : login }
         switch p.state {
         case .merged: return "\(who(p.merger ?? p.author)) merged \(commits) into \(p.base) from \(p.head) · \(p.when.nightAgo)"
@@ -393,6 +425,17 @@ struct PullView: View {
     }
 }
 
+private struct Paged: ViewModifier {
+    @Binding var scroll: ScrollPosition
+    let offset: PullView.Offset
+
+    func body(content: Content) -> some View {
+        content.scrollPosition($scroll).onScrollGeometryChange(for: [CGFloat].self) { [$0.contentOffset.y, $0.contentSize.height - $0.containerSize.height] } action: { _, now in
+            (offset.y, offset.end) = (now[0], max(0, now[1]))
+        }
+    }
+}
+
 /// What a pull request says it does, how its checks went, and what people said.
 private struct Conversation: View {
     let detail: PullDetail
@@ -400,26 +443,62 @@ private struct Conversation: View {
     let key: Daemon.PullKey
     let show: (String) -> Void
     @State private var allChecks = false
+    @State private var texts = Texts()
+
+    /// What's been read of each text, so drawing again doesn't read them all again.
+    private final class Texts {
+        private var read: [String: [PullText]] = [:]
+        func callAsFunction(_ s: String) -> [PullText] {
+            if let r = read[s] { return r }
+            let r = PullText.read(s)
+            read[s] = r
+            return r
+        }
+    }
+
+    /// A tile's rows. Each is laid out only as it's scrolled to: a long comment in one piece would drop frames as it came in.
+    private enum Piece { case by(String), on(PullDetail.Comment), part(PullText), none }
+
+    private func pieces(_ c: PullDetail.Comment) -> [Piece] {
+        [.on(c)] + texts(c.body).map(Piece.part) + (c.replies ?? []).flatMap { r in
+            [.by("\(r.author) · \(Date(timeIntervalSince1970: TimeInterval(r.at)).nightAgo)")] + texts(r.body).map(Piece.part)
+        } + (c.more.map { [.by("\($0.formatted()) more on GitHub")] } ?? [])
+    }
+
+    private func tile(_ pieces: [Piece], gap: CGFloat = 0) -> some View {
+        ForEach(Array(pieces.enumerated()), id: \.offset) { i, p in
+            let first = i == 0, last = i == pieces.count - 1
+            let top = if first { Space.s12 } else if case .by = p { Space.s12 } else if i > 0, case .part = pieces[i - 1] { Space.s8 } else { Space.s4 }
+            Group {
+                switch p {
+                case let .by(who): Text(who).nightText(.footnote)
+                case let .on(c): CommentHead(comment: c, show: show)
+                case let .part(t): PullWords(parts: [t])
+                case .none: Text("No description.").foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(EdgeInsets(top: top, leading: Space.s16, bottom: last ? Space.s12 : 0, trailing: Space.s16))
+            .background(Surface.tile)
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: first ? Radius.md : 0, bottomLeadingRadius: last ? Radius.md : 0,
+                                              bottomTrailingRadius: last ? Radius.md : 0, topTrailingRadius: first ? Radius.md : 0, style: .continuous))
+            .padding(.top, first ? gap : 0)
+        }
+    }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: Space.s16) {
-                tile("\(detail.pull.author) · \(Date(timeIntervalSince1970: TimeInterval(detail.opened)).nightAgo)") {
-                    if detail.body.allSatisfy(\.isWhitespace) { Text("No description.").foregroundStyle(.secondary) } else { PullWords(text: detail.body) }
-                }
-                if !detail.checks.isEmpty { checks }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                let words = texts(detail.body)
+                tile([.by("\(detail.pull.author) · \(Date(timeIntervalSince1970: TimeInterval(detail.opened)).nightAgo)")] + (words.isEmpty ? [.none] : words.map(Piece.part)))
+                if !detail.checks.isEmpty { checks.padding(.top, Space.s16) }
                 if !detail.comments.isEmpty || detail.earlier > 0 {
-                    Text("Comments").nightText(.headline).padding(.horizontal, Space.s12).padding(.bottom, -10).accessibilityAddTraits(.isHeader)
+                    Text("Comments").nightText(.headline).padding(.horizontal, Space.s12).padding(.top, Space.s16).accessibilityAddTraits(.isHeader)
                     if detail.earlier > 0, let url = URL(string: "\(github)/pull/\(key.number)") {
-                        Button("\(detail.earlier.formatted()) Earlier on GitHub") { NSWorkspace.shared.open(url) }.quietButton(small: true).padding(.horizontal, Space.s12)
+                        Button("\(detail.earlier.formatted()) Earlier on GitHub") { NSWorkspace.shared.open(url) }.quietButton(small: true).padding(.horizontal, Space.s12).padding(.top, 6)
                     }
-                    ForEach(Array(detail.comments.enumerated()), id: \.offset) { _, c in
-                        CommentWords(comment: c, show: show)
-                            .padding(.horizontal, Space.s16).padding(.vertical, Space.s12)
-                            .tileSurface()
-                            .padding(.top, -10)  // closer to each other than the sections are
-                            .padding(.bottom, 0)
-                    }
+                    // By its place among all of them, so it stays itself when a new one pushes the first out.
+                    ForEach(Array(zip(detail.earlier..., detail.comments)), id: \.0) { _, c in tile(pieces(c), gap: 6) }
                 }
             }
             .nightText(.body)
@@ -427,20 +506,11 @@ private struct Conversation: View {
         }
     }
 
-    private func tile(_ who: String, @ViewBuilder _ words: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: Space.s4) {
-            Text(who).nightText(.footnote)
-            words()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Space.s16).padding(.vertical, Space.s12)
-        .tileSurface()
-    }
-
     /// All of them, or when that's a long list, the ones that want looking at.
     private var checks: some View {
         let short = detail.checks.filter { $0.state == .failed || $0.state == .running }
         let all = allChecks || detail.checks.count <= 8
+        let c = detail.pull.checks, unread = max(0, (c.map { $0.passed + $0.failed + $0.running } ?? 0) - detail.checks.count { $0.state != .skipped })
         return TileGroup("Checks") {
             ForEach(Array((all ? detail.checks : short).enumerated()), id: \.offset) { _, c in check(c) }
             if !all {
@@ -448,7 +518,7 @@ private struct Conversation: View {
                 Button { withAnimation(Motion.smooth.animation) { allChecks = true } } label: {
                     HStack(spacing: Space.s8) {
                         CheckGlyph(state: .passed)
-                        Text(short.isEmpty ? "All \(rest) passed or were skipped" : "\(rest) more passed or were skipped")
+                        Text(short.isEmpty && unread == 0 ? "All \(rest) passed or were skipped" : "\(rest) more passed or were skipped")
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
                     }
@@ -458,6 +528,7 @@ private struct Conversation: View {
                 .padding(.horizontal, Space.s4)
                 .accessibilityHint("Shows them all")
             }
+            if unread > 0 { Text("\(unread.formatted()) more on GitHub").nightText(.footnote).padding(.horizontal, Space.s16).padding(.vertical, Space.s8) }
         }
     }
 
@@ -484,36 +555,24 @@ private struct Conversation: View {
     private static func took(_ s: Int) -> String { s < 60 ? "\(s) s" : s < 3600 ? "\(s / 60) min" : "\(s / 3600) h \(s % 3600 / 60) min" }
 }
 
-/// A comment and its replies. `show` takes you to the file it's on.
-private struct CommentWords: View {
+/// Who wrote a comment, and when. `show` takes you to the file it's on.
+private struct CommentHead: View {
     let comment: PullDetail.Comment
     var show: ((String) -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.s4) {
-            HStack(spacing: 0) {
-                Text(who).nightText(.footnote)
-                if let show, let path = comment.path {
-                    Text(" on ").nightText(.footnote)
-                    Button { show(path) } label: {
-                        Text(comment.line.map { "\(path):\($0)" } ?? path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.ink.color).lineLimit(1).truncationMode(.head)
-                    }
-                    .buttonStyle(.plain)
-                    .pointerStyle(.link)
-                    .help("Show the file’s changes")
+        HStack(spacing: 0) {
+            Text(who).nightText(.footnote)
+            if let show, let path = comment.path {
+                Text(" on ").nightText(.footnote)
+                Button { show(path) } label: {
+                    Text(comment.line.map { "\(path):\($0)" } ?? path).font(.system(size: 11, design: .monospaced)).foregroundStyle(Ink.ink.color).lineLimit(1).truncationMode(.head)
                 }
-            }
-            if !comment.body.allSatisfy(\.isWhitespace) { PullWords(text: comment.body) }
-            ForEach(Array((comment.replies ?? []).enumerated()), id: \.offset) { _, r in
-                VStack(alignment: .leading, spacing: Space.s4) {
-                    Text("\(r.author) · \(Date(timeIntervalSince1970: TimeInterval(r.at)).nightAgo)").nightText(.footnote)
-                    PullWords(text: r.body)
-                }
-                .padding(.top, Space.s8)
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .help("Show the file’s changes")
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
     }
 
     private var who: String {
@@ -523,25 +582,51 @@ private struct CommentWords: View {
     }
 }
 
+/// A comment and its replies.
+private struct CommentWords: View {
+    let comment: PullDetail.Comment
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s4) {
+            CommentHead(comment: comment)
+            if !comment.body.allSatisfy(\.isWhitespace) { PullWords(text: comment.body) }
+            ForEach(Array((comment.replies ?? []).enumerated()), id: \.offset) { _, r in
+                VStack(alignment: .leading, spacing: Space.s4) {
+                    Text("\(r.author) · \(Date(timeIntervalSince1970: TimeInterval(r.at)).nightAgo)").nightText(.footnote)
+                    PullWords(text: r.body)
+                }
+                .padding(.top, Space.s8)
+            }
+            if let more = comment.more { Text("\(more.formatted()) more on GitHub").nightText(.footnote).padding(.top, Space.s8) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 /// Someone's words on GitHub. Their pictures load only when you ask for them: loading one tells its server you looked.
 private struct PullWords: View {
-    let text: String
+    let parts: [PullText]
 
-    var body: some View { Parts(parts: PullText.read(text)) }
+    init(text: String) { parts = PullText.read(text) }
+    init(parts: [PullText]) { self.parts = parts }
+
+    var body: some View { Parts(parts: parts) }
 
     private struct Parts: View {
         let parts: [PullText]
 
         var body: some View {
             VStack(alignment: .leading, spacing: Space.s8) {
-                ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
+                ForEach(Array(parts.prefix(100).enumerated()), id: \.offset) { _, p in
                     switch p {
                     case let .words(t): MarkdownView(text: t, chat: true)
                     case let .table(rows): Table(rows: rows)
-                    case let .image(alt, url): Picture(alt: alt, url: url)
-                    case let .fold(title, inside): Fold(title: title, parts: inside)
+                    case let .image(alt, url): Picture(alt: alt, url: url).id(url)  // another address is asked about again
+                    case let .fold(title, inside): Fold(title: title, parts: inside).id(title)
                     }
                 }
+                if parts.count > 100 { Text("The rest is on GitHub.").nightText(.footnote) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

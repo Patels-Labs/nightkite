@@ -153,7 +153,7 @@ final class Daemon {
     private(set) var shownDiff: (key: DiffKey, lines: [String], truncated: Bool)?
     @ObservationIgnored private var diffing: DiffKey?
     /// One request at a time, so answers can't arrive out of order; a change meanwhile asks again after it.
-    @ObservationIgnored private var diffAsked = false
+    @ObservationIgnored private var diffAsked: DiffKey?
     @ObservationIgnored private var diffAgain = false
 
     /// Shows `key`'s diff in `shownDiff` and keeps it current; nil stops.
@@ -171,8 +171,8 @@ final class Daemon {
 
     private func askDiff() {
         guard let d = diffing else { return }
-        if diffAsked { diffAgain = true; return }
-        diffAsked = true
+        if let asked = diffAsked, asked.pull == nil || asked == d { diffAgain = true; return }  // GitHub can be slow: nothing else waits for it
+        diffAsked = d
         conn?.send(d.commit.map { hash in
             d.pull.map { .pullDiff(folder: d.folder, number: $0, hash: hash, path: d.path) } ?? .commitDiff(folder: d.folder, hash: hash, path: d.path, old: d.old)
         } ?? .diff(folder: d.folder, path: d.path))
@@ -401,7 +401,7 @@ final class Daemon {
                 if let old = lastPID, old != c.daemonPID { restarted = .now }
                 pid = c.daemonPID
                 lastPID = c.daemonPID
-                diffAsked = false  // a request on the old connection won't be answered
+                diffAsked = nil  // a request on the old connection won't be answered
                 diffAgain = false
                 if diffing != nil { Task { askDiff() } }
                 logAsked = false
@@ -485,10 +485,10 @@ final class Daemon {
             if logging == folder { askLog() }
         case let .diffed(folder, path, lines, truncated, commit):
             let wanted = diffing.flatMap { $0.folder == folder && $0.path == path && $0.commit == commit ? $0 : nil }
-            diffAsked = false
+            if diffAsked.map({ $0.folder == folder && $0.path == path && $0.commit == commit }) == true { diffAsked = nil }
             if let wanted { shownDiff = (wanted, lines, truncated) }
             // A newer change, or the file chosen since: ask (again) now that nothing is in flight.
-            if diffAgain || (diffing != nil && wanted == nil) { diffAgain = false; askDiff() }
+            if diffAsked == nil, diffAgain || (diffing != nil && wanted == nil) { diffAgain = false; askDiff() }
         case let .logged(folder, tips, commits, more, github, problem):
             logAsked = false
             if folder == logging, let commits { log = FolderLog(folder: folder, tips: tips, graph: CommitGraph(commits), more: more, github: github, problem: problem) }
