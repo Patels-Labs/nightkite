@@ -91,8 +91,16 @@ public struct PullDetail: Decodable, Sendable, Equatable {
     public let comments: [Comment]
     /// How many older comments aren't here.
     public let earlier: Int
-    public let files: [ChangedFile]
-    public let truncated: Bool
+    /// They come after the rest, in a message of their own: nil until then.
+    public var files: Files?
+
+    public struct Files: Decodable, Sendable, Equatable {
+        public let files: [ChangedFile]
+        /// It changes more than these.
+        public let truncated: Bool
+        /// Why they can't be read.
+        public let problem: String?
+    }
 }
 
 /// A flag the wire leaves out when it's false.

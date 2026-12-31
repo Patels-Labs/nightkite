@@ -197,7 +197,7 @@ final class Daemon {
 
     /// Pull requests by folder, and how many are open in all.
     private(set) var pulls: [UInt32: Heard<(open: Int, list: [Pull])>] = [:]
-    /// Pull requests looked at whole.
+    /// Pull requests looked at, each asked for until its files are here too.
     private(set) var pullDetails: [PullKey: Heard<PullDetail>] = [:]
 
     /// Asks GitHub again. Only ever for something on show: nothing asks in the background.
@@ -498,10 +498,19 @@ final class Daemon {
         case let .pullList(folder, me, github, open, list, need, problem):
             guard folders.contains(where: { $0.id == folder }) else { return }
             pulls[folder] = hear(pulls[folder], problem == nil ? (open, list) : nil, me: me, github: github, need: need, problem: problem)
-        case let .pullRead(folder, number, me, github, pull, need, problem):
+        case .pullRead(let folder, let number, let me, let github, var pull, let need, let problem):
             guard folders.contains(where: { $0.id == folder }) else { return }
+            let key = PullKey(folder: folder, number: number), old = pullDetails[key]
+            if pull?.hash == old?.value?.hash { pull?.files = old?.value?.files }  // the same commit's: they stay while they're read again
+            var h = hear(old, pull, me: me, github: github, need: need, problem: problem)
+            h.asking = pull != nil
+            pullDetails[key] = h
+        case let .pullFiles(folder, number, hash, files):
             let key = PullKey(folder: folder, number: number)
-            pullDetails[key] = hear(pullDetails[key], pull, me: me, github: github, need: need, problem: problem)
+            guard var h = pullDetails[key], h.value?.hash == hash else { return }
+            h.asking = false
+            h.value?.files = files
+            pullDetails[key] = h
         case let .sessionChanged(s):
             let old = sessions.first { $0.id == s.id }?.state
             if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }

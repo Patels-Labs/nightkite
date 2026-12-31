@@ -547,14 +547,18 @@ fn handle(msg: ClientMsg, conn: u64, out: &Out, daemon: &Shared, attached: &mut 
             Ok(DaemonMsg::Done)
         }
         ClientMsg::Pull { folder, number } => {
+            let first = out.clone();
             ask_github(daemon, folder, out, async move |gh, repo, daemon| {
-                let page = repo.page();
-                let (me, mut d) = github::read(&gh, &repo, number).await?;
-                let files = pull_files(&daemon, &gh, repo, number, &d.hash, Some(&d.pull.base)).await?;
-                (d.files, d.truncated) = (files.list.clone(), files.truncated);
-                Ok((page, me, d))
+                let github = repo.page();
+                let (me, d) = github::read(&gh, &repo, number).await?;
+                let (hash, base) = (d.hash.clone(), d.pull.base.clone());
+                // The files take as long again: what's said shows meanwhile, and still does if they can't be read.
+                let _ = first.send(reply(None, DaemonMsg::PullRead { folder, number, me, github, pull: Some(Box::new(d)), need: None, problem: None })).await;
+                let files = pull_files(&daemon, &gh, repo, number, &hash, Some(&base)).await;
+                Ok((hash, files))
             }, move |r| match r {
-                Ok((github, me, d)) => DaemonMsg::PullRead { folder, number, me, github, pull: Some(Box::new(d)), need: None, problem: None },
+                Ok((hash, Ok(f))) => DaemonMsg::PullFiles { folder, number, hash, files: f.list.clone(), truncated: f.truncated, problem: None },
+                Ok((hash, Err(p))) => DaemonMsg::PullFiles { folder, number, hash, files: vec![], truncated: false, problem: Some(p.text) },
                 Err(p) => DaemonMsg::PullRead { folder, number, me: String::new(), github: String::new(), pull: None, need: p.need, problem: Some(p.text) },
             });
             Ok(DaemonMsg::Done)

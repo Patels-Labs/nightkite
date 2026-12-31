@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 25; // bump on every wire change: the app replaces a daemon that speaks another version
+pub const PROTOCOL_VERSION: u32 = 26; // bump on every wire change: the app replaces a daemon that speaks another version
 pub const MAX_FRAME: usize = 1 << 20;
 pub const HEADER: usize = 9;
 
@@ -199,7 +199,7 @@ pub enum ClientMsg {
     /// The folder's repository's pull requests on GitHub, through the `gh` you're signed in to. Replies `Done`, then sends
     /// `PullList`. This and the next two go to the network, and are refused from devices.
     Pulls { folder: u32 },
-    /// One pull request, whole. Replies `Done`, then sends `PullRead`.
+    /// One pull request. Replies `Done`, then sends `PullRead`, and `PullFiles` once those are read too.
     Pull { folder: u32, number: u32 },
     /// What a pull request, at commit `hash`, changes in a file. Replies `Done`, then sends `Diffed` with that `commit`.
     PullDiff { folder: u32, number: u32, hash: String, path: String },
@@ -340,6 +340,17 @@ pub enum DaemonMsg {
         pull: Option<Box<PullDetail>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         need: Option<GhNeed>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<String>,
+    },
+    /// What a pull request changes, at the commit `hash` of the `PullRead` before it; or why that can't be read.
+    PullFiles {
+        folder: u32,
+        number: u32,
+        hash: String,
+        files: Vec<ChangedFile>,
+        /// It changes more files than `files`.
+        truncated: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
     },
@@ -750,9 +761,6 @@ pub struct PullDetail {
     /// Comments and reviews, oldest first. `earlier`: how many older ones aren't here.
     pub comments: Vec<PullComment>,
     pub earlier: u32,
-    pub files: Vec<ChangedFile>,
-    /// It changes more files than `files`.
-    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -74,7 +74,7 @@ enum Snapshot {
                     Workspace.shared.openPull(key)
                     try? await Task.sleep(for: .seconds(4))
                     if pull.count > 1 {
-                        Workspace.shared.pullViews[Workspace.pull(key)] = .init(part: Workspace.PullView.Part.allCases[pull[1]], file: pull.count > 2 ? Daemon.shared.pullDetails[key]?.value?.files[pull[2]].path : nil)
+                        Workspace.shared.pullViews[Workspace.pull(key)] = .init(part: Workspace.PullView.Part.allCases[pull[1]], file: pull.count > 2 ? Daemon.shared.pullDetails[key]?.value?.files?.files[pull[2]].path : nil)
                     }
                 }
             }

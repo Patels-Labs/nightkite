@@ -3,7 +3,7 @@ import Foundation
 
 /// Swift side of `core/night-proto` (Rust). Kept by hand in step with it; ShuttleTests checks the bytes match.
 public enum Wire {
-    public static let protocolVersion: UInt32 = 25
+    public static let protocolVersion: UInt32 = 26
     public static let maxFrame = 1 << 20
     public static let header = 9
     public static let cellBytes = 12
@@ -388,7 +388,7 @@ public enum ClientMsg: Sendable, Equatable {
     case commitDiff(folder: UInt32, hash: String, path: String, old: String? = nil)
     /// The repository's pull requests on GitHub, through `gh`: replies `done`, then `pullList`.
     case pulls(folder: UInt32)
-    /// One pull request, whole: replies `done`, then `pullRead`.
+    /// One pull request: replies `done`, then `pullRead`, and `pullFiles` once those are read too.
     case pull(folder: UInt32, number: Int)
     /// What a pull request, at commit `hash`, changes in a file: replies `done`, then `diffed` with that `commit`.
     case pullDiff(folder: UInt32, number: Int, hash: String, path: String)
@@ -566,6 +566,8 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
     /// `problem`: why there's nothing to show.
     case pullList(folder: UInt32, me: String, github: String, open: Int, pulls: [Pull], need: GhNeed?, problem: String?)
     case pullRead(folder: UInt32, number: Int, me: String, github: String, pull: PullDetail?, need: GhNeed?, problem: String?)
+    /// What a pull request changes, at the commit `hash` of the `pullRead` before it; or why that can't be read.
+    case pullFiles(folder: UInt32, number: Int, hash: String, PullDetail.Files)
     /// A chat's items: all of them when `reset`, else the changed and new ones.
     case chat(session: String, items: [ChatItem], reset: Bool)
     /// More of an item's words as they stream (`[ChatItem].add`).
@@ -626,6 +628,8 @@ public enum DaemonMsg: Sendable, Equatable, Decodable {
         case "pullList":
             self = .pullList(folder: try c.decode(UInt32.self, forKey: .folder), me: try c.decode(String.self, forKey: .me), github: try c.decode(String.self, forKey: .github), open: try c.decode(Int.self, forKey: .open),
                              pulls: try c.decode([Pull].self, forKey: .pulls), need: try c.decodeIfPresent(GhNeed.self, forKey: .need), problem: try c.decodeIfPresent(String.self, forKey: .problem))
+        case "pullFiles":
+            self = .pullFiles(folder: try c.decode(UInt32.self, forKey: .folder), number: try c.decode(Int.self, forKey: .number), hash: try c.decode(String.self, forKey: .hash), try PullDetail.Files(from: decoder))
         case "pullRead":
             self = .pullRead(folder: try c.decode(UInt32.self, forKey: .folder), number: try c.decode(Int.self, forKey: .number), me: try c.decode(String.self, forKey: .me),
                              github: try c.decode(String.self, forKey: .github), pull: try c.decodeIfPresent(PullDetail.self, forKey: .pull), need: try c.decodeIfPresent(GhNeed.self, forKey: .need), problem: try c.decodeIfPresent(String.self, forKey: .problem))

@@ -283,11 +283,7 @@ struct PullView: View {
             } else if let need = heard?.need {
                 Connect(daemon: daemon, folder: key.folder, need: need, asking: heard?.asking == true) { daemon.askPull(key) }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let problem = heard?.problem {
-                VStack(spacing: Space.s12) {
-                    Text(problem).font(NightFont.body.font).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 400)
-                    Button("Try Again") { daemon.askPull(key) }.quietButton().disabled(heard?.asking == true)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                failed(problem)
             } else {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("Reading the pull request")
             }
@@ -340,7 +336,7 @@ struct PullView: View {
             page(CGFloat(by) * 60)
             return .handled
         }
-        let files = detail.files
+        let files = detail.files?.files ?? []
         let i = (files.firstIndex { $0.path == shown.file } ?? 0) + by
         if files.indices.contains(i) { show(files[i].path) }
         return .handled
@@ -375,8 +371,17 @@ struct PullView: View {
         }
     }
 
+    private func failed(_ problem: String) -> some View {
+        VStack(spacing: Space.s12) {
+            Text(problem).font(NightFont.body.font).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 400)
+            Button("Try Again") { daemon.askPull(key) }.quietButton().disabled(daemon.pullDetails[key]?.asking == true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     @ViewBuilder private func changes(_ d: PullDetail) -> some View {
-        if let file = d.files.first(where: { $0.path == shown.file }) ?? d.files.first {
+        let files = d.files?.files ?? []
+        if let file = files.first(where: { $0.path == shown.file }) ?? files.first {
             let said = d.comments.filter { $0.path == file.path }
             FileDiffPane(daemon: daemon, key: .init(folder: key.folder, path: file.path, commit: d.hash, old: file.old, pull: key.number), file: file) { line in
                 ForEach(Array(said.enumerated()), id: \.offset) { _, c in
@@ -390,6 +395,10 @@ struct PullView: View {
                 }
             }
             .padding(EdgeInsets(top: 0, leading: Space.s8, bottom: Space.s8, trailing: Space.s8))
+        } else if d.files == nil {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("Reading the files")
+        } else if let problem = d.files?.problem {
+            failed(problem)
         } else {
             Text("It changes no files.").font(NightFont.body.font).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -726,13 +735,14 @@ struct PullPanel: View {
             .padding(.horizontal, Space.s12)
             .padding(.top, 18)
             if let d = daemon.pullDetails[key]?.value {
-                Text(d.files.count == 1 ? "1 file changed" : "\(d.files.count.formatted()) files changed" + (d.truncated ? ", and more" : ""))
+                let files = d.files?.files ?? []
+                Text(d.files == nil ? "Reading the files" : d.files?.problem != nil ? "Couldn’t read the files" : files.count == 1 ? "1 file changed" : "\(files.count.formatted()) files changed" + (d.files?.truncated == true ? ", and more" : ""))
                     .nightText(.footnote).padding(.horizontal, Space.s12).frame(height: Height.h28).padding(.top, Space.s8)
                 ScrollViewReader { scroll in
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(d.files, id: \.path) { f in
-                                ChangedFileRow(file: f, shown: shown.part == .changes && f.path == (shown.file ?? d.files.first?.path)) {
+                            ForEach(files, id: \.path) { f in
+                                ChangedFileRow(file: f, shown: shown.part == .changes && f.path == (shown.file ?? files.first?.path)) {
                                     workspace.pullViews[tab] = .init(part: .changes, file: f.path)
                                 }
                             }

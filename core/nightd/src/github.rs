@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::files;
 
-/// In bytes as JSON spells them, so a `PullRead` fits its frame (1 MiB) whatever it holds.
+/// In bytes as JSON spells them, so a `PullRead` or `PullFiles` fits its frame (1 MiB) whatever it holds.
 const MAX_BODY: usize = 200_000;
 const MAX_COMMENT: usize = 50_000;
 const MAX_COMMENTS: usize = 350_000;
@@ -377,8 +377,6 @@ fn detail(p: &Value) -> Option<PullDetail> {
         checks,
         comments,
         earlier,
-        files: vec![],
-        truncated: false,
     })
 }
 

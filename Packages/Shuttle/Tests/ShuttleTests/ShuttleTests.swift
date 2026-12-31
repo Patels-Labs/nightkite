@@ -335,9 +335,13 @@ private func graph(_ lines: String...) -> CommitGraph {
     #expect(pulls[0].group(me: "me") == .asked && pulls[0].group(me: "a") == .yours && pulls[1].group(me: "me") == .others)
     let out = #"{"type":"pullList","folder":1,"me":"","github":"","open":0,"pulls":[],"need":"signIn","problem":"p"}"#
     #expect(DaemonMsg(json: Data(out.utf8)) == .pullList(folder: 1, me: "", github: "", open: 0, pulls: [], need: .signIn, problem: "p"))
-    let read = #"{"type":"pullRead","folder":1,"number":7,"me":"me","github":"g","pull":{"pull":{\#(row)},"hash":"h","opened":1,"body":"b","commits":1,"log":[{"hash":"h","subject":"s","author":"a","at":1}],"checks":[{"name":"ci","state":"passed","secs":65}],"comments":[{"author":"a","at":2,"body":"b","path":"x","line":3,"old":true,"replies":[{"author":"b","at":3,"body":"c"}]}],"earlier":0,"files":[{"path":"x","added":1,"removed":0}],"truncated":false}}"#
+    let read = #"{"type":"pullRead","folder":1,"number":7,"me":"me","github":"g","pull":{"pull":{\#(row)},"hash":"h","opened":1,"body":"b","commits":1,"log":[{"hash":"h","subject":"s","author":"a","at":1}],"checks":[{"name":"ci","state":"passed","secs":65}],"comments":[{"author":"a","at":2,"body":"b","path":"x","line":3,"old":true,"replies":[{"author":"b","at":3,"body":"c"}]}],"earlier":0}}"#
     guard case let .pullRead(1, 7, "me", "g", d?, nil, nil) = DaemonMsg(json: Data(read.utf8)) else { Issue.record("no pull request"); return }
     let lines = DiffLine.parse(["@@ -3,2 +3,2 @@", "-old", "+new", " same"])
+    #expect(d.files == nil, "they come later")
+    let files = #"{"type":"pullFiles","folder":1,"number":7,"hash":"h","files":[{"path":"x","added":1,"removed":0}],"truncated":false}"#
+    guard case let .pullFiles(1, 7, "h", f) = DaemonMsg(json: Data(files.utf8)) else { Issue.record("no files"); return }
+    #expect(f.files == [ChangedFile(path: "x", added: 1, removed: 0)] && !f.truncated && f.problem == nil)
     #expect(d.comments[0].replies?.count == 1 && lines.map(d.comments[0].isOn) == [false, true, false, false])
 }
 

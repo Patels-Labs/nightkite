@@ -519,7 +519,7 @@ fn pull_requests_are_read_through_gh() {
 cd "$(dirname "$0")"
 [ -f out ] && [ -z "$SIGNED" ] && { echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4; }
 case "$*" in
-  *pulls/7/files*) echo files >> asked; cat files.json;;
+  *pulls/7/files*) [ -f broken ] && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; echo files >> asked; cat files.json;;
   *pulls/7) cat head.json;;
   *number=7*) cat one.json;;
   *number=*) cat none.json; echo "gh: Could not resolve to a PullRequest with the number of 8." >&2; exit 1;;
@@ -561,7 +561,9 @@ esac
     };
     for req in [4, 5] {
         let DaemonMsg::PullRead { pull: Some(p), .. } = read(&mut c, req, 7) else { panic!("no pull request") };
-        assert_eq!((p.body.as_str(), p.files[0].path.as_str()), ("Why", "a.txt"));
+        assert_eq!(p.body, "Why");
+        let DaemonMsg::PullFiles { number: 7, hash, files, problem: None, .. } = c.wait_event(|m| matches!(m, DaemonMsg::PullFiles { .. })) else { panic!("no files") };
+        assert_eq!((hash.as_str(), files[0].path.as_str()), ("abcd", "a.txt"));
     }
     assert_eq!(c.request(6, ClientMsg::PullDiff { folder, number: 7, hash: "abcd".into(), path: "a.txt".into() }), DaemonMsg::Done);
     let DaemonMsg::Diffed { lines, commit, .. } = c.wait_event(|m| matches!(m, DaemonMsg::Diffed { .. })) else { unreachable!() };
@@ -570,6 +572,13 @@ esac
     assert_eq!(c.request(10, ClientMsg::PullDiff { folder, number: 7, hash: "old".into(), path: "a.txt".into() }), DaemonMsg::Done);
     let DaemonMsg::Diffed { lines, .. } = c.wait_event(|m| matches!(m, DaemonMsg::Diffed { .. })) else { unreachable!() };
     assert!(lines[0].contains("has just changed"), "a commit pushed over isn't shown with the new one's files: {lines:?}");
+
+    // Its files can fail without what's said about it: a new commit's, since the last one's are remembered.
+    let one = std::fs::read_to_string(home.join("one.json")).unwrap();
+    std::fs::write(home.join("one.json"), one.replace("abcd", "ef01")).unwrap();
+    std::fs::write(home.join("broken"), "").unwrap();
+    assert!(matches!(read(&mut c, 12, 7), DaemonMsg::PullRead { pull: Some(p), problem: None, .. } if p.hash == "ef01"));
+    assert!(matches!(c.wait_event(|m| matches!(m, DaemonMsg::PullFiles { .. })), DaemonMsg::PullFiles { hash, files, problem: Some(_), .. } if hash == "ef01" && files.is_empty()));
 
     assert!(matches!(read(&mut c, 7, 8), DaemonMsg::PullRead { number: 8, pull: None, problem: Some(p), .. } if p.contains("no pull request")));
     std::fs::write(home.join("out"), "").unwrap();
